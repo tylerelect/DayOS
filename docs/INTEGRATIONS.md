@@ -1,0 +1,79 @@
+# Integrations and local AI
+
+See [self-hosting](SELF-HOSTING.md) for deployment and pairing. Commands assume the repository root is named `DayOS`.
+
+
+### Google/Outlook calendars
+
+Add the accounts to Apple Calendar: macOS System Settings → Internet Accounts; iPhone/iPad Settings → Apps → Calendar → Calendar Accounts (wording may vary). Enable Calendars for each account. DayOS Settings → Import Apple Calendar → grant full calendar access. The native importer reads events from all accessible calendars for the last seven and next 90 days. Enable auto-import on **one** primary device to reduce duplicate conflicts. Provider IDs and names can vary across devices, and detached recurring events require live verification. Missing/deleted events are not automatically removed in this starter; manually delete stale entries. No event modifications are sent to Google or Outlook. While the app is active, the opt-in refresh runs about every five minutes; OS background execution is not guaranteed. Server-side provider connectors are future work.
+
+### Apple Mail
+
+On your Mac, ensure all your accounts are already in Mail, open Mail, then DayOS Settings → Import Apple Mail. Grant Automation permission. The bridge is read-only and experimental: it uses Mail's scripting interface and attempts Inbox/Sent folders by common English names, last 14 days, up to 100 messages per folder, with a text-body cap and a 300-message batch cap. Localized/nested labels, some providers, incomplete downloads, Mail scripting changes and permission errors can affect results. It doesn't read attachments or the entire archive. Enable opt-in refresh if desired while DayOS is active; imports pause while the Mac sleeps, and this version has no separate LaunchAgent. All imported mail text synchronizes to your other paired devices; do not import accounts you cannot store on your personal server (e.g. restricted work accounts).
+
+### ChatGPT and screenshots
+
+Export your ChatGPT data and select `conversations.json` in DayOS Settings (up to 100 MB input; imports current branch text, capped per conversation and clipped at complete UTF-8 characters to fit sync limits, no attached media). Or paste selected conversation text into a new Inbox source. No automatic private ChatGPT history API is used. For screenshots choose Capture screenshot from Photos or Capture image file. Vision OCR accepts a single image up to 25 MB and 32 megapixels, and happens on the device; only recognized text is stored. Go to Inbox → Analyze locally, then Today to see the resulting overview and suggestions. Link the source to its project if desired. No share extension or ChatGPT MCP integration has been shipped in this release.
+
+### Apple Intelligence and MLX
+
+In Today, **Generate with Apple Intelligence** uses Apple's default on-device Foundation Models session. It never falls back to a cloud model. Compatible devices must have Apple Intelligence enabled. The AI receives a bounded, category-balanced selection of recent source text, open tasks, projects and relevant events, not the whole mailbox. Generation Details lists the source IDs and revisions, content fingerprints, capture time, and generating device for each new overview. Review the model's suggestions; it cannot silently create actual tasks or send messages. AI may make errors, miss items, or return invalid content. Existing overviews remain in history when a new generation fails or replaces the active selection.
+
+For deeper generation on a supported Mac, optionally install MLX LM **on the Mac only** (Python is used by the MLX helper, not by the LXC server):
+
+```sh
+brew install pipx
+pipx ensurepath
+pipx install mlx-lm
+# In a new terminal if pipx's bin directory was added to PATH:
+mlx_lm.server --model mlx-community/Qwen2.5-14B-Instruct-4bit --host 127.0.0.1 --port 8080
+```
+
+Choose Deep analysis with MLX on the Mac. The app calls the loopback OpenAI-style chat-completion API, parses JSON, and syncs the finished result. The model above is an example, not benchmarked here. You may replace it with another compatible model (e.g. a 32B quantization after measuring RAM). Do not bind MLX LM to a LAN/public interface: the helper does not implement DayOS authentication. On iPhone or iPad, choose **Request analysis on Mac** in Today. Open Today on the Mac and choose **Run with local MLX** to approve the request. The Mac uses its current workspace, and the resulting overview and request status sync back. No request runs automatically.
+
+### Background sync on iPhone and iPad
+
+Enable **Sync in the background** in DayOS Settings after pairing. iOS decides when to run a short refresh. It exchanges already queued changes with your DayOS server and resumes from the saved cursor if interrupted. Calendar and Mail import, OCR, and model generation still run in the foreground. Force quitting or disabling Background App Refresh can prevent scheduled runs.
+
+### TickTick (optional)
+
+DayOS uses only the official TickTick Open API. Register an application at https://developer.ticktick.com/ with redirect URI `http://127.0.0.1:8765/callback`. The included OAuth helper uses a state value, loopback callback and read-only `tasks:read` scope. It stores the access token in a file without printing it. DayOS uses the official read-only task filter to check for explicit completions among previously imported tasks. The filter is capped at 200 results and may be unavailable to some accounts. A missing task is preserved. Updates to existing TickTick tasks remain disabled because the documented update endpoint provides no conditional-write contract to stop a newer TickTick edit from being overwritten. See the [official Open API reference](https://developer.ticktick.com/docs/index.html#/openapi). A local edit and a changed provider task produce a conflict. Projects and currently returned tasks are checked on the server at startup and every five minutes. The provider OAuth flow must be tested with your account, and reauthorization is required if the access token expires/revokes.
+
+On the Mac, install Go if needed (`brew install go`), then in a bash shell:
+
+```sh
+cd DayOS/backend
+bash
+read -r -p 'TickTick client ID: ' TICKTICK_CLIENT_ID
+read -r -s -p 'TickTick client secret: ' TICKTICK_CLIENT_SECRET; echo
+export TICKTICK_CLIENT_ID TICKTICK_CLIENT_SECRET
+go run ./cmd/ticktick-auth "$HOME/dayos-ticktick.token"
+unset TICKTICK_CLIENT_ID TICKTICK_CLIENT_SECRET
+```
+
+Open the printed authorization URL on that same Mac. Then securely transfer the resulting file to Proxmox using the `DAYOS_HOST` value from the self-hosting setup:
+
+```sh
+scp "$HOME/dayos-ticktick.token" root@"$DAYOS_HOST":/root/dayos-ticktick.token
+```
+
+From the Proxmox host:
+
+```sh
+pct push "$CTID" /root/dayos-ticktick.token /etc/dayos/ticktick.token --perms 0640 --user root --group dayos
+pct exec "$CTID" -- bash -ec 'grep -q "^DAYOS_TICKTICK_TOKEN_FILE=" /etc/dayos/server.env || printf "\nDAYOS_TICKTICK_TOKEN_FILE=/etc/dayos/ticktick.token\n" >> /etc/dayos/server.env; systemctl restart dayos.service'
+rm /root/dayos-ticktick.token
+```
+
+After checking the integration works, remove the redundant token file from your Mac. DayOS Settings → Check TickTick status reports whether the server importer has succeeded. No Google/Microsoft OAuth client is needed for the Apple-mediated read imports.
+
+
+See [security](SECURITY.md) for the untrusted-input and outbound-network policy, residual Mail permission risks and maintenance.
+
+### Copy a DayOS task to TickTick (optional)
+
+Keep the default read-only configuration unless you want to send copies. To enable this feature, authorize a new token by running the documented OAuth helper with `TICKTICK_ALLOW_CREATE=1` in its environment. This requests TickTick’s `tasks:write` scope in addition to read. Install that token privately on your DayOS server, set `DAYOS_TICKTICK_ALLOW_PUBLISH=1` in `/etc/dayos/server.env`, and restart DayOS when you are ready. Removing the flag disables publishing again.
+
+In the native Tasks list, use **Copy to TickTick** on a synced open task. Select a list, confirm the title and details, and tap **Publish new copy**. The copy contains the title and details. Dates, completion, and project links remain in DayOS. The original remains independent; the normal importer may subsequently show the TickTick copy as a separate record. There is no automatic publishing, updating, reopening, or deletion in TickTick.
+
+DayOS saves the attempt before contacting TickTick and allows one confirmed or uncertain copy per source task and destination list. If TickTick’s response is unclear, inspect the destination directly. DayOS will keep the attempt visible without retrying it. After restoring a backup, inspect TickTick before publishing again because the backup may predate the attempt receipt.

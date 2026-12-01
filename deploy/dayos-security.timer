@@ -1,0 +1,8 @@
+[Unit]
+Description=Daily DayOS security audit
+[Timer]
+OnCalendar=*-*-* 06:30:00
+RandomizedDelaySec=20min
+Persistent=true
+[Install]
+WantedBy=timers.target

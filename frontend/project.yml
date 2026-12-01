@@ -1,0 +1,57 @@
+name: DayOS
+options:
+  bundleIdPrefix: local.dayos
+  deploymentTarget:
+    iOS: '26.0'
+    macOS: '26.0'
+settings:
+  base:
+    SWIFT_VERSION: '6.0'
+    SWIFT_STRICT_CONCURRENCY: complete
+    GENERATE_INFOPLIST_FILE: YES
+    CURRENT_PROJECT_VERSION: 1
+    MARKETING_VERSION: 0.1.0
+    INFOPLIST_KEY_CFBundleDisplayName: DayOS
+    INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription: DayOS imports your calendars for private daily planning.
+    INFOPLIST_KEY_NSLocalNetworkUsageDescription: DayOS synchronizes with your private home server.
+packages:
+  DayCore:
+    path: Core
+targets:
+  DayOS-iOS:
+    type: application
+    platform: iOS
+    info:
+      path: DayOS-iOS-Info.plist
+      properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        BGTaskSchedulerPermittedIdentifiers: [local.dayos.ios.refresh]
+        UIBackgroundModes: [fetch]
+    sources: [Sources]
+    dependencies:
+      - package: DayCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.dayos.ios
+        TARGETED_DEVICE_FAMILY: '1,2'
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        CODE_SIGN_STYLE: Automatic
+    scheme: {}
+  DayOS-macOS:
+    type: application
+    platform: macOS
+    sources: [Sources]
+    dependencies:
+      - package: DayCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.dayos.mac
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_ENTITLEMENTS: DayOS-macOS.entitlements
+        INFOPLIST_KEY_NSAppleEventsUsageDescription: DayOS imports recent messages from your configured Apple Mail accounts when requested.
+    scheme: {}

@@ -1,0 +1,51 @@
+# Architecture and behavior
+
+## Scope
+
+DayOS is a personal planning workspace, not a multi-tenant SaaS. The reference deployment is an unprivileged Debian 13 LXC on Proxmox. Use trusted LAN or private overlay access and keep host resource and backup settings under operator control. Clients include supported Macs, iPads and iPhones.
+
+```text
+ Apple Mail + EventKit + OCR + ChatGPT export
+                 | (Apple clients)
+      SwiftUI / SwiftData / DayCore
+          | local Foundation Models or Mac MLX
+          | durable pending writes, HTTPS sync
+          v
+      the DayOS container: Go / SQLite / embedded web UI
+          ^                     ^
+          | read-only TickTick  | browser (online only)
+```
+
+## Layers and functions
+
+| Component | Responsibility / code entry point |
+|---|---|
+| `frontend/Sources/DayOSApp.swift` | Application launch, shared AppStore |
+| `Features/RootView.swift` | NavigationSplitView, foreground 3-second sync and 300-second source refresh, online/offline indicator |
+| `Features/TodayView.swift` | Active overview, generation, suggestions, daily tasks/events |
+| `Features/RecordList.swift`, `RecordEditor.swift` | Searchable records, editing, project links, completion and soft deletion |
+| `Features/ConflictView.swift` | Compare local and server versions; choose one |
+| `Features/SettingsView.swift` | Pairing, imports, source toggles, status |
+| `Data/AppStore.swift` | `edit`, `importRecords`, `sync`, `pull`, `resolve`, `selectOverview`, `configure`, `refreshSources` |
+| `Data/LocalCache.swift` | SwiftData rows and metadata; explicit atomic `save` and `load` |
+| `Data/APIClient.swift` | HTTPS URL validation, no redirects, authenticated API |
+| `Data/Keychain.swift` | Device token storage |
+| `Core/Sources/DayCore/Record.swift` | Wire record, field difference display |
+| `Core/Sources/DayCore/SyncState.swift` | Outbox, cursors, `edit`, `markAttempted`, `accept`, `apply`, `applyResolution` |
+| `Intelligence/PlanningEngine.swift` | Bounded context and fingerprint, Apple model, Mac MLX loopback |
+| `Intelligence/AppStore+Planning.swift` | `generate` creates overview/suggestions, `acceptSuggestion` creates a task after approval |
+| `Integrations/` | `CalendarImport.read`, `MailImport.read`, `Capture.recognize`, `Capture.chatGPT` |
+| `backend/main.go` | `mutate`, `resolve`, `changes`, `transaction`, HTTP handlers |
+| `backend/db.go` | `openDB`, `query`, schema and SQLite boundary |
+| `backend/ticktick.go` | Official API `pull`, `importTick`, shadow comparisons, status and periodic refresh |
+| `backend/web/` | Responsive vanilla HTML/CSS/JS; browser state and pending retries in memory |
+
+## Synchronization invariants
+
+The server is authoritative; the client remains useful offline. Before a send, persist the operation and attempted ID. A mutation has a stable operation UUID and the original server revision; once attempted, its payload must never change. The server records the mutation receipt and data change in one transaction. Retried identical operations receive the same response; reused IDs with different content are rejected. Pull before and after sends, retain unsent local changes and apply only monotonic record revisions. Use the server cursor, never device time, for conflict detection. Distinct record IDs coexist; **any** stale update to the same record becomes a conflict in this release, even non-overlapping edits. No field-level automatic merge yet. Native drafts based on different server revisions retain separate pending mutations. An old mutation receipt cannot reopen a conflict the client already knows was resolved. Deletes are tombstones. Conflict choices are revalidated against the server revision. Preserve both versions in history.
+
+Overview generations are immutable-by-convention distinct records, linked to generated suggestions by source ID. The record with ID `active-overview` and kind `setting` points to the chosen overview. Two devices generating offline create separate versions; a disagreement over the selection can be resolved through the same conflict mechanism. Suggestions do not become real tasks until accepted. New generations include a synced companion record with the source IDs, observed revisions and content fingerprints, capture time, device type, and fingerprint of the prompt. Native Generation Details identifies sources whose content changed, including edits still pending with an unchanged server revision. Existing overviews keep their original metadata. Failed generations preserve the previous overview.
+
+## Reliability and performance
+
+SQLite WAL + FULL synchronous, indexed sequence lookups, one serialized transaction boundary, paged sync, per-row local saves, no external services to run. Browser and native foreground poll rather than maintain WebSockets. iPhone and iPad can also opt in to opportunistic background sync; three seconds is a target polling delay, not guaranteed update latency. No server AI is necessary. Initial sync currently copies all imported text; no selective retention, FTS index, vector search or server-side AI yet. Benchmark before optimizing; avoid adding services for speculative scale. Restores can reuse numeric revisions, so the server also checks the client’s opaque history checkpoint on reads and writes. On a mismatch, the native app retains the old cache and outbox and loads a separate comparison snapshot on request. Recovered versions and review choices remain on that device. See [operations](OPERATIONS.md).

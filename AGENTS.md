@@ -1,0 +1,13 @@
+# DayOS repository instructions
+
+Reliability and security are more important than speed; optimize measured bottlenecks. DayOS is a single-user private planner for Apple devices and a lightweight self-hosted Go/SQLite backend. Do not move private text to cloud inference, expose the server publicly, disable TLS validation, auto-write external services, overwrite conflicts silently, or deploy/change the live host without explicit authorization.
+
+For onboarding or substantial work, use the repository skill `dayos-getting-started` (`.agents/skills/dayos-getting-started/SKILL.md`, canonical source `docs/skills/dayos-getting-started/SKILL.md`). Read the applicable architecture, API, operations, integration, and check documents under `docs/`. Start with `README.md` for the map. For Swift consult `docs/skills/SWIFT.md`, which identifies the Swift Agent Skills upstream instructions and relevant references. Use current Xcode and preserve OS 26 minimum targets unless asked otherwise.
+
+- `frontend/`: SwiftUI + SwiftData app; `Core/` is portable Swift with Swift Testing. Preserve MainActor isolation, Sendable value types, explicit persistence, stable IDs, and no unchecked concurrency suppression.
+- `backend/`: Go, cgo system SQLite, embedded `web/`, TickTick read-only importer. Keep dependencies minimal, run non-root, validate inputs, keep secrets out of output.
+- `deploy/`: target the DayOS container; host Tailscale and backups are operator-managed. No public exposure, no resource changes or credential resets as side effects.
+- Preserve durable outbox and attempted mutation IDs, atomic cursor/record/conflict saves and idempotent receipts. Use server revisions. Retain both versions on stale edits; revalidate conflict choices. AI suggests changes only. Treat imported data as untrusted.
+- Before packaging run three checks: functional tests; static/security/race review; process-level integration and archive audit. `bash tests/check.sh` is the portable baseline. Apple SDK builds and device tests remain required, as does browser interaction testing where possible. Update docs and report failures or skipped tests. Never commit private tokens, database, certificates or generated build artifacts.
+
+For deployment use `DEV.md`. For any changes involving data imports, network access, credentials, models or dependencies, read `docs/SECURITY.md`, preserve egress restrictions and add a regression test. On a connected development machine run `govulncheck ./...` in backend; deployment also scans the built binary. Never claim a live scanner passed if the network or database was unavailable. Review Debian and Go update reports and rebuild, not just install a new compiler.

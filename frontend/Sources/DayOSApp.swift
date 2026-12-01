@@ -1,0 +1,29 @@
+import SwiftUI
+
+@main
+@MainActor
+struct DayOSApp: App {
+    @State private var store: AppStore?
+    private let startupError: String?
+    #if os(iOS)
+    @Environment(\.scenePhase) private var scenePhase
+    #endif
+    init() {
+        do { _store = State(initialValue: try AppStore()); startupError = nil }
+        catch { _store = State(initialValue: nil); startupError = error.localizedDescription }
+    }
+    var body: some Scene {
+        WindowGroup {
+            if let store { RootView(store: store) }
+            else { ContentUnavailableView("Workspace unavailable", systemImage: "externaldrive.badge.exclamationmark", description: Text(startupError ?? "The local database could not be opened. No data has been erased.")) }
+        }
+        #if os(iOS)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { Task { await store?.scheduleBackgroundSync() } }
+        }
+        .backgroundTask(.appRefresh(BackgroundSync.identifier)) {
+            await store?.runBackgroundSync()
+        }
+        #endif
+    }
+}

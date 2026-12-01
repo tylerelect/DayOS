@@ -1,0 +1,23 @@
+import Foundation
+import EventKit
+import DayCore
+
+@MainActor
+final class CalendarImport {
+    private let store = EKEventStore()
+    func read() async throws -> [Record] {
+        guard try await store.requestFullAccessToEvents() else { throw AppError(message: "Calendar access was not granted.") }
+        let calendars = store.calendars(for: .event)
+        let start = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
+        let end = Calendar.current.date(byAdding: .day, value: 90, to: Date()) ?? Date()
+        let predicate = store.predicateForEvents(withStart: start, end: end, calendars: calendars)
+        return store.events(matching: predicate).map { event in
+            let source = "Calendar: \(event.calendar.source.title)/\(event.calendar.title)"
+            let identifier = event.calendarItemExternalIdentifier.isEmpty ? event.calendarItemIdentifier : event.calendarItemExternalIdentifier
+            // Keep the original optional representation so existing import IDs stay stable.
+            let stableIdentifier = String(describing: identifier)
+            let recurrence = event.occurrenceDate.map { "|" + $0.ISO8601Format() } ?? (event.hasRecurrenceRules ? "|" + event.startDate.ISO8601Format() : "")
+            return Record(id: Capture.stableID("event", "\(source)|\(stableIdentifier)\(recurrence)"), kind: "event", title: String((event.title ?? "Untitled event").prefix(240)), body: String((event.notes ?? "").prefix(8000)), start: event.startDate.ISO8601Format(), end: event.endDate.ISO8601Format(), source: String(source.prefix(240)))
+        }
+    }
+}

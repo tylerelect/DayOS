@@ -1,0 +1,315 @@
+import Foundation
+import Observation
+import DayCore
+#if os(iOS)
+import UIKit
+#endif
+
+@MainActor @Observable
+final class AppStore {
+    private let cache: LocalCache
+    private(set) var state: SyncState
+    private(set) var endpoint: String
+    private var token: String
+    private(set) var connected = false
+    private(set) var syncing = false
+    private(set) var workspaceVersion = UUID()
+    private(set) var status = "Offline · local workspace"
+    var notice: String?
+    var generating = false
+    private(set) var tickPublishEnabled = false
+    private(set) var tickStatusText = "Not checked"
+    private(set) var calendarAutoImport = UserDefaults.standard.bool(forKey: "DayOS.calendarAutoImport")
+    private(set) var mailAutoImport = UserDefaults.standard.bool(forKey: "DayOS.mailAutoImport")
+    #if os(iOS)
+    private(set) var backgroundSyncEnabled = UserDefaults.standard.bool(forKey: "DayOS.backgroundSync")
+    private(set) var backgroundSyncStatus = ""
+
+    func setBackgroundSync(_ enabled: Bool) {
+        backgroundSyncEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "DayOS.backgroundSync")
+        if enabled {
+            Task { await scheduleBackgroundSync() }
+        } else {
+            BackgroundSync.cancel()
+            backgroundSyncStatus = ""
+        }
+    }
+
+    func scheduleBackgroundSync() async {
+        guard backgroundSyncEnabled, !endpoint.isEmpty, !token.isEmpty,
+              state.recoveryRequired != true else { return }
+        guard UIApplication.shared.backgroundRefreshStatus == .available else {
+            backgroundSyncStatus = "Background App Refresh is unavailable in this device’s settings."
+            return
+        }
+        do {
+            try await BackgroundSync.submit()
+            if !backgroundSyncEnabled { BackgroundSync.cancel() }
+            else { backgroundSyncStatus = "Background sync requested." }
+        } catch {
+            if backgroundSyncEnabled { backgroundSyncStatus = "Could not request background sync." }
+        }
+    }
+
+    func runBackgroundSync() async {
+        await scheduleBackgroundSync()
+        guard backgroundSyncEnabled, !Task.isCancelled, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        await sync(writeLimit: 10)
+    }
+    #endif
+
+    private var sourceRefreshBusy = false
+    private(set) var sourceStatus = "No source refresh yet"
+    func setCalendarAuto(_ enabled: Bool) { calendarAutoImport = enabled; UserDefaults.standard.set(enabled, forKey: "DayOS.calendarAutoImport") }
+    func setMailAuto(_ enabled: Bool) { mailAutoImport = enabled; UserDefaults.standard.set(enabled, forKey: "DayOS.mailAutoImport") }
+    func refreshTickStatus() async {
+        do {
+            let status = try await client().tickStatus()
+            tickPublishEnabled = status.publishEnabled == true
+            tickStatusText = status.enabled
+                ? status.message + (status.lastSuccess.isEmpty ? "" : " · Last success: " + status.lastSuccess)
+                : "Not configured on server"
+        } catch {
+            tickPublishEnabled = false
+            tickStatusText = "Unavailable"
+        }
+    }
+
+    func tickPublishProjects() async throws -> [TickPublishProject] {
+        try await client().tickPublishProjects()
+    }
+
+    func publishTickCopy(_ approved: Record, project: String) async throws -> TickPublishStatus {
+        guard !syncing, tickPublishEnabled, state.recoveryRequired != true, let history = state.history,
+              state.records[approved.id] == approved,
+              !state.pending.contains(where: { $0.record.id == approved.id }) else {
+            throw AppError(message: "Sync the task, then reopen this preview to confirm the current version.")
+        }
+        syncing = true
+        defer { syncing = false }
+        do {
+            return try await client().publishTickCopy(approved, project: project, history: history)
+        } catch SyncTransportError.historyChanged {
+            pauseAfterHistoryChange()
+            throw AppError(message: "The workspace changed. Review Recovery before publishing.")
+        }
+    }
+
+    func refreshSources() async {
+        guard !sourceRefreshBusy, state.recoveryRequired != true else { return }; sourceRefreshBusy = true; defer { sourceRefreshBusy = false }
+        var messages: [String] = []
+        if calendarAutoImport { do { let n = try importRecords(try await CalendarImport().read()); messages.append("Calendar: \(n) changes") } catch { messages.append("Calendar: \(error.localizedDescription)") } }
+        #if os(macOS)
+        if mailAutoImport { do { let n = try importRecords(try await MailImport.read()); messages.append("Mail: \(n) changes") } catch { messages.append("Mail: \(error.localizedDescription)") } }
+        #endif
+        if !messages.isEmpty { sourceStatus = messages.joined(separator: " · ") }
+        await refreshTickStatus()
+    }
+    var records: [Record] { state.visible }
+    var unresolved: [Conflict] { state.conflicts.values.filter { !$0.resolved }.sorted { $0.id < $1.id } }
+    var activeOverview: Record? {
+        let overviews = records.filter { $0.kind == "overview" }.sorted { $0.created > $1.created }
+        let selected = records.first { $0.id == "active-overview" }?.body
+        return overviews.first { $0.id == selected } ?? overviews.first
+    }
+    init() throws {
+        cache = try LocalCache(); state = try cache.load()
+        endpoint = UserDefaults.standard.string(forKey: "DayOS.endpoint") ?? ""
+        token = try Keychain.read()
+        if state.recoveryRequired == true { status = "Sync paused · review workspace recovery" }
+    }
+    private func commit(_ next: SyncState) throws { try cache.save(next); state = next }
+    func configure(endpoint text: String, token key: String) async throws {
+        let url = try APIClient.validatedURL(text)
+        guard !syncing else { throw AppError(message: "Wait for the current sync to finish.") }
+        syncing = true; defer { syncing = false }
+        guard endpoint.isEmpty || (try? APIClient.validatedURL(endpoint)) == url else { throw AppError(message: "This local workspace is already paired with another server. Do not send its private data elsewhere. Use the original server address or a fresh installation.") }
+        guard key.count >= 32 else { throw AppError(message: "Enter the device token created on your server.") }
+        _ = try await APIClient(endpoint: url, token: key).changes(after: 0)
+        try Keychain.save(key); token = key; endpoint = url.absoluteString
+        UserDefaults.standard.set(endpoint, forKey: "DayOS.endpoint")
+    }
+    private func client() throws -> APIClient {
+        guard !endpoint.isEmpty, !token.isEmpty else { throw AppError(message: "Not paired") }
+        return APIClient(endpoint: try APIClient.validatedURL(endpoint), token: token)
+    }
+    @discardableResult func edit(_ record: Record) -> Bool {
+        do {
+            var next = state; next.edit(record); try commit(next); return true
+        } catch { notice = "Could not save: \(error.localizedDescription)"; return false }
+    }
+    func saveDraft(_ record: Record, workspaceVersion: UUID) -> Bool {
+        guard self.workspaceVersion != workspaceVersion else { return edit(record) }
+        do {
+            var next = state
+            next.preserveOpenDraft(record)
+            try commit(next)
+            notice = "This form was opened before workspace recovery. Your draft is saved in Recovery for review."
+            return true
+        } catch {
+            notice = "Could not preserve the draft: \(error.localizedDescription)"
+            return false
+        }
+    }
+    func importRecords(_ incoming: [Record]) throws -> Int {
+        var next = state; let existing = Dictionary(uniqueKeysWithValues: next.visible.map { ($0.id, $0) }); var count = 0
+        for var r in incoming {
+            r.fitImportedTextToWireLimits()
+            if let old = existing[r.id] {
+                r.revision = old.revision; r.created = old.created
+                if r.kind == "source" { r.project = old.project }
+                guard r != old else { continue }
+                // Don't silently replace a user-edited imported record. Preserve the source as a separate capture if needed.
+                if old.source != r.source { continue }
+            } else if let old = next.records[r.id], old.deleted { continue }
+            next.edit(r); count += 1
+        }
+        if count > 0 { try commit(next) }
+        return count
+    }
+    func saveGeneration(_ records: [Record], overview: Record) throws {
+        var next = state
+        for var record in records {
+            record.fitImportedTextToWireLimits()
+            next.edit(record)
+        }
+        var setting = self.records.first { $0.id == "active-overview" } ??
+            Record(id: "active-overview", kind: "setting", title: "Active overview")
+        setting.body = overview.id
+        next.edit(setting)
+        try commit(next)
+    }
+    func selectOverview(_ r: Record) {
+        var setting = records.first { $0.id == "active-overview" } ?? Record(id: "active-overview", kind: "setting", title: "Active overview")
+        setting.body = r.id; _ = edit(setting)
+    }
+    func sync(writeLimit: Int = 100) async {
+        guard !syncing, state.recoveryRequired != true, !endpoint.isEmpty, !token.isEmpty else { return }
+        syncing = true; defer { syncing = false }
+        do {
+            let api = try client()
+            if state.needsHistoryOnboarding {
+                _ = try await api.changes(after: 0)
+                try pauseForRecovery()
+                return
+            }
+            try await pull(api)
+            // A bound avoids starving pull/UI if a large inbox is imported during sync.
+            for _ in 0..<writeLimit {
+                try Task.checkCancellation()
+                guard let mutation = state.pending.first, let history = state.history else { break }
+                if !state.attempted.contains(mutation.id) {
+                    var next = state; next.markAttempted(mutation.id); try commit(next)
+                }
+                do {
+                    let result = try await api.send(mutation, history: history)
+                    var next = state
+                    next.accept(mutation, result: result)
+                    try commit(next)
+                } catch let error as DayOSHTTPError where error.status == 400 || error.status == 409 {
+                    var next = state
+                    let count = next.quarantine(mutation, rejection: error.status == 400 ? .invalid : .duplicate)
+                    try commit(next)
+                    notice = "\(count) edit(s) moved to Recovery for review. Other records can still sync."
+                }
+            }
+            try await pull(api)
+            connected = true; status = "Synced \(Date().formatted(date: .omitted, time: .shortened))"
+        } catch SyncTransportError.historyChanged {
+            pauseAfterHistoryChange()
+        } catch is CancellationError { } catch { connected = false; status = "Offline or sync unavailable · \(error.localizedDescription)" }
+    }
+    private func pull(_ api: APIClient) async throws {
+        var more = true
+        while more {
+            try Task.checkCancellation()
+            let page = try await api.changes(after: state.cursor, history: state.history)
+            guard page.reset != true else { throw SyncTransportError.historyChanged }
+            if page.cursor == state.cursor && page.changes.isEmpty && page.history == state.history && !page.more { return }
+            var next = state; next.apply(page); try commit(next)
+            more = page.more
+        }
+    }
+    func resolve(_ c: Conflict, choice: String) async {
+        guard !syncing, state.recoveryRequired != true, let history = state.history else {
+            notice = "Sync is unavailable. Check the connection or review workspace recovery."
+            return
+        }
+        guard state.conflicts[c.id] == c else {
+            notice = "This conflict changed. Review the current versions before choosing."
+            return
+        }
+        syncing = true; defer { syncing = false }
+        do {
+            let result = try await client().resolve(Resolution(id: c.id, choice: choice, expected: c.server.revision), history: history)
+            var next = state; next.applyResolution(result); try commit(next)
+            if result.conflict?.resolved != true { notice = "The server version changed. Review the updated differences." }
+        } catch SyncTransportError.historyChanged {
+            pauseAfterHistoryChange()
+        } catch { notice = "Resolution not saved: \(error.localizedDescription)" }
+    }
+
+    private func pauseForRecovery() throws {
+        var next = state
+        next.recoveryRequired = true
+        try commit(next)
+        connected = false
+        status = "Sync paused · review workspace recovery"
+    }
+
+    private func pauseAfterHistoryChange() {
+        do { try pauseForRecovery() }
+        catch {
+            connected = false
+            state.recoveryRequired = true
+            status = "Sync paused · could not save recovery state"
+            notice = error.localizedDescription
+        }
+    }
+
+    func loadRestoredWorkspace() async {
+        guard !syncing, state.recoveryRequired == true else { return }
+        syncing = true
+        defer { syncing = false }
+        do {
+            let api = try client()
+            var snapshot = SyncState()
+            var more = true
+            while more {
+                try Task.checkCancellation()
+                let page = try await api.changes(after: snapshot.cursor, history: snapshot.history)
+                guard page.reset != true else { throw SyncTransportError.historyChanged }
+                snapshot.apply(page)
+                more = page.more
+            }
+            var next = state
+            next.reconcile(with: snapshot)
+            try commit(next)
+            workspaceVersion = UUID()
+            connected = true
+            status = "Workspace loaded · review recovered versions"
+        } catch SyncTransportError.historyChanged {
+            notice = "Server history changed while loading. Your workspace is still preserved; try again."
+        } catch is CancellationError {
+        } catch {
+            notice = "Could not load the workspace: \(error.localizedDescription)"
+        }
+    }
+
+    @discardableResult
+    func chooseRecovery(_ item: RecoveryItem, choice: RecoveryItem.Choice, shown: Record?, replacement: Record? = nil) -> Bool {
+        do {
+            var next = state
+            guard next.chooseRecovery(item.id, choice: choice, shown: shown, replacement: replacement) else {
+                notice = "This record changed or has a pending edit. Review the current version and try again."
+                return false
+            }
+            try commit(next)
+            return true
+        } catch {
+            notice = "Could not save your recovery choice: \(error.localizedDescription)"
+            return false
+        }
+    }
+}

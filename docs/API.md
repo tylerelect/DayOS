@@ -1,0 +1,55 @@
+# DayOS API and storage contract (restore-safe sync)
+
+Canonical implementation: `backend/main.go`, `backend/db.go`, `frontend/Core/Sources/DayCore/Record.swift`, `SyncState.swift`, `frontend/Sources/Data/APIClient.swift`, and `backend/web/app.js`. All clients share the same JSON contract. There is no public MCP server or API version prefix yet.
+
+## Transport
+
+Use HTTPS, validate the server certificate, reject redirects and send `Authorization: Bearer <device-token>` for every `/api/` route. `/health` and web static assets are unauthenticated and contain no workspace records. `Content-Type: application/json` for JSON requests. Tokens are full-access within this single-user workspace, not distinct accounts or granular scopes. No CORS expansion or public port forwarding.
+
+| Method and path | Body / query | Result |
+|---|---|---|
+| GET `/health` | none | `{"status":"ok"}` |
+| GET `/api/sync/changes?after=0` | nonnegative cursor | Page: `history`, `cursor`, `changes`, `more`, optional `reset` |
+| POST `/api/sync/mutations` | `id`, `base`, `record` | `history` and either `record` or `conflict` (HTTP 200 also for domain conflict) |
+| POST `/api/sync/conflicts/resolve` | `id`, `choice`, `expected` | `history` and optional `record` and `conflict` |
+| GET `/api/ticktick/status` | none | `enabled`, `running`, `lastSuccess`, `message`, `publishEnabled` |
+| GET `/api/ticktick/publish/projects` | none | Eligible TickTick lists, if copy publishing is enabled |
+| POST `/api/ticktick/publish` | `id`, `revision`, `project`; header `DayOS-History` | `status` is `published`, `denied`, or `uncertain` |
+| GET `/`, `/app.js`, `/style.css` | none | Embedded web assets |
+
+HTTP 401 = authentication failure; 400 = malformed or invalid request; 409 = reused mutation ID with a different payload; 404 = missing conflict or route; 412 = checkpoint is outside the current database history; 428 = missing write checkpoint or legacy sync route; 500 = server/database error. A stale revision is a domain conflict returned in the successful response, not an HTTP 409. Read the response body.
+
+## Record and mutation example
+
+All fields below are present in the common native wire record (empty strings where unused). ID is stable; `project` is an optional project record ID encoded as a string. `due` is normally `YYYY-MM-DD`, event `start`/`end` and `created` are ISO 8601 strings. `revision` is server assigned. `kind` is `task`, `project`, `event`, `source`, `overview`, `setting` or `suggestion`.
+
+```json
+{
+  "id": "example-operation-1",
+  "base": 0,
+  "record": {
+    "id": "example-task-1", "kind": "task", "title": "Test sync",
+    "body": "", "project": "", "due": "2026-12-01", "start": "", "end": "",
+    "done": false, "deleted": false, "source": "Manual", "model": "",
+    "created": "2026-11-30T18:00:00Z", "revision": 0
+  }
+}
+```
+
+New record base 0; edit uses last acknowledged revision. ID accepts 1–128 ASCII letters, digits, underscores or hyphens. JSON request bodies are limited to 2 MiB, including escape sequences and the mutation envelope. Server field limits are measured in UTF-8 bytes: title 1000, body 200000, project 256, source 1000, model 256, date strings 100 each. A successful mutation returns the saved record with its new revision. A conflict contains `id`, `local`, `server`, `resolved`. `local` means incoming version, not necessarily the device on which the user views it. Resolve using `{"id":"example-operation-1","choice":"local","expected":12}` or choice `server`; `expected` is the conflict's displayed server revision. If the record changed again, the conflict remains unresolved and is refreshed. A resolved conflict remains in history. No merge endpoint.
+
+## Paging and durable writes
+
+Every successful sync response includes an opaque `history` checkpoint for the latest committed server sequence at the time of the response. Send it back in the `DayOS-History` header on subsequent reads and every mutation or conflict resolution. Only bootstrap a workspace with a headerless read at cursor zero. Persist the latest checkpoint atomically with any data, cursor, or acknowledged write it accompanies. Mutation IDs still identify the same immutable JSON payload, even when a retry carries a newer checkpoint in the header.
+
+A page carries at most 50 latest changed records/conflicts, each containing `record` or `conflict`. Continue until `more` is false. The cursor marks where paging stopped. The history checkpoint can be newer and protects observations made through a write response or a partially consumed feed. Older checkpoints in the current history remain valid across normal writes and restarts. A restore followed by revision reuse does not recreate the abandoned history's tokens.
+
+On HTTP 412 or `reset:true`, stop syncing. Preserve the cache, conflicts and pending edits. Fetch a fresh workspace from zero into a separate snapshot and validate each subsequent page against the new checkpoint. On explicit review, a chosen local version becomes a new mutation against the displayed server revision. An update that races with the choice becomes an ordinary conflict. Legacy clients must upgrade before syncing. Both old and new clients fail closed when paired with the wrong sync protocol.
+
+Native and browser clients place mutations that receive HTTP 400 or 409 in Recovery and continue syncing unrelated records. They preserve the original request and submit corrections with fresh operation IDs after review. Timeouts, authentication failures, and temporary server errors leave pending writes intact.
+
+The API serves the latest records and conflicts, with no historical record feed. Mutation receipts and history checkpoints are append-only. There is no batch upload endpoint.
+
+## Storage
+
+`/var/lib/dayos/dayos.db` contains tables `records`, `conflicts`, `receipts`, `sequence`, `sync_history`, and `tick_shadow`, and `tick_publish`. Schema creation happens in `openDB`. Server sequence numbers power `changes`. SQLite operations use parameter binding; WAL and FULL synchronous commits protect acknowledged writes. Preserve this protocol when introducing migrations; don't drop or reinitialize existing user data. Device cache is private SwiftData with no CloudKit; web state is online-only memory. See [architecture](ARCHITECTURE.md) for client functions and [operations](OPERATIONS.md) for safe restore.

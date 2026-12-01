@@ -1,0 +1,7 @@
+[Unit]
+Description=DayOS dependency and OS security audit
+[Service]
+Type=oneshot
+ExecStart=/opt/dayos-tools/security-check.sh
+Nice=10
+TimeoutStartSec=12min

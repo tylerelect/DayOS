@@ -1,0 +1,66 @@
+import SwiftUI
+import DayCore
+
+struct RecordList: View {
+    let store: AppStore
+    let kind: String
+    let edit: (Record) -> Void
+    @State private var search = ""
+    @State private var deletion: Record?
+    @State private var tickCopy: Record?
+    @State private var generationDetails: Record?
+    private var items: [Record] {
+        store.records.filter { $0.kind == kind && (search.isEmpty || $0.title.localizedStandardContains(search) || $0.body.localizedStandardContains(search)) }.sorted { a, b in
+            if kind == "event" { return a.start < b.start }
+            if kind == "task" { if a.done != b.done { return !a.done }; return (a.due.isEmpty ? "9999" : a.due) < (b.due.isEmpty ? "9999" : b.due) }
+            return a.created > b.created
+        }
+    }
+    var body: some View {
+        List {
+            if items.isEmpty { ContentUnavailableView("Nothing here yet", systemImage: "tray", description: Text("Add a record or import a source from Settings.")) }
+            ForEach(items) { r in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .top) {
+                        if kind == "task" { Button(r.done ? "Reopen" : "Complete", systemImage: r.done ? "checkmark.circle.fill" : "circle") { var changed = r; changed.done.toggle(); _ = store.edit(changed) }.labelStyle(.iconOnly).buttonStyle(.plain) }
+                        Text(r.title).font(.headline).strikethrough(r.done)
+                        Spacer()
+                        if kind == "overview", store.activeOverview?.id == r.id { Text("Active").font(.caption).foregroundStyle(.secondary) }
+                    }
+                    if !r.body.isEmpty { Text(r.body).font(.subheadline).textSelection(.enabled) }
+                    if !r.due.isEmpty { Text("Due \(r.due)").font(.caption) }
+                    if !r.start.isEmpty { Text(r.start).font(.caption) }
+                    Text([r.source, r.model].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                    if let project = store.records.first(where: { $0.id == r.project && $0.kind == "project" }) { Label(project.title, systemImage: "folder").font(.caption).foregroundStyle(.secondary) }
+                    if kind == "project" {
+                        let linked = store.records.filter { $0.project == r.id }
+                        DisclosureGroup("\(linked.count) linked records") {
+                            ForEach(linked.sorted { $0.title < $1.title }) { item in
+                                Button { edit(item) } label: { Label(item.title, systemImage: item.kind == "task" ? "checklist" : "doc.text") }.buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    HStack {
+                        if ["task", "project", "source"].contains(kind) { Button(kind == "source" && r.source != "Manual" ? "Link project" : "Edit") { edit(r) }.buttonStyle(.borderless) }
+                        if kind == "source" { Button("Analyze locally") { Task { await store.generate(deep: false, focused: r) } }.disabled(store.generating).buttonStyle(.borderless) }
+                        if kind == "overview" {
+                            Button("Make active") { store.selectOverview(r) }.buttonStyle(.borderless)
+                            Button("Generation details") { generationDetails = r }.buttonStyle(.borderless)
+                        }
+                        if kind == "task", store.tickPublishEnabled, !r.done, r.source != "TickTick" {
+                            Button("Copy to TickTick") { tickCopy = r }.buttonStyle(.borderless)
+                        }
+                        Button("Delete", role: .destructive) { deletion = r }.buttonStyle(.borderless)
+                    }
+                }.padding(.vertical, 5)
+            }
+        }
+        .sheet(item: $tickCopy) { TickPublishView(store: store, record: $0) }
+        .sheet(item: $generationDetails) { GenerationDetailsView(store: store, overview: $0) }
+        .searchable(text: $search)
+        .toolbar { if ["task", "project", "source"].contains(kind) { Button("Add", systemImage: "plus") { edit(Record(kind: kind, title: "")) } } }
+        .confirmationDialog("Delete record?", isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }), titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { if var r = deletion { r.deleted = true; _ = store.edit(r) }; deletion = nil }
+        }
+    }
+}

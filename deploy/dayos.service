@@ -1,0 +1,24 @@
+[Unit]
+Description=DayOS Synchronization Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dayos
+Group=dayos
+ExecStart=/opt/dayos/dayos-server
+WorkingDirectory=/var/lib/dayos
+EnvironmentFile=/etc/dayos/server.env
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/dayos
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

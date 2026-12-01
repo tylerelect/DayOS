@@ -1,0 +1,39 @@
+# DayOS validation report
+
+The following historical review passes were performed before the original packaging; `tests/check.sh` reproduces the executable checks. Environment: Linux x86-64, Go 1.23.2, Swift 6.2.1, system SQLite, Node, OpenSSL. Neither Apple SDKs/Xcode nor Proxmox the DayOS container are accessible in this environment.
+
+1. **Behavior:** Go unit tests cover idempotent mutation retries, reused operation IDs with different payloads, conflict creation, stale conflict choices, 80 concurrent writes, incremental cursor paging, tombstones, reopen/persistence, integrity checks, authentication/validation, web asset security headers, and mocked TickTick import/conflicts. Swift Testing covers coalescing offline writes, durable encoding, retry-with-new-edit, conflict preservation, stale forms/responses, and reset preserving the outbox.
+2. **Security/concurrency/static:** Go vet and race detector; Swift source parser and full typecheck of portable API client; Swift core compiled and tested with Swift 6; JS syntax, Bash syntax. Reviewed TLS trust/redirect handling, parameterized SQL, bounded inputs, token storage, root-owned executable and non-root service, no plaintext off-loopback HTTP, no remote AI writes, no HTML injection through user data (textContent). Changed cache to per-record rows with an atomic explicit save; fixed an initially incorrect date formatter call and mutation-ID reuse behavior. Apple-specific SwiftData/SwiftUI/FoundationModels/EventKit/Vision code could not be typechecked against Apple's SDK.
+3. **Process-level integration:** real Go process over HTTPS using a generated private CA and matching IP certificate; trusted TLS succeeds, untrusted certificate fails, unauthorized API reads return 401; embedded assets/CSP available, retry is idempotent, stale edit becomes conflict, selected version and conflict history survive process restart. A browser end-to-end test is included but could not run here: Chromium blocked the local navigation with `ERR_BLOCKED_BY_ADMINISTRATOR`. The web JS passed syntax and its routes were served, but DOM interactions are not verified.
+
+This is not a formal security audit, performance benchmark, or production certification. Provider imports tested only with mocks or code review. No live credentials or user's personal data were used.
+
+## macOS validation — 2026-11-30
+
+- Xcode 27.2 built both unsigned application targets against the macOS and iOS SDKs. The iOS app's generated Info.plist includes the supported iPad orientations for multitasking.
+- The full `bash tests/check.sh` suite passed using Go 1.27.4, including 13 Go tests, nine Swift Testing cases, static and race checks, and a real loopback HTTPS server restart. Source and binary `govulncheck` v1.10.0 found no known vulnerabilities in this Mac build.
+- The browser smoke test passed using Playwright and Chrome on a synthetic HTTPS server. It checked oversized input recovery, task creation and completion across two tabs, literal HTML display, conflict resolution, and restart persistence.
+- Physical-device pairing, native offline synchronization across devices, Apple and provider integrations, Debian advisory scanning, and actual the DayOS container deployment and recovery still need acceptance testing.
+
+## Restore regression coverage
+
+The HTTPS smoke test makes a SQLite backup, restarts the server, restores the older database, and advances it until the same revision numbers are in use. It checks that the old checkpoint fails on pull, mutation, and conflict resolution, and that a reviewed edit can be submitted on the new history. The browser smoke test keeps its tabs open across a restore and verifies that a pending edit remains available for explicit review. Shared Swift tests cover legacy cache migration and rejection of stale comparison choices. On macOS, `bash tests/native_cache_smoke.sh` verifies that the actual SwiftData cache preserves attempted drafts and recovery decisions across process restarts using a temporary store.
+
+## Acceptance checklist on your real devices
+
+- [ ] Run install-host.sh on Proxmox, verify HTTPS health from host and Mac, ensure service is non-root and no public access. Verify firewall/Tailscale routing.
+- [ ] Verify backup job and restore a test CT without overwriting the original. Protect backup and CA secrets. Leave copies on two upgraded native devices, make one offline edit, then restore an earlier database. Verify both devices enter Recovery and review and submit the pending edit. Relaunch the app during review and confirm the comparison survives.
+- [ ] Generate Xcode project; build and run both Apple targets on current Xcode, check warnings. Install on actual iPhone/iPad. Check Keychain survives relaunch.
+- [ ] Verify both native clients and web browser show the same task within a few seconds. Test offline edit, app termination while offline, reconnect, same-field conflict, delete versus edit, and same operation replay. Verify restart persistence.
+- [ ] Test rejected edits in Recovery. A record the server rejects must remain reviewable while another record syncs.
+- [ ] Enable background sync on a signed iPhone or iPad. Confirm the system schedules it, test expiry with an unsent edit, and confirm foreground sync resumes.
+- [ ] Generate an Apple Intelligence overview on each eligible device. Verify permissions/model availability errors do not overwrite the existing overview. Request analysis from iPad/iPhone and approve it in DayOS on the Mac. Verify the result and source revisions sync back, then edit a source and check the changed source indicator. Confirm AI suggestions require approval.
+- [ ] Import one calendar account and one small mailbox, then check event timezones, recurring events, duplicate handling, titles/notes, Mail Automation permission and folder mapping. Confirm auto-refresh behavior when foregrounded. No source deletion inference.
+- [ ] Import a small sanitized ChatGPT export and one screenshot. Check OCR and source links. Inspect what data was synchronized before importing large archives.
+- [ ] Authorize TickTick read-only and test one list. Complete one imported task in TickTick, remove a different task, and edit a third task in both apps. Verify explicit completion, preservation of the missing task, and conflict handling without provider writes. In a disposable TickTick list with publishing explicitly enabled, verify the preview, one created copy, and no duplicate on resubmission.
+- [ ] Run browser smoke test on an unrestricted test environment: `python3 tests/browser_smoke.py` (Playwright and Chromium are development-only dependencies; optional CHROMIUM env var).
+- [ ] Review actual resource usage and speed on your devices; test large imports, backoff behavior and storage retention. Fix any findings before trusting it with irreplaceable data.
+
+## Self-hosting layout and security revision — 2026-11-30
+
+Three review stages were rerun after the network/input hardening changes: Go tests (12 named tests, including five security regression tests), six Swift synchronization tests, static checks and race detector, and actual HTTPS/restart smoke checks passed. Security regression coverage is listed in [SECURITY.md](SECURITY.md). No live provider login, Apple Mail execution, Apple SDK build, or the DayOS container installation was performed. The Linux environment used Go 1.23.2 for compatibility testing; the production installer explicitly fetches current stable Go and gates deployment on real vulnerability scans. Network access to Go release/advisory servers was unavailable in this environment, so govulncheck and Debian advisory scanning were NOT verified here. The timer/install scripts were syntax-checked but require a real Proxmox/Debian run. Browser interaction test remains blocked as noted above. Do not mistake passing synthetic security regressions for a vulnerability-free system.
