@@ -11,7 +11,7 @@ go test -race ./...
 go build -o dayos-server .
 ```
 
-Deploy from the repository root using `bash deploy/install-host.sh` on Proxmox, not from inside the container. See [self-hosting](../docs/SELF-HOSTING.md) for environment, certificate and token setup, and [API](../docs/API.md) for routes and wire types. The source `web/` is embedded by `//go:embed web/*`; changes are deployed by rebuilding the binary, with no separate JS package manager or web service.
+For deployment from the Debian container console, follow the [backend command](../DEV.md#backend-and-browser--in-the-debian-container-console). The full [self-hosting guide](../docs/SELF-HOSTING.md) covers first-time TLS and pairing. The `web/` directory is embedded in the Go executable; rebuild the backend to deploy browser changes.
 
 `main.go` owns authentication, transactions, records, mutation receipts, conflict resolution and incremental paging. `db.go` owns the SQLite C boundary and schema. `ticktick.go` imports remote tasks through the official read-only API; `cmd/ticktick-auth/` is an optional local OAuth helper. The application listens on HTTPS outside loopback. The backend stores/syncs AI results; it does not generate them.
 

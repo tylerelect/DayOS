@@ -1,19 +1,38 @@
 # Native frontend
 
-One SwiftUI codebase for macOS, iPhone and iPad. Use the current stable Xcode with Swift 6.2+ and OS 26 SDKs. See [self-hosting](../docs/SELF-HOSTING.md#3-put-the-native-frontend-on-your-mac) for signing, trust and pairing.
+The SwiftUI app runs on iPhone, iPad, and Mac. Xcode runs on the Mac and installs the iOS app on a connected device. The DayOS server must be running separately; see [backend setup](../backend/README.md).
+
+## Install on iPhone or iPad
+
+On the Mac, with current Xcode and XcodeGen installed:
 
 ```sh
-# In frontend/
+cd /Users/tyler/dev/code-git/DayOS/frontend
 xcodegen generate
 open DayOS.xcodeproj
-cd Core && swift test
 ```
 
-`project.yml` is the canonical XcodeGen configuration. Do not commit generated Xcode project files. `DayOS-iOS` targets iPhone and iPad; `DayOS-macOS` targets Mac. SwiftData caches records, cursor, pending mutations and conflicts. `DayCore` contains portable Swift value types and sync-state tests. Apple-only code must be built in Xcode; Linux parsing does not prove it compiles against Apple SDKs.
+1. In Xcode, add your Apple Account under **Xcode → Settings → Accounts**.
+2. Connect and unlock the device. Accept **Trust This Computer** if prompted.
+3. Select the **DayOS-iOS** scheme and the connected device.
+4. Select the app target → **Signing & Capabilities** → choose your team. Keep automatic signing enabled.
+5. Press **Cmd+R**. Follow the device’s Developer Mode prompts, including its restart.
 
-- `Sources/Data`: `AppStore`, `LocalCache`, `APIClient`, `Keychain`.
-- `Sources/Features`: adaptive navigation, Today, lists, editors, conflict resolution, settings.
-- `Sources/Intelligence`: local Apple Foundation Models and Mac-only loopback MLX.
-- `Sources/Integrations`: EventKit calendar, macOS Mail Automation, Vision OCR, ChatGPT JSON import.
+If XcodeGen is missing, install it once with `brew install xcodegen`. iOS and iPadOS 26 or later are required. The physical-device installation still needs acceptance testing.
 
-Read [API](../docs/API.md), [architecture](../docs/ARCHITECTURE.md), [Swift skill guidance](../docs/skills/SWIFT.md) and [checks](../docs/CHECKS.md) before changing synchronization or adding a capability.
+## Trust the server and pair
+
+Install the **public** `dayos-ca.cer` on each device and enable its trust under **Settings → General → About → Certificate Trust Settings**. Apple requires temporarily turning off Lockdown Mode to install a configuration profile; turn it back on afterward. Open DayOS → **Settings**, enter the server’s HTTPS address and a device token, and pair. Keep the CA private key and token private. [Certificate and pairing details](../docs/SELF-HOSTING.md#2-trust-the-https-certificate-and-pair-each-device)
+
+## Run on Mac
+
+Open the same Xcode project, select **DayOS-macOS → My Mac**, choose your signing team, and press **Cmd+R**. Trust the DayOS CA in Keychain Access and pair using the server address and token.
+
+## Shared tests
+
+```sh
+cd /Users/tyler/dev/code-git/DayOS/frontend/Core
+swift test
+```
+
+`project.yml` is the source for the generated Xcode project. SwiftData stores the local cache and pending edits; DayCore contains portable sync logic.
