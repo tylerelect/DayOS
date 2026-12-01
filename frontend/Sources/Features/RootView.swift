@@ -10,13 +10,13 @@ struct RootView: View {
     enum SectionID: String, CaseIterable, Identifiable {
         case today = "Today", tasks = "Tasks", projects = "Projects", calendar = "Calendar", inbox = "Inbox", overviews = "Overviews", conflicts = "Conflicts", recovery = "Recovery"
         var id: String { rawValue }
-        var icon: String { switch self { case .today: "sun.max"; case .tasks: "checklist"; case .projects: "folder"; case .calendar: "calendar"; case .inbox: "tray"; case .overviews: "sparkles"; case .conflicts: "arrow.triangle.branch"; case .recovery: "clock.arrow.circlepath" } }
+        var icon: String { switch self { case .today: "sun"; case .tasks: "list-todo"; case .projects: "folder"; case .calendar: "calendar-days"; case .inbox: "inbox"; case .overviews: "layout-dashboard"; case .conflicts: "git-merge"; case .recovery: "rotate-ccw" } }
         var kind: String? { switch self { case .tasks: "task"; case .projects: "project"; case .calendar: "event"; case .inbox: "source"; case .overviews: "overview"; default: nil } }
     }
     var body: some View {
         NavigationSplitView {
             List(selection: $selection) {
-                ForEach(SectionID.allCases) { section in Label(section.rawValue, systemImage: section.icon).tag(section) }
+                ForEach(SectionID.allCases) { section in Label { Text(section.rawValue) } icon: { Image(section.icon).resizable().scaledToFit().frame(width: 18, height: 18).accessibilityHidden(true) }.tag(section) }
             }
             .navigationTitle("DayOS")
             .toolbar { Button("Settings", systemImage: "gearshape") { showSettings = true } }

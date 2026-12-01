@@ -291,6 +291,7 @@ $('connect').onclick = async () => {
     $('token').value = '';
     $('login').hidden = true;
     $('workspace').hidden = false;
+    $('logout').hidden = false;
     await sync();
     clearInterval(timer);
     timer = setInterval(sync, 3000);

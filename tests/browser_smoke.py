@@ -59,6 +59,8 @@ with tempfile.TemporaryDirectory() as d:
             for page in (a,b):
                 page.on('pageerror',lambda e:errors.append(str(e)))
                 page.goto(url); page.locator('#token').fill(TOKEN); page.locator('#connect').click(); expect(page.locator('#workspace')).to_be_visible(timeout=10000)
+            expect(a.locator('header #logout')).to_be_visible()
+            expect(a.locator('#nav svg')).to_have_count(8)
             backup(work/'data.db', work/'backup.db')
             a.get_by_role('button',name='Tasks',exact=True).click()
             a.route('**/api/sync/mutations', lambda route: route.fulfill(status=409, body='{}'), times=1)
