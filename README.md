@@ -41,6 +41,8 @@ The browser assets intentionally stay in `backend/web/`: Go embeds them at compi
 
 ## Quick deployment
 
+If you are already in the Debian container’s console, use the [container console installer](docs/SELF-HOSTING.md#install-directly-from-the-container-console).
+
 On the Mac, from this repository root. Replace the example host and container settings with your own.
 
 ```sh

@@ -23,6 +23,20 @@ A single-user, native Apple client and self-hosted Go synchronization server for
 
 ## 1. Put the backend on Proxmox
 
+### Install directly from the container console
+
+Open the Debian container’s **Console** in Proxmox and sign in as root. From a trusted DayOS checkout or extracted source archive in the container, run:
+
+```sh
+DAYOS_IP=192.0.2.10 DAYOS_CREATE_LOCAL_CA=1 bash deploy/install-container.sh
+```
+
+Replace the example IPv4 address with the container’s private address. The script installs the required build and security tools inside the container, checks the backend, then enables the service after an HTTPS health check. It preserves the database, existing tokens, and TLS files. It does not require a direct SSH login.
+
+`DAYOS_CREATE_LOCAL_CA=1` explicitly permits creating a dedicated local CA when no TLS files exist. Its private key stays in the container’s root-only `/root/dayos-pki` directory. For device pairing, copy only the public `dayos-ca.cer` certificate. To keep the CA key elsewhere, provision the signed server certificate and key as `/etc/dayos/server.crt` and `/etc/dayos/server.key`, supply its public CA with `DAYOS_CA_FILE`, and omit the local CA flag. If a certificate already exists, the installer requires its matching public CA and will not replace the certificate. Renew console-issued certificates with the same CA, or provision a renewed certificate and key before rerunning the console installer.
+
+### Install from the Proxmox host
+
 Start with a running Debian 13 container with a private IPv4 address and SSH access to the Proxmox host. Set `CTID` and `DAYOS_IP` in the Proxmox host shell, and set `DAYOS_HOST` in your Mac shell. Replace the examples below with your actual settings. The address `192.0.2.10` is for documentation only. The script does not change your RAM allocation, networking, cron jobs, or host firewall.
 
 In the Proxmox host shell, set the target and create the non-login service account if it is missing:
@@ -66,7 +80,7 @@ Expected health: `{"status":"ok"}`. If systemd reports a namespace/mount permiss
 
 ## 2. Trust the HTTPS certificate and pair each device
 
-**Never disable TLS certificate validation or expose port 8000 to the public internet.** The installer creates a private CA dedicated to DayOS, stored at `/root/dayos-pki` on the Proxmox host. Its root private key is never copied into the LXC or the ZIP. Protect that key and the server backups; a trusted CA can issue certificates, so install it only on your own devices and remove its trust if you no longer use it. The public CA certificate is safe to transfer over an authenticated channel.
+**Never disable TLS certificate validation or expose port 8000 to the public internet.** The host installer creates a private CA in `/root/dayos-pki` on the Proxmox host. A fresh console-only install creates its own CA in that directory inside the container only if you opt in. Keep the CA key on the machine that generated it and out of the source archive. Protect that key and the server backups; a trusted CA can issue certificates, so install it only on your own devices and remove its trust if you no longer use it. The public CA certificate is safe to transfer over an authenticated channel.
 
 From your Mac:
 
