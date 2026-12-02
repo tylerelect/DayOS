@@ -9,6 +9,12 @@ echo 'PASS 2 — static analysis, races, syntax and portable Swift client'
 go vet ./...
 go test -race -count=1 ./...
 node --check web/app.js
+node --check web/recurrence.js
+node --check web/ocr.js
+node "$root/tests/recurrence_web_test.cjs"
+node "$root/tests/token_storage_test.cjs"
+node "$root/tests/outbox_web_test.cjs"
+node "$root/tests/ocr_web_test.cjs"
 for f in "$root"/deploy/*.sh; do bash -n "$f"; done
 find "$root/frontend/Sources" -name '*.swift' -print0 | xargs -0 swiftc -frontend -parse
 modules=$(cd "$root/frontend/Core" && swift build --show-bin-path)

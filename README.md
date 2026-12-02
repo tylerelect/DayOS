@@ -20,3 +20,7 @@ Detailed guides cover [self-hosting](docs/SELF-HOSTING.md), [integrations](docs/
 ## Engineering priorities
 
 Reliability and privacy first, then responsiveness and measured performance, then convenience. No cloud inference by default, no public exposure, no silent overwrite of a conflicting edit, no automatic external task writes. Keep the backend simple enough to run in the existing LXC without an AI runtime.
+
+## 0.2.3 update
+
+See [UI_OCR_RELEASE.md](UI_OCR_RELEASE.md) for the adaptive native interface, reviewed image capture, optional browser OCR preparation, durable browser edits, and acceptance checks.

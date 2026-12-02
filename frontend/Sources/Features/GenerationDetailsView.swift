@@ -49,6 +49,8 @@ struct GenerationDetailsView: View {
             .navigationTitle("Generation details")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+        #if os(macOS)
         .frame(minWidth: 320, minHeight: 400)
+        #endif
     }
 }

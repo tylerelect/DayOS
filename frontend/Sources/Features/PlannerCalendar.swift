@@ -7,6 +7,7 @@ struct PlannerCalendar: View {
     @State private var date = Date()
     @State private var mode = "Month"
     @State private var width: CGFloat = 320
+    @Environment(\.dynamicTypeSize) private var dynamicType
     private var calendar: Calendar { .current }
     private var days: [Date] {
         let start = calendar.startOfDay(for: date)
@@ -31,7 +32,11 @@ struct PlannerCalendar: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Picker("Calendar view", selection: $mode) { ForEach(["Month", "Day", "3 days", "Week", "List"], id: \.self) { Text($0) } }.pickerStyle(.segmented)
+                if width < 480 || dynamicType.isAccessibilitySize {
+                    Picker("Calendar view", selection: $mode) { ForEach(["Month", "Day", "3 days", "Week", "List"], id: \.self) { Text($0) } }.pickerStyle(.menu)
+                } else {
+                    Picker("Calendar view", selection: $mode) { ForEach(["Month", "Day", "3 days", "Week", "List"], id: \.self) { Text($0) } }.pickerStyle(.segmented)
+                }
                 HStack {
                     Button("Previous", systemImage: "chevron.left") { move(-1) }.labelStyle(.iconOnly)
                     Spacer()
@@ -57,7 +62,7 @@ struct PlannerCalendar: View {
                     }
                     daySection(date)
                 } else if mode != "List" {
-                    CalendarTimeline(dates: days, records: store.records, edit: edit, availableWidth: width - 32)
+                    CalendarTimeline(dates: days, records: store.records, edit: edit, availableWidth: max(1, width - 32))
                     Text("Agenda & deadlines").font(.headline)
                     ForEach(days, id: \.self) { day in daySection(day) }
                 } else {

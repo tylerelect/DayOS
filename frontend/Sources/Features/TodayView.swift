@@ -6,6 +6,9 @@ struct TodayView: View {
     let edit: (Record) -> Void
     @State private var details: Record?
     @State private var now = Date()
+    @State private var recurrenceCandidates: [RecurrenceAnalysis.Candidate] = []
+    @State private var reviewingRecurrence: RecurrenceAnalysis.Candidate?
+    @State private var showDismissedRecurrences = false
     private var tasks: [Record] { store.records.filter { $0.kind == "task" && !$0.done }.sorted { ($0.due.isEmpty ? "9999" : $0.due) < ($1.due.isEmpty ? "9999" : $1.due) } }
     private var events: [Record] {
         store.records.filter { r in
@@ -14,12 +17,12 @@ struct TodayView: View {
     }
     var body: some View {
         List {
-            Section("Progress") { ProgressDashboard(records: store.records) }
+            Section("Progress") { ProgressDashboard(store: store) }
             Section("Completion checks") {
                 ForEach(store.reminderRecords.filter { (PlannerDates.followUp($0) ?? .distantFuture) <= now }) { r in
                     VStack(alignment: .leading) {
                         Text("Did you finish \(r.title)?")
-                        HStack {
+                        AdaptiveActions {
                             Button("Yes") { var t = r; t.done = true; _ = store.edit(t) }.buttonStyle(.borderless)
                             Button("Postpone") { store.postponeID = r.id }.buttonStyle(.borderless)
                             Button("Delete", role: .destructive) { var t = r; t.deleted = true; _ = store.edit(t) }.buttonStyle(.borderless)
@@ -27,16 +30,41 @@ struct TodayView: View {
                     }
                 }
             }
-            let detected = CalendarTaskDetection.candidates(store.records, knownIDs: Set(store.state.allRecords.map(\.id)))
+            let visibleCandidates = recurrenceCandidates.filter { RecurrenceAnalysis.decision(for: $0, records: store.records) != "dismissed" }
+            let dismissedCandidates = recurrenceCandidates.filter { RecurrenceAnalysis.decision(for: $0, records: store.records) == "dismissed" }
+            Section("Recurring activities") {
+                if visibleCandidates.isEmpty { Text("No repeating tasks detected.").foregroundStyle(.secondary) }
+                ForEach(visibleCandidates) { candidate in
+                    Button { reviewingRecurrence = candidate } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label("Repeating task detected", systemImage: "repeat")
+                                .font(.caption).foregroundStyle(.secondary)
+                            Text(candidate.title).font(.headline)
+                            Text("\(candidate.occurrences.count) occurrences · \(candidate.pattern)" + (RecurrenceAnalysis.decision(for: candidate, records: store.records) == "reviewed" ? " · Reviewed" : "")).font(.caption).foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }.buttonStyle(.plain)
+                }
+                if !dismissedCandidates.isEmpty {
+                    DisclosureGroup("Dismissed repeating tasks (\(dismissedCandidates.count))", isExpanded: $showDismissedRecurrences) {
+                        ForEach(dismissedCandidates) { candidate in
+                            Button(candidate.title) { reviewingRecurrence = candidate }
+                        }
+                    }
+                }
+            }
+            let groupedIDs = Set(recurrenceCandidates.flatMap { $0.occurrences.map(\.id) })
+            let detected = CalendarTaskDetection.candidates(store.records, knownIDs: Set(store.state.allRecords.map(\.id))).filter { !groupedIDs.contains($0.id) }
             if !detected.isEmpty {
                 Section("Detected work on your calendar") {
                     Text("Confirm which calendar items are tasks. The original calendar stays unchanged.").font(.caption).foregroundStyle(.secondary)
+                    DisclosureGroup("Review \(detected.count) individual calendar items") {
                     ForEach(detected) { event in
                         VStack(alignment: .leading) {
                             Text(event.title)
                             if let date = PlannerDates.instant(event.start) { Text(date.formatted()).font(.caption) }
                             Button("Track as task") { edit(CalendarTaskDetection.task(from: event)) }.buttonStyle(.borderless)
                         }
+                    }
                     }
                 }
             }
@@ -96,7 +124,7 @@ struct TodayView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(r.title).font(.headline); Text(r.body).font(.subheadline)
                         if !r.due.isEmpty { Text("Suggested due: \(r.due)").font(.caption) }
-                        HStack {
+                        AdaptiveActions {
                             Button("Add task") { store.acceptSuggestion(r) }.buttonStyle(.borderless)
                             Button("Dismiss") { var v = r; v.done = true; _ = store.edit(v) }.buttonStyle(.borderless)
                         }
@@ -123,6 +151,15 @@ struct TodayView: View {
                 now = Date()
                 do { try await Task.sleep(for: .seconds(15)) } catch { break }
             }
+        }
+        .task(id: store.records.filter { ["task", "event", "subject", "project"].contains($0.kind) }) {
+            let snapshot = store.records, zone = TimeZone.current, date = Date()
+            let result = await Task.detached(priority: .userInitiated) { RecurrenceAnalysis.analyze(snapshot, now: date, timeZone: zone) }.value
+            guard !Task.isCancelled else { return }
+            recurrenceCandidates = result
+        }
+        .sheet(item: $reviewingRecurrence) { candidate in
+            RecurrenceReview(store: store, candidate: candidate, edit: edit)
         }
         .sheet(item: $details) { GenerationDetailsView(store: store, overview: $0) }
     }

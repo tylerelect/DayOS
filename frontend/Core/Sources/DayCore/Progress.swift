@@ -30,6 +30,11 @@ public enum PlannerDates {
             return a < end && b > start
         }
     }
+    /// 84 consecutive local calendar dates ending today, including across DST.
+    public static func activityDays(ending date: Date, calendar: Calendar = .current) -> [Date] {
+        let end = calendar.startOfDay(for: date)
+        return (0..<84).compactMap { calendar.date(byAdding: .day, value: $0 - 83, to: end) }
+    }
     public static func completions(_ records: [Record], calendar: Calendar = .current) -> [String: Int] {
         var result: [String: Int] = [:]
         for r in records where r.kind == "task" && r.done && !r.deleted {

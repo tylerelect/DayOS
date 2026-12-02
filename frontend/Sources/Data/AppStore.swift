@@ -158,6 +158,21 @@ final class AppStore {
         try Keychain.save(key); token = key; endpoint = url.absoluteString
         UserDefaults.standard.set(endpoint, forKey: "DayOS.endpoint")
     }
+    func configureLocalPairing() async {
+        #if os(iOS)
+        guard let file = Bundle.main.url(forResource: "LocalPairing", withExtension: "plist") else { return }
+        do {
+            let data = try Data(contentsOf: file)
+            struct Pairing: Decodable { let endpoint: String; let token: String }
+            let pairing = try PropertyListDecoder().decode(Pairing.self, from: data)
+            let url = try APIClient.validatedURL(pairing.endpoint)
+            guard token != pairing.token || (try? APIClient.validatedURL(endpoint)) != url else { return }
+            try await configure(endpoint: pairing.endpoint, token: pairing.token)
+        } catch {
+            status = "Pairing failed · \(error.localizedDescription)"
+        }
+        #endif
+    }
     private func client() throws -> APIClient {
         guard !endpoint.isEmpty, !token.isEmpty else { throw AppError(message: "Not paired") }
         return APIClient(endpoint: try APIClient.validatedURL(endpoint), token: token)
@@ -244,7 +259,9 @@ final class AppStore {
                 }
             }
             try await pull(api)
-            connected = true; status = "Synced \(Date().formatted(date: .omitted, time: .shortened))"
+            if !connected { connected = true }
+            let message = "Synced \(Date().formatted(date: .omitted, time: .shortened))"
+            if status != message { status = message }
         } catch SyncTransportError.historyChanged {
             pauseAfterHistoryChange()
         } catch is CancellationError { } catch { connected = false; status = "Offline or sync unavailable · \(error.localizedDescription)" }

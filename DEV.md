@@ -3,7 +3,7 @@
 ## iPhone and iPad — on the Mac
 
 ```sh
-cd /Users/tyler/dev/code-git/DayOS/frontend
+cd /Users/tyler/dev/code_git/DayOS/frontend
 # Install XcodeGen once if needed: brew install xcodegen
 xcodegen generate
 open DayOS.xcodeproj
@@ -27,7 +27,7 @@ Use the container’s actual private address. For a **new installation with no e
 ## Checks — on the Mac
 
 ```sh
-cd /Users/tyler/dev/code-git/DayOS
+cd /Users/tyler/dev/code_git/DayOS
 bash tests/check.sh
 bash tests/native_cache_smoke.sh
 ```

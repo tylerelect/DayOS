@@ -5,6 +5,18 @@ import Testing
 struct PlannerTests {
     let utc = TimeZone(secondsFromGMT: 0)!
     private var calendar: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = utc; return c }
+    @Test func heatmapUsesConsecutiveLocalCalendarDaysAcrossDST() throws {
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = try #require(TimeZone(identifier: "America/Detroit"))
+        let now = try #require(PlannerDates.instant("2026-11-10T17:00:00Z"))
+        let days = PlannerDates.activityDays(ending: now, calendar: local)
+        #expect(days.count == 84)
+        #expect(Set(days.map { PlannerDates.dayKey($0, calendar: local) }).count == 84)
+        #expect(days.last == local.startOfDay(for: now))
+        for (a, b) in zip(days, days.dropFirst()) {
+            #expect(local.dateComponents([.day], from: a, to: b).day == 1)
+        }
+    }
     @Test func taskFollowupExcludesEventsAndCompletedWork() throws {
         let start = try #require(PlannerDates.instant("2026-12-01T14:00:00Z"))
         var r = Record(kind: "task", title: "Workout", start: start.ISO8601Format(), end: start.addingTimeInterval(3600).ISO8601Format())

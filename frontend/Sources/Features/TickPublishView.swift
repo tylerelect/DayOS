@@ -45,7 +45,9 @@ struct TickPublishView: View {
                 }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 320, minHeight: 400)
+        #endif
     }
 
     private func publish() async {

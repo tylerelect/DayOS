@@ -17,24 +17,18 @@ struct RootView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $selection) {
-                ForEach(SectionID.allCases) { section in Label { Text(section.rawValue) } icon: { Image(section.icon).resizable().scaledToFit().frame(width: 18, height: 18).accessibilityHidden(true) }.tag(section) }
+                ForEach(SectionID.allCases) { section in Label { Text(section.rawValue) } icon: { Image(section.icon).renderingMode(.template).resizable().scaledToFit().frame(width: 18, height: 18).accessibilityHidden(true) }.tag(section) }
             }
             .navigationTitle("DayOS")
             .toolbar { Button("Settings", systemImage: "gearshape") { showSettings = true } }
         } detail: {
             detail.id(store.workspaceVersion).navigationTitle((selection ?? .today).rawValue)
                 .toolbar {
-                    ToolbarItem { Button("Sync", systemImage: "arrow.clockwise") { Task { await store.sync() } }.disabled(store.syncing) }
+                    ToolbarItem { Button("Sync", systemImage: "arrow.clockwise") { Task { await store.sync() } }.disabled(store.state.recoveryRequired == true || store.endpoint.isEmpty) }
                     ToolbarItem { Button("Settings", systemImage: "gearshape") { showSettings = true } }
                 }
                 .safeAreaInset(edge: .bottom) {
-                    HStack {
-                        Label(store.connected ? "Online" : "Offline", systemImage: store.connected ? "checkmark.circle" : "wifi.slash")
-                        if store.syncing { ProgressView().controlSize(.small) }
-                        Text(store.status).lineLimit(1).truncationMode(.tail)
-                        Spacer()
-                        if !store.state.pending.isEmpty { Text("\(store.state.pending.count) pending") }
-                    }.font(.caption).foregroundStyle(.secondary).padding(10).background(.bar)
+                    SyncStatusBar(store: store)
                 }
         }
         .onChange(of: store.state.recoveryRequired, initial: true) { _, required in
@@ -56,6 +50,7 @@ struct RootView: View {
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
+            await store.configureLocalPairing()
             while !Task.isCancelled {
                 await store.sync()
                 await store.refreshTaskNotifications()

@@ -67,3 +67,6 @@ node_modules/
 *.dmg
 *.zip
 *.tar.gz
+
+# Local iPhone pairing bundled only in personal builds
+/frontend/Sources/LocalPairing.plist

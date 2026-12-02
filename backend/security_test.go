@@ -158,3 +158,22 @@ func TestMutationAcceptsValidRecordWithJSONEscapes(t *testing.T) {
 		t.Fatalf("escaped text failed round trip: %v", err)
 	}
 }
+
+func TestLocalOCRAssetPolicy(t *testing.T) {
+	h := testService(t).handler()
+	for _, path := range []string{"/ocr/available.json", "/ocr.js"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 200 || strings.Contains(w.Header().Get("Content-Security-Policy"), "unsafe-eval") || !strings.Contains(w.Header().Get("Content-Security-Policy"), "connect-src 'self'") {
+			t.Fatalf("Unexpected policy: %s %d %s", path, w.Code, w.Header().Get("Content-Security-Policy"))
+		}
+	}
+	for _, path := range []string{"/ocr/LICENSE-js.txt", "/ocr/private.json", "/ocr/../../secret", "/ocr/tesseract-core-custom.wasm"} {
+		if allowedOCRAsset(path) {
+			t.Fatalf("Unexpected allowed asset: %s", path)
+		}
+	}
+	if !allowedOCRAsset("/ocr/tesseract-core-relaxedsimd-lstm.wasm.js") || !allowedOCRAsset("/ocr/tesseract-core-lstm.wasm") {
+		t.Fatal("Missing local core variant")
+	}
+}

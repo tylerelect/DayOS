@@ -26,6 +26,17 @@ import (
 //go:embed web/*
 var web embed.FS
 
+// Keep the static OCR allowlist closed to traversal and arbitrary embedded files.
+var ocrCoreAsset = regexp.MustCompile(`^/ocr/tesseract-core(?:-(?:simd|relaxedsimd))?(?:-lstm)?\.wasm(?:\.js)?$`)
+
+func allowedOCRAsset(path string) bool {
+	switch path {
+	case "/ocr/available.json", "/ocr/tesseract.min.js", "/ocr/worker.min.js", "/ocr/eng.traineddata.gz":
+		return true
+	}
+	return ocrCoreAsset.MatchString(path)
+}
+
 type Record struct {
 	ID               string `json:"id"`
 	Kind             string `json:"kind"`
@@ -488,7 +499,10 @@ func (s *service) handler() http.Handler {
 		write(w, 200, res)
 	})
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		name := map[string]string{"/": "index.html", "/app.js": "app.js", "/style.css": "style.css"}[r.URL.Path]
+		name := map[string]string{"/": "index.html", "/app.js": "app.js", "/recurrence.js": "recurrence.js", "/ocr.js": "ocr.js", "/style.css": "style.css"}[r.URL.Path]
+		if name == "" && allowedOCRAsset(r.URL.Path) {
+			name = strings.TrimPrefix(r.URL.Path, "/")
+		}
 		if name == "" {
 			http.NotFound(w, r)
 			return
@@ -498,7 +512,24 @@ func (s *service) handler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Content-Type", map[string]string{"index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "style.css": "text/css; charset=utf-8"}[name])
+		contentType := map[string]string{"index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "recurrence.js": "text/javascript; charset=utf-8", "ocr.js": "text/javascript; charset=utf-8", "style.css": "text/css; charset=utf-8"}[name]
+		if strings.HasPrefix(name, "ocr/") {
+			switch {
+			case strings.HasSuffix(name, ".js"):
+				contentType = "text/javascript; charset=utf-8"
+			case strings.HasSuffix(name, ".wasm"):
+				contentType = "application/wasm"
+			case strings.HasSuffix(name, ".json"):
+				contentType = "application/json"
+			default:
+				contentType = "application/octet-stream"
+			}
+			// Worker-side Emscripten compilation only. Main app retains its strict script policy.
+			if name == "ocr/worker.min.js" {
+				w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; object-src 'none'; base-uri 'none'")
+			}
+		}
+		w.Header().Set("Content-Type", contentType)
 		w.Write(data)
 	})
 	slots := make(chan struct{}, 8)
@@ -508,7 +539,7 @@ func (s *service) handler() http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; object-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; object-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 		if strings.HasPrefix(r.URL.Path, "/api/") && !s.auth(r) {
 			write(w, 401, map[string]string{"error": "unauthorized"})
 			return

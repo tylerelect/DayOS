@@ -7,7 +7,7 @@ The SwiftUI app runs on iPhone, iPad, and Mac. Xcode runs on the Mac and install
 On the Mac, with current Xcode and XcodeGen installed:
 
 ```sh
-cd /Users/tyler/dev/code-git/DayOS/frontend
+cd /Users/tyler/dev/code_git/DayOS/frontend
 xcodegen generate
 open DayOS.xcodeproj
 ```
@@ -31,7 +31,7 @@ Open the same Xcode project, select **DayOS-macOS → My Mac**, choose your sign
 ## Shared tests
 
 ```sh
-cd /Users/tyler/dev/code-git/DayOS/frontend/Core
+cd /Users/tyler/dev/code_git/DayOS/frontend/Core
 swift test
 ```
 
@@ -40,3 +40,9 @@ swift test
 ## Apple Reminders alerts
 
 See [Apple Reminders setup](../docs/INTEGRATIONS.md#apple-reminders-021). Use one active writer (prefer Mac), and alerts-only mode on other Apple devices sharing your iCloud DayOS list. Reminders access is optional; existing local notifications remain the fallback.
+
+## Local iPhone pairing
+
+Personal iOS builds can bundle `Sources/LocalPairing.plist` with string keys `endpoint` and `token`. This file is gitignored and excluded from the Mac target. Regenerate the Xcode project after creating or removing it. On foreground activation, the app validates the HTTPS pairing and saves the token in Keychain, then runs its existing sync loop. Updates can replace the bundled token for the same server. Pairing to a different server still requires a separate workspace.
+
+The token is extractable from personal app builds containing this file. Remove the file and regenerate before distributing a build. Trusted server certificates are still required.

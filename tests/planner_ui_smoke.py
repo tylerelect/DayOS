@@ -19,15 +19,45 @@ with sync_playwright() as p:
       save(record('gym','event','Workout',{start:a.toISOString(),end:b.toISOString()}));
       save(record('meeting','event','Meeting',{start:new Date(+a+1800000).toISOString(),end:new Date(+b+1800000).toISOString()}));
       save(record('subject','subject','Computer science'));
-      window.fetch=async(url,opts)=>{let result;if(url.includes('changes?after=')){const after=Number(url.split('after=')[1]);result={history:'fixture',cursor:seq,changes:changes.filter(c=>c.record.revision>after),more:false};}else if(url.endsWith('mutations')){const m=JSON.parse(opts.body);if((rows.get(m.record.id)?.revision||0)!==m.base)throw Error('Unexpected stale fixture write');result={history:'fixture',record:save(m.record)};}else throw Error(url);return {ok:true,status:200,json:async()=>result};};
+      for(let i=1;i<=3;i++){const start=new Date(a);start.setDate(start.getDate()-7*i);save(record('weekly-'+i,'event','Weekly lecture',{start:start.toISOString(),end:new Date(+start+3600000).toISOString()}));}
+      window.fixtureSave=save; window.fixtureRows=rows; window.fixtureRecord=record; window.fetch=async(url,opts)=>{let result;if(url.includes('changes?after=')){const after=Number(url.split('after=')[1]);result={history:'fixture',cursor:seq,changes:changes.filter(c=>c.record.revision>after),more:false};}else if(url.endsWith('mutations')){const m=JSON.parse(opts.body);if((rows.get(m.record.id)?.revision||0)!==m.base)throw Error('Unexpected stale fixture write');result={history:'fixture',record:save(m.record)};}else throw Error(url);return {ok:true,status:200,json:async()=>result};};
     }''')
-    page.add_script_tag(content=(ROOT/'app.js').read_text());page.locator('#token').fill('fixture');page.locator('#connect').click()
+    page.add_script_tag(content=(ROOT/'recurrence.js').read_text());page.add_script_tag(content=(ROOT/'app.js').read_text());page.locator('#token').fill('fixture');page.locator('#connect').click()
     expect(page.locator('#workspace')).to_be_visible();expect(page.get_by_role('heading',name='Did you finish Finish homework?')).to_be_visible();expect(page.locator('.heatmap span')).to_have_count(84)
-    expect(page.get_by_role('heading',name='Detected work on your calendar')).to_be_visible();expect(page.get_by_role('button',name='Track as task')).to_have_count(1)
+    expect(page.get_by_role('heading',name='Detected work on your calendar')).to_be_visible();page.get_by_text('Review 1 individual calendar items',exact=True).click();expect(page.get_by_role('button',name='Track as task')).to_have_count(1)
+    candidate=page.locator('.recurrence-card').filter(has_text='Weekly lecture');expect(candidate).to_have_count(1)
+    candidate.click();review=page.locator('#recurrence-dialog');expect(review).to_be_visible();expect(review.get_by_role('heading',name='Weekly lecture')).to_be_visible();review.get_by_text('All 3 dated records and gaps').click();expect(review.get_by_text('7 calendar-day gap',exact=False)).to_have_count(2)
+    review.get_by_role('button',name='Confirm suggestion for review only').click();expect(review).to_be_hidden();expect(candidate).to_contain_text('Reviewed');candidate.click();review.get_by_role('button',name='Not a repeating task').click();expect(review).to_be_hidden();expect(candidate).to_have_count(0)
+    page.get_by_text('Dismissed repeating tasks (1)',exact=True).click();page.get_by_role('button',name='Weekly lecture',exact=True).click();review.get_by_role('button',name='Restore repeating task suggestion').click();expect(candidate).to_have_count(1)
+    assert page.evaluate("[...fixtureRows.values()].filter(r=>r.kind==='setting').length")==1
+    assert page.evaluate("[...fixtureRows.values()].filter(r=>r.kind==='event'&&r.title==='Weekly lecture').length")==3
+    # Test an externally created task arriving through the live one-second poll.
+    page.get_by_role('button',name='Tasks',exact=True).click();page.evaluate("fixtureSave(fixtureRecord('remote-task','task','Remote task from another device'))");expect(page.get_by_role('heading',name='Remote task from another device')).to_be_visible(timeout=5000)
+    page.get_by_role('button',name='Today',exact=True).click()
+    for width,height in [(1920,1080),(3840,2160),(390,844)]:
+        page.set_viewport_size({'width':width,'height':height})
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), (width,page.evaluate('document.documentElement.scrollWidth'))
+        if width>=1920:
+            assert page.locator('.dashboard').evaluate('(e)=>getComputedStyle(e).gridTemplateColumns.split(" ").length')==3
+            assert page.locator('#workspace').evaluate('(e)=>e.getBoundingClientRect().width')>=width-1
+            assert page.locator('#nav').evaluate('(e)=>getComputedStyle(e).flexDirection')=='column'
+        else: assert page.locator('.dashboard').evaluate('(e)=>getComputedStyle(e).flexDirection')=='column'
+
     check=page.locator('#completion-checks article');check.get_by_role('button',name='Postpone').click();expect(page.locator('#task-dialog')).to_be_visible();page.get_by_role('button',name='Reschedule',exact=True).click();page.get_by_role('button',name='Extend +1 hour').click();page.get_by_role('button',name='Save',exact=True).click();expect(page.locator('#task-dialog')).to_be_hidden();expect(check).to_have_count(0)
     page.get_by_role('button',name='Calendar',exact=True).click();page.get_by_role('button',name='Day',exact=True).click();expect(page.locator('.timeline-block')).to_have_count(3);assert page.locator('.timeline-block').first.evaluate('(e)=>e.style.width')
     page.get_by_role('button',name='Academics',exact=True).click();page.get_by_role('button',name='New assignment / exam').click();page.locator('#task-dialog').get_by_label('Title',exact=True).fill('Java final');page.get_by_role('button',name='Save',exact=True).click();expect(page.get_by_role('heading',name='Java final')).to_be_visible();page.get_by_role('button',name='Plan study session').click();page.get_by_role('button',name='Save',exact=True).click();expect(page.get_by_role('heading',name='Study: Java final')).to_be_visible();session=page.locator('article').filter(has=page.get_by_role('heading',name='Study: Java final'));session.get_by_role('button',name='Complete',exact=True).click();expect(session.get_by_role('button',name='Reopen',exact=True)).to_be_visible()
     page.get_by_role('button',name='Today',exact=True).click();expect(page.locator('.heatmap .heat-1')).to_have_count(1)
+    # Native Live Text clipboard workflow does not require the optional OCR engine.
+    page.get_by_role('button',name='Inbox',exact=True).click();page.get_by_role('button',name='Import image / Live Text',exact=True).click()
+    capture=page.locator('#capture-dialog');expect(capture).to_be_visible();expect(capture.get_by_role('button',name='Save to Inbox')).to_be_disabled()
+    page.evaluate("""() => {if(!crypto.subtle)Object.defineProperty(crypto,'subtle',{value:{digest:async()=>new Uint8Array(32).fill(7).buffer}})}""")
+    capture.get_by_label('Review extracted text').fill('Finish Java homework <script>literal</script>')
+    assert page.evaluate("[...fixtureRows.values()].filter(r=>r.kind==='source').length")==0
+    capture.get_by_role('button',name='Save to Inbox').click();expect(capture).to_be_hidden()
+    expect(page.get_by_role('heading',name='Image capture',exact=True)).to_be_visible()
+    assert page.evaluate("[...fixtureRows.values()].find(r=>r.kind==='source').body")=='Finish Java homework <script>literal</script>'
+    page.get_by_role('button',name='Import image / Live Text',exact=True).click();capture.get_by_label('Review extracted text').fill('Finish Java homework <script>literal</script>');capture.get_by_role('button',name='Save to Inbox').click();expect(capture.get_by_role('status')).to_contain_text('already captured');assert page.evaluate("[...fixtureRows.values()].filter(r=>r.kind==='source').length")==1
+    capture.get_by_role('button',name='Cancel',exact=True).click();expect(capture).to_be_hidden()
     assert not errors, errors
     browser.close()
-print('PASS: browser dashboard, task detection, postpone, hourly timeline, academic task and study-session completion (synthetic server)')
+print('PASS: browser dashboard, task detection, postpone, hourly timeline, academic task, study-session completion and reviewed image text capture (synthetic server)')

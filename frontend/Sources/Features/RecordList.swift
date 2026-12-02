@@ -19,6 +19,7 @@ struct RecordList: View {
     }
     var body: some View {
         List {
+            if kind == "task" { ProgressDashboard(store: store) }
             if kind == "task" { Picker("Tasks", selection: $taskFilter) { ForEach(["All", "Open", "Completed"], id: \.self) { Text($0) } }.pickerStyle(.segmented) }
             if items.isEmpty { ContentUnavailableView("Nothing here yet", systemImage: "tray", description: Text("Add a record or import a source from Settings.")) }
             ForEach(items) { r in
@@ -42,7 +43,7 @@ struct RecordList: View {
                             }
                         }
                     }
-                    HStack {
+                    AdaptiveActions {
                         if ["task", "project", "source"].contains(kind) { Button(kind == "source" && r.source != "Manual" ? "Link project" : "Edit") { edit(r) }.buttonStyle(.borderless) }
                         if kind == "source" { Button("Analyze locally") { Task { await store.generate(deep: false, focused: r) } }.disabled(store.generating).buttonStyle(.borderless) }
                         if kind == "overview" {

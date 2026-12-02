@@ -65,6 +65,9 @@ struct RecordEditor: View {
                 if let a = PlannerDates.instant(draft.start) { scheduled = true; start = a; end = PlannerDates.instant(draft.end) ?? a.addingTimeInterval(3600) }
                 if let parsed = try? Date(draft.due, strategy: Date.ISO8601FormatStyle(timeZone: .current).year().month().day().dateSeparator(.dash)) { date = parsed }
             }
-        }.frame(minWidth: 320, minHeight: 360)
+        }
+        #if os(macOS)
+        .frame(minWidth: 320, minHeight: 360)
+        #endif
     }
 }

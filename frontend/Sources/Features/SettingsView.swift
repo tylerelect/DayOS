@@ -12,6 +12,7 @@ struct SettingsView: View {
     @State private var importing = false
     @State private var fileKind = "chat"
     @State private var working = false
+    @State private var captureDraft: CaptureDraft?
     @State private var status = ""
     @State private var reminders = TaskReminders.enabled
     var body: some View {
@@ -66,7 +67,7 @@ struct SettingsView: View {
                     Button("Import ChatGPT conversations.json", systemImage: "doc") { fileKind = "chat"; importing = true }.disabled(working)
                     PhotosPicker(selection: $photo, matching: .images) { Label("Extract text from Photos", systemImage: "photo") }.disabled(working)
                     Button("Extract text from image file", systemImage: "doc.viewfinder") { fileKind = "image"; importing = true }.disabled(working)
-                    Text("Scan assignment screenshots, messages or notes. Both options use on-device OCR, save only the recognized text to Inbox, and let you review it before generating tasks.").font(.caption)
+                    Text("Scan assignment screenshots, messages or notes. Both options use Apple Vision on device. Review and edit the text or select it with Live Text before saving to Inbox.").font(.caption)
                 }
                 Section("Local intelligence") {
                     Text("Apple Intelligence generates on the current device. On Mac, Deep analysis uses a separately started MLX server at 127.0.0.1:8080. Both save results to the shared workspace.")
@@ -79,6 +80,9 @@ struct SettingsView: View {
                     Text("\(store.records.count) records · \(store.state.pending.count) pending · \(store.unresolved.count) conflicts").font(.caption)
                 }
             }.navigationTitle("Settings").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .sheet(item: $captureDraft) { draft in
+                CaptureReviewView(store: store, draft: draft) { status = $0 }
+            }
             .onAppear { if !store.endpoint.isEmpty { endpoint = store.endpoint } }
             .onChange(of: photo) { _, item in
                 guard let item else { return }
@@ -95,16 +99,20 @@ struct SettingsView: View {
                     return try await capture(data)
                 } }
             }
-        }.frame(minWidth: 320, minHeight: 400)
+        }
+        #if os(macOS)
+        .frame(minWidth: 320, minHeight: 400)
+        #endif
     }
     @MainActor private func run(_ operation: () async throws -> String) async {
         guard !working else { return }; working = true; defer { working = false }
         do { status = try await operation() } catch { status = error.localizedDescription }
     }
     @MainActor private func capture(_ data: Data) async throws -> String {
+        let workspace = store.workspaceVersion
         let text = try await Capture.recognize(data)
-        let id = Capture.stableID("ocr", text)
-        let n = try store.importRecords([Record(id: id, kind: "source", title: "Screenshot capture", body: String(text.prefix(40000)), source: "On-device Vision OCR")])
-        return n == 0 ? "Already imported." : "Text captured locally. Generate an overview to identify possible tasks."
+        guard workspace == store.workspaceVersion else { throw AppError(message: "Workspace changed during capture. Try again after recovery.") }
+        captureDraft = CaptureDraft(data: data, text: text, workspace: workspace)
+        return "Review the extracted text before importing."
     }
 }

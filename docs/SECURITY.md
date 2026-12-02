@@ -54,3 +54,7 @@ References consulted:
 ### Apple Reminders integration (0.2.1)
 
 Explicit native full Reminders permission is required. Writes are limited to valid DayOS-linked items in the single writable list named DayOS selected by the user through creation of that list. Task titles, task IDs, completion flags and follow-up dates are copied to the OS-configured Reminders account (potentially iCloud); no task bodies, credentials or source records are sent. User-supplied reminder text and unlinked items are not imported. No Linux/iCloud API or new server endpoint. An external link may be edited by users with access to the list; use a private, unshared list. Do not enable writer mode on more than one installation. EventKit and iCloud security/availability are outside the portable test scope.
+
+## Browser journal and optional OCR (0.2.3)
+
+Remembered sessions retain pending payloads and recovery evidence in browser-local storage; Web Locks guard concurrent journal writers. Use a private trusted profile. The optional OCR adapter downloads only embedded same-origin assets, and never posts image bytes. The build-time asset preparation script is explicit, version-pinned and uses npm pack without lifecycle scripts. It adds third-party OCR code to the trusted computing base; audit it before deployment. No real asset installation or vulnerability scan of the OCR bundle was possible in this environment. Only the OCR worker response allows WASM compilation; the main application script policy is unchanged.

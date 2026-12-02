@@ -1,9 +1,45 @@
 'use strict';
 const $ = id => document.getElementById(id);
-let token = '', cursor = 0, records = new Map(), conflicts = new Map(), kind = 'today', busy = false, timer = null, pending = null, writing = false;
+let token = '', cursor = 0, records = new Map(), conflicts = new Map(), kind = 'today', busy = false, timer = null, outbox = [], writing = false;
 const el = (tag, text) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; return n; };
 let retryAfter = 0;
 let history = null, recoveryRequired = false, recovery = [];
+// Persist only unsent operations and recovery evidence, not the entire imported workspace.
+// An origin-wide Web Lock prevents two remembered tabs from overwriting each other's journal.
+let journalKey = null, releaseJournal = null, journalError = false;
+function persistJournal() {
+  if (!journalKey) return true;
+  try {
+    localStorage.setItem(journalKey, JSON.stringify({version:1, history, outbox, recoveryRequired, recovery}));
+    journalError = false; return true;
+  } catch { journalError = true; $('status').textContent = 'Browser storage failed · edits paused until storage is available'; return false; }
+}
+async function openJournal(value) {
+  if (location.protocol !== 'https:' || !navigator.locks || !crypto.subtle) return false;
+  const key = 'dayos.journal.' + Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,'0')).join('');
+  const acquired = await new Promise((resolve,reject)=>{
+    void navigator.locks.request('dayos.workspace.journal', {ifAvailable:true}, async lock=>{
+      if (!lock) { resolve(false); return; }
+      await new Promise(unlock=>{releaseJournal=unlock;resolve(true);});
+    }).catch(reject);
+  });
+  if (!acquired) throw Error('Another DayOS tab is open. Close it before using remembered login here.');
+  try {
+    let raw;
+    try { raw=localStorage.getItem(key); } catch { releaseJournal?.();releaseJournal=null;return false; }
+    if(raw){
+      const saved=JSON.parse(raw);
+      if(saved.version!==1 || !Array.isArray(saved.outbox) || !Array.isArray(saved.recovery) || (saved.history!==null && typeof saved.history!=='string') || typeof saved.recoveryRequired!=='boolean' || saved.outbox.some(m=>!m || typeof m.id!=='string'||!Number.isSafeInteger(m.base)||!m.record||typeof m.record.id!=='string'||m.base!==m.record.revision) || (saved.outbox.length&&!saved.history)) throw Error('Saved edit journal is invalid. Do not clear browser storage; export it for recovery.');
+      history=saved.history;outbox=saved.outbox;recovery=saved.recovery;recoveryRequired=saved.recoveryRequired;
+    } else { try { localStorage.setItem(key,JSON.stringify({version:1,history:null,outbox:[],recoveryRequired:false,recovery:[]})); } catch { releaseJournal?.();releaseJournal=null;return false; } }
+    journalKey=key; retryAfter=Date.now(); return true;
+  } catch(e){ releaseJournal?.();releaseJournal=null;throw e; }
+}
+function queued(id){return outbox.some(m=>m.record.id===id);}
+function queueLabel(){return outbox.length?' · '+outbox.length+' pending '+(journalKey?'(saved on this browser)':'(this tab only)'):'';}
+function syncStatus(message){$('status').textContent=message+queueLabel();$('retry').hidden=!outbox.length;}
+function visibleRecords(){const result=new Map(records);for(const m of outbox)result.set(m.record.id,m.record);return [...result.values()];}
+
 class HistoryChanged extends Error {}
 async function api(path, body, proof = history) {
   const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
@@ -23,6 +59,7 @@ async function api(path, body, proof = history) {
 function pauseForRecovery() {
   recoveryRequired = true;
   kind = 'recovery';
+  persistJournal();
   $('status').textContent = 'Sync paused · review workspace recovery';
   render();
 }
@@ -37,64 +74,62 @@ async function sync() {
   busy = true;
   try {
     let p;
-    const previous = cursor;
+    const previous = cursor, previousHistory = history;
     do {
       p = await api('changes?after=' + cursor);
       history = p.history;
       for (const c of p.changes) { if (c.record) applyRecord(c.record); if (c.conflict) applyConflict(c.conflict); }
       cursor = p.cursor;
     } while (p.more);
-    $('status').textContent = 'Synced · ' + new Date().toLocaleTimeString();
+    if ((previousHistory !== history || journalError) && !persistJournal()) return;
+    syncStatus('Synced');
     if (previous !== cursor || !$('items').children.length) render();
     refreshPrompts();
   } catch (e) {
     if (e instanceof HistoryChanged) pauseForRecovery();
-    else $('status').textContent = e.message + ' · retrying';
+    else syncStatus(e.message + ' · retrying');
   }
-  finally { busy = false; if (pending && !writing && !recoveryRequired && retryAfter > 0 && Date.now() >= retryAfter) void sendPending(); }
+  finally { busy = false; if (outbox.length && !writing && !recoveryRequired && !journalError && Date.now() >= retryAfter) void sendPending(); }
 }
 function newRecord(k, t, b, d) { return { id: crypto.randomUUID(), kind: k, title: t, body: b, project: '', due: d, start: '', end: '', done: false, deleted: false, source: 'Web', model: '', created: new Date().toISOString(), revision: 0 }; }
 async function sendPending() {
-  if (!pending || writing || busy || recoveryRequired || !history) return false;
-  writing = true;
+  if (!outbox.length || writing || busy || recoveryRequired || !history || !persistJournal()) return false;
+  const operation=outbox[0]; writing=true;
   try {
-    const result = await api('mutations', pending); applyResult(result);
-    pending = null; retryAfter = 0; $('retry').hidden = true; render();
-    if (result.conflict && !result.conflict.resolved) { $('status').textContent = 'Edit preserved as a conflict. Review both versions.'; return false; }
+    const result=await api('mutations',operation); applyResult(result);
+    outbox.shift();
+    if(!persistJournal()){outbox.unshift(operation);return false;} // replay the identical receipt if the commit could not be saved
+    retryAfter=0; syncStatus('Synced'); render();
+    if(result.conflict && !result.conflict.resolved){syncStatus('Edit preserved as a conflict. Review both versions.');return false;}
     return true;
-  } catch (e) {
-    if (e instanceof HistoryChanged) pauseForRecovery();
-    else if (e.status === 400 || e.status === 409) {
-      recovery.push({ record: pending.record, mutation: pending, origin: 'Rejected edit',
-        rejection: e.status === 400 ? 'The server rejected the record. Review the fields before retrying.'
-                                    : 'The server already used this operation ID for different content.' });
-      pending = null;
-      $('retry').hidden = true;
-      $('status').textContent = 'Edit moved to Recovery. You can continue editing other records.';
-      render();
-    } else {
-      $('status').textContent = e.message + ' · pending write retained in this tab';
-      $('retry').hidden = false; retryAfter = Date.now() + 5000;
-    }
+  } catch(e) {
+    if(e instanceof HistoryChanged) pauseForRecovery();
+    else if(e.status===400||e.status===409){
+      const item={record:operation.record,mutation:operation,origin:'Rejected edit',rejection:e.status===400?'The server rejected the record. Review the fields before retrying.':'The server already used this operation ID for different content.'};
+      recovery.push(item);outbox.shift();
+      if(!persistJournal()){outbox.unshift(operation);recovery.pop();return false;}
+      syncStatus('Edit moved to Recovery.');render();
+    } else {syncStatus(e.message+' · retrying pending edits');retryAfter=Date.now()+5000;}
     return false;
-  }
-  finally { writing = false; }
+  } finally {writing=false;}
 }
 async function mutate(r) {
-  if (recoveryRequired || !history) {
-    $('status').textContent = recoveryRequired ? 'Review workspace recovery before writing.' : 'Sync is in progress. Try again shortly.';
-    return false;
-  }
-  if (pending || writing) { $('status').textContent = 'Retry the pending write before making another change.'; return false; }
-  const encoder = new TextEncoder();
-  if (encoder.encode(r.title).length > 1000 || encoder.encode(r.body).length > 200000) {
-    $('status').textContent = 'Title or details exceed the server size limit. Shorten the text and try again.';
-    return false;
-  }
-  pending = { id: crypto.randomUUID(), base: r.revision, record: r };
-  while (busy && !recoveryRequired) await new Promise(resolve => setTimeout(resolve, 50));
-  if (!pending) return false;
-  const success = await sendPending(); if (success) await sync(); return success;
+  if(recoveryRequired||!history){syncStatus(recoveryRequired?'Review workspace recovery before writing.':'Sync is in progress. Try again shortly.');return false;}
+  if(queued(r.id)){syncStatus('This record already has an outstanding edit. Wait for sync before editing it again.');return false;}
+  if(!journalKey && (outbox.length||writing)){syncStatus('Retry the pending write before making another change.');return false;}
+  const encoder=new TextEncoder();
+  if(encoder.encode(r.title).length>1000||encoder.encode(r.body).length>200000){syncStatus('Title or details exceed the server size limit.');return false;}
+  const operation={id:crypto.randomUUID(),base:r.revision,record:structuredClone(r)};
+  outbox.push(operation);
+  if(!persistJournal()){outbox.pop();return false;}
+  // Only acknowledge queued offline edits when storage committed successfully.
+  if(journalKey){syncStatus('Edit saved locally');render();}
+  while(busy&&!recoveryRequired)await new Promise(resolve=>setTimeout(resolve,50));
+  if(recoveryRequired)return false;
+  if(outbox[0]!==operation||writing)return !!journalKey;
+  const success=await sendPending();
+  if(success)await sync();
+  return success||!!(journalKey&&!journalError&&!recoveryRequired&&outbox.includes(operation));
 }
 async function loadRestoredWorkspace() {
   if (!recoveryRequired || busy || writing) return;
@@ -112,6 +147,7 @@ async function loadRestoredWorkspace() {
       }
     } while (page.more);
 
+    const recoveryStart=recovery.length;
     const preserve = (record, origin, mutation) => {
       if (!record.kind) return;
       const server = nextRecords.get(record.id);
@@ -119,7 +155,7 @@ async function loadRestoredWorkspace() {
         recovery.push({ record, origin, mutation });
       }
     };
-    if (pending) preserve(pending.record, 'Pending edit', pending);
+    for (const m of outbox) preserve(m.record, 'Pending edit', m);
     for (const record of records.values()) preserve(record, 'Previously synced record');
     for (const conflict of conflicts.values()) {
       if (JSON.stringify(nextConflicts.get(conflict.id)) !== JSON.stringify(conflict)) {
@@ -127,18 +163,20 @@ async function loadRestoredWorkspace() {
         preserve(conflict.server, 'Previous conflict');
       }
     }
+    const old={records,conflicts,history,cursor,outbox,recoveryRequired,recovery:recovery.slice(0,recoveryStart)};
     records = nextRecords;
     conflicts = nextConflicts;
     history = nextHistory;
     cursor = nextCursor;
-    pending = null;
+    outbox = [];
     recoveryRequired = false;
+    if(!persistJournal()){({records,conflicts,history,cursor,outbox,recoveryRequired,recovery}=old);return;}
     $('retry').hidden = true;
     $('status').textContent = 'Workspace loaded · review recovered versions';
     render();
   } catch (error) {
     $('status').textContent = error instanceof HistoryChanged
-      ? 'Server history changed again. Your versions are still in this tab.'
+      ? 'Server history changed again. Your pending versions remain preserved.'
       : error.message;
   } finally {
     busy = false;
@@ -147,10 +185,11 @@ async function loadRestoredWorkspace() {
 
 function renderRecovery(items) {
   if (recoveryRequired) {
-    items.append(el('p', 'The server history changed. This tab still holds its records and any pending edit.'),
+    items.append(el('p', 'The server history changed. Pending edits remain preserved for comparison.'),
                  action('Load server workspace for comparison', loadRestoredWorkspace));
     return;
   }
+  for(const m of outbox){const a=el('article');a.append(el('h2',m.record.title),el('p','Pending synchronization · '+(journalKey?'saved locally':'this tab only')),el('p',JSON.stringify(m.record,null,2)));items.append(a);}
   const unresolved = recovery.filter(item => !item.choice);
   if (!unresolved.length) items.append(el('p', 'No versions to review.'));
   for (const item of unresolved) {
@@ -183,6 +222,7 @@ function renderRecovery(items) {
           if (!await mutate(record)) return;
         }
         item.choice = choice;
+        if(!persistJournal()){delete item.choice;return;}
         render();
       }));
     }
@@ -220,6 +260,7 @@ function generationDetails(r) {
 }
 function card(r) {
   const a = el('article'); const h = el('h2', r.title); if (r.done) h.className = 'done'; a.append(h);
+  if(queued(r.id))a.append(el('small','Pending synchronization'));
   if (r.body) a.append(el('p', r.body));
   const project = records.get(r.project)?.title;
   a.append(el('small', [r.due && 'Due ' + r.due, r.start && new Date(r.start).toLocaleString(), project, r.source, r.model].filter(Boolean).join(' · ')));
@@ -245,7 +286,8 @@ function activeOverview(all) {
   return over.find(r => r.id === selected?.body) || over[0];
 }
 function render() {
-  const all = [...records.values()].filter(r => !r.deleted), items = $('items'); items.replaceChildren();
+  const all = visibleRecords().filter(r => !r.deleted), items = $('items'); items.replaceChildren();
+  items.dataset.view = kind;
   $('heading').textContent = ({ today: 'Today', task: 'Tasks', project: 'Projects', event: 'Calendar', source: 'Inbox', overview: 'Overviews', conflict: 'Conflicts', recovery: 'Recovery', academics: 'Academics', trash: 'Recently Deleted' })[kind];
   $('date').textContent = new Date().toLocaleDateString(undefined, { dateStyle: 'full' });
   $('new').hidden = !['task', 'project', 'source'].includes(kind); $('summary').replaceChildren();
@@ -254,9 +296,9 @@ function render() {
   if (kind === 'recovery') { renderRecovery(items); return; }
   if (kind === 'event') { renderCalendar(all, items); return; }
   if (kind === 'academics') { renderAcademics(all, items); return; }
-  if (kind === 'trash') { for (const r of records.values()) if (r.deleted) { const a = el('article'); a.append(el('h2', r.title), action('Restore', () => mutate({...r, deleted:false}))); items.append(a); } return; }
+  if (kind === 'trash') { for (const r of visibleRecords()) if (r.deleted) { const a = el('article'); a.append(el('h2', r.title), action('Restore', () => mutate({...r, deleted:false}))); items.append(a); } return; }
   if (kind === 'task') { const filters = el('div'); for (const label of ['All','Open','Completed']) { const b=action(label,()=>{taskFilter=label; render();}); b.setAttribute('aria-pressed', String(taskFilter===label)); filters.append(b); } items.append(filters); }
-  if (kind === 'source') { items.append(action('Import ChatGPT export', importChats), action('TickTick status / refresh', tickDialog)); }
+  if (kind === 'source') { items.append(action('Import ChatGPT export', importChats), action('Import image / Live Text', captureDialog), action('TickTick status / refresh', tickDialog)); }
   if (kind === 'conflict') {
     const unresolved = [...conflicts.values()].filter(c => !c.resolved);
     if (!unresolved.length) items.append(el('p', 'No unresolved conflicts.'));
@@ -279,14 +321,18 @@ function render() {
     const tasks = all.filter(r => r.kind === 'task' && !r.done).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
     const events = all.filter(r => onDay(r, new Date())).sort((a, b) => a.start.localeCompare(b.start));
     for (const [n, t] of [[tasks.length, 'open tasks'], [all.filter(r => r.kind === 'project').length, 'projects'], [events.length, 'events today']]) $('summary').append(el('span', n + ' ' + t));
-    renderProgress(all, items); renderCompletionChecks(all, items); renderDetected(all,items);
+    const dashboard=el('div');dashboard.className='dashboard';
+    const column=name=>{const c=el('div');c.className='dashboard-column '+name;dashboard.append(c);return c;};
+    const activity=column('dashboard-activity'), agenda=column('dashboard-agenda'), planning=column('dashboard-planning');
+    const candidates=analyzeRecurrence(all);
+    renderProgress(all, activity); renderCompletionChecks(all, activity); renderRecurrenceEntry(all, activity,candidates); renderDetected(all,activity,candidates);
     const active = activeOverview(all);
-    items.append(el('h2', 'Daily briefing'));
-    if (active) items.append(card(active)); else items.append(el('p', 'Generate an overview on your Apple device. It will appear here after synchronization.'));
+    planning.append(el('h2', 'Daily briefing'));
+    if (active) planning.append(card(active)); else planning.append(el('p', 'Generate an overview on your Apple device. It will appear here after synchronization.'));
     const suggestions = all.filter(r => r.kind === 'suggestion' && !r.done && r.source === active?.id);
-    if (suggestions.length) { items.append(el('h2', 'Suggested actions')); for (const r of suggestions) { const a = card(r); a.append(action('Add task', async () => { const id = 'task-' + r.id; if (!records.has(id)) { const ok = await mutate({ ...newRecord('task', r.title, r.body, r.due), id, start: r.start, end: r.end, source: 'Approved AI suggestion' }); if (!ok) return; } await mutate({ ...r, done: true }); })); a.append(action('Dismiss', () => mutate({ ...r, done: true }))); items.append(a); } }
-    items.append(el('h2', 'Next tasks')); if (!tasks.length) items.append(el('p', 'No open tasks.')); tasks.slice(0, 12).forEach(r => items.append(card(r)));
-    items.append(el('h2', 'Calendar today')); if (!events.length) items.append(el('p', 'No imported events today.')); events.forEach(r => items.append(card(r))); return;
+    if (suggestions.length) { planning.append(el('h2', 'Suggested actions')); for (const r of suggestions) { const a = card(r); a.append(action('Add task', async () => { const id = 'task-' + r.id; if (!records.has(id) && !queued(id)) { const ok = await mutate({ ...newRecord('task', r.title, r.body, r.due), id, start: r.start, end: r.end, source: 'Approved AI suggestion' }); if (!ok) return; } await mutate({ ...r, done: true }); })); a.append(action('Dismiss', () => mutate({ ...r, done: true }))); planning.append(a); } }
+    agenda.append(el('h2', 'Next tasks')); if (!tasks.length) agenda.append(el('p', 'No open tasks.')); tasks.slice(0, 12).forEach(r => agenda.append(card(r)));
+    agenda.append(el('h2', 'Calendar today')); if (!events.length) agenda.append(el('p', 'No imported events today.')); events.forEach(r => agenda.append(card(r))); items.append(dashboard);return;
   }
   const filtered = all.filter(r => r.kind === kind && (kind !== 'task' || taskFilter === 'All' || (taskFilter === 'Completed' ? r.done : !r.done)) && (!query || (r.title + '\n' + r.body).toLowerCase().includes(query))).sort((a, b) => kind === 'event' ? a.start.localeCompare(b.start) : b.created.localeCompare(a.created));
   if (!filtered.length) items.append(el('p', 'No matching records.'));
@@ -307,7 +353,7 @@ function followUp(r) {
   const end=validDate(r.end), start=validDate(r.start), created=validDate(r.created);
   return end || (start && new Date(+start+(r.estimatedMinutes||60)*60000)) || validDate(r.due && r.due+'T18:00:00') || (created && new Date(+created+86400000));
 }
-function dueTasks(all) { const blocked=new Set([...conflicts.values()].filter(c=>!c.resolved).flatMap(c=>[c.local.id,c.server.id]));return recoveryRequired?[]:all.filter(r=>{const d=followUp(r);return !blocked.has(r.id)&&d&&+d<=Date.now();}); }
+function dueTasks(all) { const blocked=new Set([...conflicts.values()].filter(c=>!c.resolved).flatMap(c=>[c.local.id,c.server.id]));return recoveryRequired?[]:all.filter(r=>{const d=followUp(r);return !queued(r.id)&&!blocked.has(r.id)&&d&&+d<=Date.now();}); }
 function taskActions(container,r) {
   container.append(action('Yes',()=>mutate({...r,done:true})),action('Postpone',()=>taskDialog(r,true)),action('Delete',()=>mutate({...r,deleted:true})));
 }
@@ -315,7 +361,31 @@ function detectedCalendarTasks(all){
   const activeTasks=all.filter(r=>r.kind==='task');
   return all.filter(r=>r.kind==='event'&&r.id.length<=119&&validDate(r.end)&&validDate(r.end)>addDays(new Date(),-7)&&/\b(workout|exercise|gym|homework|study|studying|assignment|revision|practice)\b/i.test(r.title)&&!(/\b(meeting|appointment|mass|church|lecture|service|class)\b/i.test(r.title))&&!records.has('work-'+r.id)&&!activeTasks.some(t=>t.title.toLowerCase()===r.title.toLowerCase()&&t.start===r.start));
 }
-function renderDetected(all,items){const suggestions=detectedCalendarTasks(all);if(!suggestions.length)return;const a=el('section');a.append(el('h2','Detected work on your calendar'),el('p','Track actionable work as a task. Original calendar events are unchanged.'));for(const r of suggestions){const c=el('article');c.append(el('h2',r.title),el('p',new Date(r.start).toLocaleString()),action('Track as task',()=>taskDialog({...newRecord('task',r.title,r.body,''),id:'work-'+r.id,start:r.start,end:r.end,source:'Calendar task · '+r.id,estimatedMinutes:Math.max(5,Math.round((validDate(r.end)-validDate(r.start))/60000))})));a.append(c);}items.append(a);}
+function reviewDecision(c){const r=visibleRecords().find(r=>r.id===c.id);return r?.kind==='setting'&&!r.deleted?r.body:null;}
+async function setReviewDecision(c,value){const old=records.get(c.id);const r=old?.kind==='setting'?old:{...newRecord('setting','Recurrence review','',''),id:c.id,source:'DayOS recurrence review'};return mutate({...r,body:value,deleted:false});}
+function renderRecurrenceEntry(all,items,candidates){
+  const a=el('section');a.className='recurrence-panel';a.append(el('h2','Recurring activities'));
+  const dismissed=candidates.filter(c=>reviewDecision(c)==='dismissed'), visible=candidates.filter(c=>reviewDecision(c)!=='dismissed');
+  if(!visible.length)a.append(el('p','No repeating tasks detected.'));
+  for(const c of visible){const b=action('',()=>openRecurrenceReview(c));b.className='recurrence-card';b.append(el('small','Repeating task detected'),el('strong',c.title),el('span',`${c.occurrences.length} occurrences · ${c.pattern}${reviewDecision(c)==='reviewed'?' · Reviewed':''}`));a.append(b);}
+  if(dismissed.length){const d=el('details');d.append(el('summary',`Dismissed repeating tasks (${dismissed.length})`));for(const c of dismissed)d.append(action(c.title,()=>openRecurrenceReview(c)));a.append(d);}items.append(a);
+}
+function calendarTaskDraft(r){return {...newRecord('task',r.title,r.body,''),id:'work-'+r.id,start:r.start,end:r.end,source:'Calendar task · '+r.id,estimatedMinutes:Math.max(5,Math.min(10080,Math.round((validDate(r.end)-validDate(r.start))/60000)))};}
+function openRecurrenceReview(c){
+  const dialog=$('recurrence-dialog'),out=$('recurrence-results');out.replaceChildren();
+  const card=el('article');card.append(el('h3',c.title),el('p',`Pattern: ${c.pattern}\nConfidence: ${c.confidence}\n${c.occurrences.length} occurrences · ${c.historicalDays} historical dates`+(c.approximateTime?'\nApprox. local time: '+c.approximateTime:'')));
+  const decision=reviewDecision(c), saveDecision=async value=>{if(await setReviewDecision(c,value))dialog.close();};
+  if(c.rule&&c.nextDate){card.append(el('p','Suggested rule: '+c.rule+'\nNext expected date: '+c.nextDate),action(decision==='reviewed'?'Undo confirmation':'Confirm suggestion for review only',()=>saveDecision(decision==='reviewed'?'unreviewed':'reviewed')));}else card.append(el('p','More historical evidence is needed for a confident schedule.'));
+  card.append(action(decision==='dismissed'?'Restore repeating task suggestion':'Not a repeating task',()=>saveDecision(decision==='dismissed'?'unreviewed':'dismissed')),el('small','Review decisions sync across devices. No task, calendar event or schedule changes automatically.'));
+  const details=el('details');details.append(el('summary',`All ${c.occurrences.length} dated records and gaps`),el('p',c.context),el('p','Titles: '+c.variations.join(' • ')));
+  const list=el('ol');for(const o of c.occurrences){list.append(el('li',o.date+(o.time?' · '+o.time:'')+(o.future?' · Upcoming':'')+' · '+o.title+' · '+o.kind+(o.gapDays===null?' · First date':` · ${o.gapDays} calendar-day gap`)));}details.append(list);
+  for(const note of c.irregularities)details.append(el('p',note));details.append(el('small','Future entries are excluded from confidence. Scheduled dates do not prove completion. Time zone: '+Intl.DateTimeFormat().resolvedOptions().timeZone+'.'));card.append(details);out.append(card);
+  const ids=new Set(c.occurrences.map(o=>o.id)),individual=detectedCalendarTasks([...records.values()].filter(r=>!r.deleted)).filter(r=>ids.has(r.id));
+  if(individual.length){const d=el('details');d.append(el('summary',`Review ${individual.length} individual calendar items`));for(const r of individual){const a=el('article');a.append(el('h3',r.title),el('p',new Date(r.start).toLocaleString()),action('Track as task',()=>{dialog.close();taskDialog(calendarTaskDraft(r));}));d.append(a);}out.append(d);}
+  $('recurrence-close').onclick=()=>dialog.close();dialog.showModal();
+}
+function renderDetected(all,items,candidates){const grouped=new Set(candidates.flatMap(c=>c.occurrences.map(o=>o.id)));const suggestions=detectedCalendarTasks(all).filter(r=>!grouped.has(r.id));if(!suggestions.length)return;const a=el('section');a.append(el('h2','Detected work on your calendar'),el('p','Track actionable work as a task. Original calendar events are unchanged.'));const details=el('details');details.append(el('summary',`Review ${suggestions.length} individual calendar items`));for(const r of suggestions){const c=el('article');c.append(el('h2',r.title),el('p',new Date(r.start).toLocaleString()),action('Track as task',()=>taskDialog(calendarTaskDraft(r))));details.append(c);}a.append(details);items.append(a);}
+
 function renderCompletionChecks(all,items) {
   const due=dueTasks(all), panel=el('section'); panel.id='completion-checks'; panel.append(el('h2','Completion checks'));
   if('Notification' in window) panel.append(action(Notification.permission==='granted'?'Browser notifications enabled':'Enable browser notifications', async()=>{ if(Notification.permission==='default') await Notification.requestPermission(); render(); refreshPrompts(); }));
@@ -400,6 +470,37 @@ async function importChats(){
       const text=lines.reverse().join('\n\n'), chars=Array.from(text);for(let i=0;i<chars.length;i+=40000){const part=i/40000,recordID='chat-'+await hash(part===0?id:id+':'+part);const existing=records.get(recordID);if(existing?.deleted)continue;const r={...newRecord('source',String(c.title||'ChatGPT conversation').slice(0,240)+(part?' · Part '+(part+1):''),chars.slice(i,i+40000).join(''),''),id:recordID,source:'ChatGPT export',created:typeof c.update_time==='number'&&validDate(c.update_time*1000)?new Date(c.update_time*1000).toISOString():new Date().toISOString()};if(existing){r.revision=existing.revision;r.created=existing.created;r.project=existing.project;if(existing.body===r.body&&existing.title===r.title)continue;}if(!await mutate(r))throw Error('Import paused; resolve the pending write before retrying.');imported++;}
     }alert(imported+' conversation parts imported.');}catch(e){alert(e.message);}};input.click();
 }
+function captureDialog(){
+  const dialog=$('capture-dialog'), file=$('capture-file'), text=$('capture-text'), status=$('capture-status'), save=$('capture-save'), recognize=$('capture-recognize'), stop=$('capture-stop');
+  let job=null, saving=false;
+  file.value='';text.value='';status.textContent='';
+  const update=()=>{recognize.disabled=!!job||saving;stop.hidden=!job;save.disabled=!!job||saving||!text.value.trim()||new TextEncoder().encode(text.value.trim()).length>200000;};
+  text.oninput=update;update();
+  recognize.onclick=async()=>{
+    if(job||saving)return;
+    const controller=new AbortController();job=controller;update();status.textContent='Preparing local OCR…';
+    try{
+      const value=await DayOSOCR.recognize(file.files[0],(label,p)=>{if(job===controller&&!controller.signal.aborted)status.textContent=label+(p>0?' · '+Math.round(p*100)+'%':'');},controller.signal);
+      if(!controller.signal.aborted&&job===controller){text.value=value;status.textContent='Review the text before saving.';}
+    }catch(e){if(job===controller)status.textContent=controller.signal.aborted?'Recognition cancelled.':e.message;}
+    finally{if(job===controller){job=null;update();}}
+  };
+  stop.onclick=()=>job?.abort();
+  save.onclick=async()=>{
+    const approved=text.value.trim();if(job||saving||!approved)return;
+    if(new TextEncoder().encode(approved).length>200000){status.textContent='Text exceeds the 200,000-byte limit.';return;}
+    saving=true;update();
+    try{
+      const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(approved))),b=>b.toString(16).padStart(2,'0')).join('');
+      const id='ocr-'+hash;
+      if(records.has(id)||queued(id)){status.textContent='This text was already captured (including deleted captures).';return;}
+      const record={...newRecord('source','Image capture',approved,''),id,source:'Reviewed image text'};
+      if(await mutate(record)){dialog.close();}else status.textContent='Could not save the text. Review sync status; your draft remains here.';
+    }catch(e){status.textContent=e.message;}finally{saving=false;update();}
+  };
+  const close=()=>{if(saving)return;if(text.value.trim()&&!confirm('Discard this unsaved capture?'))return;job?.abort();job=null;dialog.close();};
+  $('capture-close').onclick=close;dialog.oncancel=e=>{e.preventDefault();close();};dialog.showModal();
+}
 // Persist only on HTTPS. Storage restrictions still allow a tab-only connection.
 const tokenKey = 'dayos.deviceToken';
 function savedToken() {
@@ -407,44 +508,55 @@ function savedToken() {
   catch { return null; }
 }
 function rememberToken(value) {
-  if (location.protocol !== 'https:') return;
+  if (location.protocol !== 'https:') return true;
   try {
     if (value) localStorage.setItem(tokenKey, value);
     else localStorage.removeItem(tokenKey);
-  } catch { /* Browser storage is unavailable. */ }
+    return true;
+  } catch { $('remember-note').textContent='Browser storage is unavailable; remembered login could not be changed.'; return false; }
 }
 async function connect(value, restoring = false) {
   if (!value || token || $('connect').disabled) return;
   $('connect').disabled = true;
   token = value;
   try {
-    await api('changes?after=0');
-    if (!restoring) rememberToken(value);
+    const remembered=restoring||$('remember-token').checked;
+    // Authenticate before trusting saved state. A restored journal still uses its old checkpoint on all writes.
+    await api('changes?after=0',undefined,null);
+    if(remembered && location.protocol==='https:') {
+      if(!await openJournal(value)) $('remember-note').textContent='Durable edit storage is not available in this browser; edits stay in this tab.';
+    }
+    if (!restoring) rememberToken(remembered ? value : null);
     $('token').value = '';
     $('login').hidden = true;
     $('workspace').hidden = false;
     $('logout').hidden = false;
-    await sync();
+    if(recoveryRequired) pauseForRecovery(); else await sync();
     clearInterval(timer);
     timer = setInterval(sync, 1000);
   } catch (e) {
     if (restoring && e.status === 401 && savedToken() === value) rememberToken(null);
+    releaseJournal?.();releaseJournal=null;journalKey=null;
     token = '';
     $('status').textContent = e.message;
   } finally { $('connect').disabled = false; }
 }
+if(location.protocol!=='https:'){$('remember-token').checked=false;$('remember-token').disabled=true;$('remember-note').textContent='Remembered login requires HTTPS. This login lasts only in this tab.';}
 $('connect').onclick = () => connect($('token').value.trim());
-const hasUnsavedVersions = () => pending || recoveryRequired || recovery.some(item => !item.choice);
+$('token').addEventListener('keydown',e=>{if(e.key==='Enter')$('connect').click();});
+const hasUnsavedVersions = () => outbox.length || recoveryRequired || recovery.some(item => !item.choice);
 $('logout').onclick = () => {
-  if (hasUnsavedVersions() && !confirm('Leave and lose unsaved versions in this browser tab?')) return;
-  rememberToken(null);
+  if (hasUnsavedVersions() && !confirm('Logout and permanently discard unsynced edits and recovery versions from this browser?')) return;
+  if(!rememberToken(null)){$('status').textContent='Could not clear remembered login. Clear this site’s browser storage manually or retry.';return;}
+  if(journalKey){try{localStorage.removeItem(journalKey);}catch{$('status').textContent='Could not clear local edits; logout paused.';return;}}
   location.reload();
 };
 void connect(savedToken(), true);
 $('retry').onclick = async () => { if (await sendPending()) await sync(); };
 $('search').oninput = render;
-window.addEventListener('beforeunload', e => { if (hasUnsavedVersions()) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', e => { if (hasUnsavedVersions() && (!journalKey||journalError||recoveryRequired)) { e.preventDefault(); e.returnValue = ''; } });
 document.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { kind = b.dataset.kind; $('search').value = ''; render(); });
 $('new').onsubmit = async e => { e.preventDefault(); if (await mutate(newRecord(kind, $('title').value.trim(), $('body').value, $('due').value))) $('new').reset(); };
 window.addEventListener('online', () => token ? sync() : connect(savedToken(), true));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void sync(); });
+window.addEventListener('focus', () => { if(token) void sync(); });

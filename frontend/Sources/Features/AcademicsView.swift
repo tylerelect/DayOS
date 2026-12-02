@@ -74,6 +74,8 @@ struct PostponeView: View {
                 }.disabled(proposedEnd <= proposedStart) }
             }
         }.onAppear { extend = PlannerDates.instant(record.start) != nil; start = max(Date(), PlannerDates.instant(record.start) ?? Date()); end = start.addingTimeInterval(Double(record.estimatedMinutes ?? 60)*60) }
+        #if os(macOS)
         .frame(minWidth: 300, minHeight: 350)
+        #endif
     }
 }
