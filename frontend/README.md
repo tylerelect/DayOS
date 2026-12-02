@@ -46,3 +46,5 @@ See [Apple Reminders setup](../docs/INTEGRATIONS.md#apple-reminders-021). Use on
 Personal iOS builds can bundle `Sources/LocalPairing.plist` with string keys `endpoint` and `token`. This file is gitignored and excluded from the Mac target. Regenerate the Xcode project after creating or removing it. On foreground activation, the app validates the HTTPS pairing and saves the token in Keychain, then runs its existing sync loop. Updates can replace the bundled token for the same server. Pairing to a different server still requires a separate workspace.
 
 The token is extractable from personal app builds containing this file. Remove the file and regenerate before distributing a build. Trusted server certificates are still required.
+
+The existing server is `https://192.168.0.115:8000`. The LXC updater does not rebuild native apps. Rebuild with XcodeGen/Xcode after native changes; preserve the existing app, CA trust and pairing. See [DEV.md](../DEV.md) and [STATUS.md](../STATUS.md) for current build and device test requirements.

@@ -286,7 +286,9 @@ function activeOverview(all) {
   return over.find(r => r.id === selected?.body) || over[0];
 }
 function render() {
-  const all = visibleRecords().filter(r => !r.deleted), items = $('items'); items.replaceChildren();
+  const visible = visibleRecords(), all = visible.filter(r => !r.deleted), items = $('items'); items.replaceChildren();
+  const hasTrash = visible.some(r=>r.deleted || (r.kind==='setting' && r.id.startsWith('recurrence-review-') && r.body==='dismissed' && !r.deleted));
+  $('trash-nav').dataset.hasItems=String(hasTrash);
   items.dataset.view = kind;
   $('heading').textContent = ({ today: 'Today', task: 'Tasks', project: 'Projects', event: 'Calendar', source: 'Inbox', overview: 'Overviews', conflict: 'Conflicts', recovery: 'Recovery', academics: 'Academics', trash: 'Recently Deleted' })[kind];
   $('date').textContent = new Date().toLocaleDateString(undefined, { dateStyle: 'full' });
@@ -296,7 +298,15 @@ function render() {
   if (kind === 'recovery') { renderRecovery(items); return; }
   if (kind === 'event') { renderCalendar(all, items); return; }
   if (kind === 'academics') { renderAcademics(all, items); return; }
-  if (kind === 'trash') { for (const r of visibleRecords()) if (r.deleted) { const a = el('article'); a.append(el('h2', r.title), action('Restore', () => mutate({...r, deleted:false}))); items.append(a); } return; }
+  if (kind === 'trash') {
+    for (const r of visible) if (r.deleted) { const a = el('article'); a.append(el('h2', r.title), action('Restore', () => mutate({...r, deleted:false}))); items.append(a); }
+    const candidates = new Map(analyzeRecurrence(all).map(c=>[c.id,c]));
+    for (const r of all.filter(r=>r.kind==='setting' && r.id.startsWith('recurrence-review-') && r.body==='dismissed')) {
+      const a=el('article'), c=candidates.get(r.id);
+      a.append(el('h2',c?.title || (r.title==='Recurrence review'?'Removed repeating suggestion':r.title)),el('p','Removed repeating suggestion · original records unchanged'),action('Restore suggestion',()=>mutate({...r,body:'unreviewed'})));items.append(a);
+    }
+    if(!items.children.length)items.append(el('p','Recently Deleted is empty.'));return;
+  }
   if (kind === 'task') { const filters = el('div'); for (const label of ['All','Open','Completed']) { const b=action(label,()=>{taskFilter=label; render();}); b.setAttribute('aria-pressed', String(taskFilter===label)); filters.append(b); } items.append(filters); }
   if (kind === 'source') { items.append(action('Import ChatGPT export', importChats), action('Import image / Live Text', captureDialog), action('TickTick status / refresh', tickDialog)); }
   if (kind === 'conflict') {
@@ -362,13 +372,36 @@ function detectedCalendarTasks(all){
   return all.filter(r=>r.kind==='event'&&r.id.length<=119&&validDate(r.end)&&validDate(r.end)>addDays(new Date(),-7)&&/\b(workout|exercise|gym|homework|study|studying|assignment|revision|practice)\b/i.test(r.title)&&!(/\b(meeting|appointment|mass|church|lecture|service|class)\b/i.test(r.title))&&!records.has('work-'+r.id)&&!activeTasks.some(t=>t.title.toLowerCase()===r.title.toLowerCase()&&t.start===r.start));
 }
 function reviewDecision(c){const r=visibleRecords().find(r=>r.id===c.id);return r?.kind==='setting'&&!r.deleted?r.body:null;}
-async function setReviewDecision(c,value){const old=records.get(c.id);const r=old?.kind==='setting'?old:{...newRecord('setting','Recurrence review','',''),id:c.id,source:'DayOS recurrence review'};return mutate({...r,body:value,deleted:false});}
+function reviewRecord(c){const old=records.get(c.id);return old?.kind==='setting'?old:{...newRecord('setting','Recurrence review: '+Array.from(c.title).slice(0,200).join(''),'',''),id:c.id,source:'DayOS recurrence review'};}
+async function setReviewDecision(c,value){return mutate({...reviewRecord(c),body:value,deleted:false});}
+// Keep the three-second undo window local. Only commit the original revision after it expires.
+// This avoids having to undo a mutation that may already have been sent while offline.
+const pendingRemovals=new Map();
+function removeRecurringSuggestion(c){
+  if(pendingRemovals.has(c.id)||queued(c.id)||reviewDecision(c)==='dismissed')return;
+  const original=reviewRecord(c), notice=el('div');notice.className='remove-notice';
+  const text=el('span','Removed repeating suggestion: '+c.title);text.setAttribute('role','status');
+  const undo=action('Undo remove',()=>{const pending=pendingRemovals.get(c.id);if(!pending)return;clearTimeout(pending.timer);pendingRemovals.delete(c.id);notice.remove();render();});
+  notice.append(text,undo);$('remove-notices').append(notice);
+  const timer=setTimeout(async()=>{
+    notice.remove();
+    try {
+      const ok=await mutate({...original,body:'dismissed',deleted:false});
+      if(!ok&&!queued(c.id))syncStatus('Removal not saved. Review sync status or conflicts and retry.');
+    } finally {pendingRemovals.delete(c.id);render();}
+  },3000);
+  pendingRemovals.set(c.id,{timer});render();
+}
 function renderRecurrenceEntry(all,items,candidates){
   const a=el('section');a.className='recurrence-panel';a.append(el('h2','Recurring activities'));
-  const dismissed=candidates.filter(c=>reviewDecision(c)==='dismissed'), visible=candidates.filter(c=>reviewDecision(c)!=='dismissed');
+  const visible=candidates.filter(c=>reviewDecision(c)!=='dismissed'&&!pendingRemovals.has(c.id));
   if(!visible.length)a.append(el('p','No repeating tasks detected.'));
-  for(const c of visible){const b=action('',()=>openRecurrenceReview(c));b.className='recurrence-card';b.append(el('small','Repeating task detected'),el('strong',c.title),el('span',`${c.occurrences.length} occurrences · ${c.pattern}${reviewDecision(c)==='reviewed'?' · Reviewed':''}`));a.append(b);}
-  if(dismissed.length){const d=el('details');d.append(el('summary',`Dismissed repeating tasks (${dismissed.length})`));for(const c of dismissed)d.append(action(c.title,()=>openRecurrenceReview(c)));a.append(d);}items.append(a);
+  for(const c of visible){
+    const row=el('div');row.className='recurrence-row';
+    const b=action('',()=>openRecurrenceReview(c));b.className='recurrence-card';b.append(el('small','Repeating task detected'),el('strong',c.title),el('span',`${c.occurrences.length} occurrences · ${c.pattern}${reviewDecision(c)==='reviewed'?' · Reviewed':''}`));
+    const remove=action('Remove',()=>removeRecurringSuggestion(c));remove.className='recurrence-remove';remove.setAttribute('aria-label','Remove repeating suggestion: '+c.title);remove.disabled=queued(c.id);row.append(b,remove);a.append(row);
+  }
+  items.append(a);
 }
 function calendarTaskDraft(r){return {...newRecord('task',r.title,r.body,''),id:'work-'+r.id,start:r.start,end:r.end,source:'Calendar task · '+r.id,estimatedMinutes:Math.max(5,Math.min(10080,Math.round((validDate(r.end)-validDate(r.start))/60000)))};}
 function openRecurrenceReview(c){
@@ -376,7 +409,8 @@ function openRecurrenceReview(c){
   const card=el('article');card.append(el('h3',c.title),el('p',`Pattern: ${c.pattern}\nConfidence: ${c.confidence}\n${c.occurrences.length} occurrences · ${c.historicalDays} historical dates`+(c.approximateTime?'\nApprox. local time: '+c.approximateTime:'')));
   const decision=reviewDecision(c), saveDecision=async value=>{if(await setReviewDecision(c,value))dialog.close();};
   if(c.rule&&c.nextDate){card.append(el('p','Suggested rule: '+c.rule+'\nNext expected date: '+c.nextDate),action(decision==='reviewed'?'Undo confirmation':'Confirm suggestion for review only',()=>saveDecision(decision==='reviewed'?'unreviewed':'reviewed')));}else card.append(el('p','More historical evidence is needed for a confident schedule.'));
-  card.append(action(decision==='dismissed'?'Restore repeating task suggestion':'Not a repeating task',()=>saveDecision(decision==='dismissed'?'unreviewed':'dismissed')),el('small','Review decisions sync across devices. No task, calendar event or schedule changes automatically.'));
+  const remove=()=>{dialog.close();removeRecurringSuggestion(c);};
+  card.append(action('Not a repeating task',remove),action('Remove repeating suggestion',remove),el('small','Both removal options hide this entire suggestion, not its calendar events or tasks. Undo within 3 seconds or restore from Recently Deleted. Review decisions sync across devices.'));
   const details=el('details');details.append(el('summary',`All ${c.occurrences.length} dated records and gaps`),el('p',c.context),el('p','Titles: '+c.variations.join(' • ')));
   const list=el('ol');for(const o of c.occurrences){list.append(el('li',o.date+(o.time?' · '+o.time:'')+(o.future?' · Upcoming':'')+' · '+o.title+' · '+o.kind+(o.gapDays===null?' · First date':` · ${o.gapDays} calendar-day gap`)));}details.append(list);
   for(const note of c.irregularities)details.append(el('p',note));details.append(el('small','Future entries are excluded from confidence. Scheduled dates do not prove completion. Time zone: '+Intl.DateTimeFormat().resolvedOptions().timeZone+'.'));card.append(details);out.append(card);
@@ -545,6 +579,7 @@ if(location.protocol!=='https:'){$('remember-token').checked=false;$('remember-t
 $('connect').onclick = () => connect($('token').value.trim());
 $('token').addEventListener('keydown',e=>{if(e.key==='Enter')$('connect').click();});
 const hasUnsavedVersions = () => outbox.length || recoveryRequired || recovery.some(item => !item.choice);
+// Leaving during the undo window cancels the not-yet-submitted removal.
 $('logout').onclick = () => {
   if (hasUnsavedVersions() && !confirm('Logout and permanently discard unsynced edits and recovery versions from this browser?')) return;
   if(!rememberToken(null)){$('status').textContent='Could not clear remembered login. Clear this site’s browser storage manually or retry.';return;}

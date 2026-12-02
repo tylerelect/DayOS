@@ -1,8 +1,8 @@
-# DayOS 0.1 — private daily planning
+# DayOS — private daily planning and self-hosting
 
 A single-user, native Apple client and self-hosted Go synchronization server for your Proxmox the DayOS container. The backend stores authoritative data on SSD; the iPhone, iPad, and Mac keep durable local copies and generate AI output on-device. The same Go executable serves the optional responsive web UI.
 
-**This is a working backend and a native-app source starter, not a fully tested production release or signed IPA/DMG.** The backend, web UI and shared Swift core passed local checks. Both native targets built in Xcode. Device permissions and local model behavior still require physical-device tests. Do not import your entire personal archive until the acceptance checklist passes on your devices.
+**This is a working backend and a native-app source starter, not a fully tested production release or signed IPA/DMG.** The backend, web UI and shared Swift core passed local checks. Historical native builds do not establish that the current cumulative source compiles in Xcode; rebuild and test both native targets. Device permissions and local model behavior still require physical-device tests. Do not import your entire personal archive until the acceptance checklist passes on your devices.
 
 ## What is in this release
 
@@ -19,9 +19,13 @@ A single-user, native Apple client and self-hosted Go synchronization server for
 | Screenshot OCR | Apple Vision on-device; select a photo or file, then Analyze locally in Inbox |
 | ChatGPT | Import `conversations.json` or paste text as a manual source; no automatic account history access or MCP |
 | TickTick | Optional read-only import through the official Open API, with explicit completion detection and conflict preservation. Optional user-approved task copies require write scope |
-| Browser | Online only, token in memory, retry pending writes while the tab is open; no browser-based AI |
+| Browser | Remembered HTTPS token optional (default on), durable edit journal where storage and Web Locks are supported; startup still needs network; no browser-based AI |
 
 ## 1. Put the backend on Proxmox
+
+### Existing installation: routine update
+
+For the operator’s current DayOS LXC (`192.168.0.115`), publish reviewed source to GitHub main, then run `/usr/local/sbin/dayos-daily-update` as root in the LXC. The same job runs at 05:00 America/Detroit; no cron changes needed. This rebuilds backend and embedded web, not native apps. See [DEV.md](../DEV.md) and [DEPLOYMENT.md](../DEPLOYMENT.md). The fresh-install examples below use documentation-only addresses and are not the normal update workflow.
 
 ### Install directly from the container console
 
@@ -105,7 +109,7 @@ cd /root/DayOS
 bash deploy/add-device-token.sh
 ```
 
-This restarts the server to load the new token. All tokens grant access to the same single-user workspace. To revoke a token, securely remove only its line from `/etc/dayos/tokens` inside the container and restart `dayos.service`. Never paste a device token or a provider access token into a chat. The Apple app stores the token in Keychain; the web app holds it in tab memory only.
+This restarts the server to load the new token. All tokens grant access to the same single-user workspace. To revoke a token, securely remove only its line from `/etc/dayos/tokens` inside the container and restart `dayos.service`. Never paste a device token or a provider access token into a chat. The Apple app stores the token in Keychain; the web app optionally remembers it in HTTPS origin-local storage (default on); logout clears local token storage, not server-side authorization.
 
 If remote access fails, verify the existing Tailscale installation on the Proxmox host advertises an approved route to the container’s subnet, the client accepts subnet routes, and firewall rules permit trusted devices to reach TCP 8000. The LXC is not automatically exposed through Tailscale merely because the host is connected. Restrict access to your own LAN/tailnet devices; use Proxmox firewall rules or an existing network firewall. Do not port-forward on your router.
 
@@ -149,7 +153,7 @@ The Go executable serves the web UI from the same HTTPS origin as the API. Repla
 https://192.0.2.10:8000/
 ```
 
-Enter a separate device token in Safari/another browser. It can show AI overviews produced on your Apple devices, display calendar, projects, sources and tasks, and resolve conflicts. It does not run Apple Intelligence or have a persistent offline browser cache. The native app is the main frontend.
+Enter a separate device token in Safari/another browser. It can show AI overviews produced on your Apple devices, display calendar, projects, sources and tasks, and resolve conflicts. It does not run Apple Intelligence or cache the full workspace for offline startup; remembered sessions can persist pending edits. The native app is the main frontend.
 
 ## 5. Connect sources and generate overviews
 

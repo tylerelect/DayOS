@@ -19,18 +19,31 @@ with sync_playwright() as p:
       save(record('gym','event','Workout',{start:a.toISOString(),end:b.toISOString()}));
       save(record('meeting','event','Meeting',{start:new Date(+a+1800000).toISOString(),end:new Date(+b+1800000).toISOString()}));
       save(record('subject','subject','Computer science'));
-      for(let i=1;i<=3;i++){const start=new Date(a);start.setDate(start.getDate()-7*i);save(record('weekly-'+i,'event','Weekly lecture',{start:start.toISOString(),end:new Date(+start+3600000).toISOString()}));}
+      for(let i=1;i<=3;i++){const start=new Date(a);start.setDate(start.getDate()-7*i);save(record('weekly-'+i,'event','Weekly workout',{start:start.toISOString(),end:new Date(+start+3600000).toISOString()}));}
       window.fixtureSave=save; window.fixtureRows=rows; window.fixtureRecord=record; window.fetch=async(url,opts)=>{let result;if(url.includes('changes?after=')){const after=Number(url.split('after=')[1]);result={history:'fixture',cursor:seq,changes:changes.filter(c=>c.record.revision>after),more:false};}else if(url.endsWith('mutations')){const m=JSON.parse(opts.body);if((rows.get(m.record.id)?.revision||0)!==m.base)throw Error('Unexpected stale fixture write');result={history:'fixture',record:save(m.record)};}else throw Error(url);return {ok:true,status:200,json:async()=>result};};
     }''')
     page.add_script_tag(content=(ROOT/'recurrence.js').read_text());page.add_script_tag(content=(ROOT/'app.js').read_text());page.locator('#token').fill('fixture');page.locator('#connect').click()
     expect(page.locator('#workspace')).to_be_visible();expect(page.get_by_role('heading',name='Did you finish Finish homework?')).to_be_visible();expect(page.locator('.heatmap span')).to_have_count(84)
     expect(page.get_by_role('heading',name='Detected work on your calendar')).to_be_visible();page.get_by_text('Review 1 individual calendar items',exact=True).click();expect(page.get_by_role('button',name='Track as task')).to_have_count(1)
-    candidate=page.locator('.recurrence-card').filter(has_text='Weekly lecture');expect(candidate).to_have_count(1)
-    candidate.click();review=page.locator('#recurrence-dialog');expect(review).to_be_visible();expect(review.get_by_role('heading',name='Weekly lecture')).to_be_visible();review.get_by_text('All 3 dated records and gaps').click();expect(review.get_by_text('7 calendar-day gap',exact=False)).to_have_count(2)
-    review.get_by_role('button',name='Confirm suggestion for review only').click();expect(review).to_be_hidden();expect(candidate).to_contain_text('Reviewed');candidate.click();review.get_by_role('button',name='Not a repeating task').click();expect(review).to_be_hidden();expect(candidate).to_have_count(0)
-    page.get_by_text('Dismissed repeating tasks (1)',exact=True).click();page.get_by_role('button',name='Weekly lecture',exact=True).click();review.get_by_role('button',name='Restore repeating task suggestion').click();expect(candidate).to_have_count(1)
+    candidate=page.locator('.recurrence-card').filter(has_text='Weekly workout');expect(candidate).to_have_count(1)
+    candidate.click();review=page.locator('#recurrence-dialog');expect(review).to_be_visible();expect(review.get_by_role('heading',name='Weekly workout')).to_be_visible();review.get_by_text('All 3 dated records and gaps').click();expect(review.get_by_text('7 calendar-day gap',exact=False)).to_have_count(2)
+    review.get_by_role('button',name='Confirm suggestion for review only').click();expect(review).to_be_hidden();expect(candidate).to_contain_text('Reviewed')
+    # Direct removal and Undo are local during the three-second grace period.
+    expect(page.locator('#nav button').last).to_have_text('Recently Deleted')
+    expect(page.locator('#nav [data-kind="academics"] svg')).to_have_count(1)
+    page.emulate_media(color_scheme='dark');trash=page.locator('#trash-nav');expect(trash).to_have_attribute('data-has-items','false')
+    assert trash.locator('svg').evaluate('(e)=>getComputedStyle(e).color')=='rgb(255, 255, 255)'
+    page.get_by_role('button',name='Remove repeating suggestion: Weekly workout').click();expect(candidate).to_have_count(0)
+    notice=page.locator('.remove-notice');expect(notice).to_be_visible();notice.get_by_role('button',name='Undo remove').click();expect(candidate).to_have_count(1);expect(notice).to_have_count(0);expect(candidate).to_contain_text('Reviewed')
+    assert page.evaluate("[...fixtureRows.values()].find(r=>r.kind==='setting').body")=='reviewed'
+    candidate.click();review.get_by_role('button',name='Remove repeating suggestion',exact=True).click();expect(review).to_be_hidden();expect(candidate).to_have_count(0);expect(notice).to_be_visible()
+    expect(notice).to_have_count(0,timeout=5000);expect(trash).to_have_attribute('data-has-items','true',timeout=5000)
+    assert trash.locator('svg').evaluate('(e)=>getComputedStyle(e).color')=='rgb(248, 113, 113)'
+    expect(page.get_by_text('Review 1 individual calendar items',exact=True)).to_be_visible()
     assert page.evaluate("[...fixtureRows.values()].filter(r=>r.kind==='setting').length")==1
-    assert page.evaluate("[...fixtureRows.values()].filter(r=>r.kind==='event'&&r.title==='Weekly lecture').length")==3
+    assert page.evaluate("[...fixtureRows.values()].filter(r=>r.kind==='event'&&r.title==='Weekly workout'&&!r.deleted).length")==3
+    trash.click();expect(page.get_by_role('heading',name='Weekly workout')).to_be_visible();page.get_by_role('button',name='Restore suggestion').click();expect(trash).to_have_attribute('data-has-items','false');page.get_by_role('button',name='Today',exact=True).click();expect(candidate).to_have_count(1)
+    candidate.click();review.get_by_role('button',name='Not a repeating task').click();expect(notice).to_be_visible();notice.get_by_role('button',name='Undo remove').click();expect(candidate).to_have_count(1)
     # Test an externally created task arriving through the live one-second poll.
     page.get_by_role('button',name='Tasks',exact=True).click();page.evaluate("fixtureSave(fixtureRecord('remote-task','task','Remote task from another device'))");expect(page.get_by_role('heading',name='Remote task from another device')).to_be_visible(timeout=5000)
     page.get_by_role('button',name='Today',exact=True).click()

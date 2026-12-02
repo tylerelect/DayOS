@@ -21,7 +21,7 @@ DayOS is a personal planning workspace, not a multi-tenant SaaS. The reference d
 | Component | Responsibility / code entry point |
 |---|---|
 | `frontend/Sources/DayOSApp.swift` | Application launch, shared AppStore |
-| `Features/RootView.swift` | NavigationSplitView, foreground 3-second sync and 300-second source refresh, online/offline indicator |
+| `Features/RootView.swift` | NavigationSplitView, foreground roughly one-second sync and 300-second source refresh, online/offline indicator |
 | `Features/TodayView.swift` | Active overview, generation, suggestions, daily tasks/events |
 | `Features/RecordList.swift`, `RecordEditor.swift` | Searchable records, editing, project links, completion and soft deletion |
 | `Features/ConflictView.swift` | Compare local and server versions; choose one |
@@ -48,4 +48,4 @@ Overview generations are immutable-by-convention distinct records, linked to gen
 
 ## Reliability and performance
 
-SQLite WAL + FULL synchronous, indexed sequence lookups, one serialized transaction boundary, paged sync, per-row local saves, no external services to run. Browser and native foreground poll rather than maintain WebSockets. iPhone and iPad can also opt in to opportunistic background sync; three seconds is a target polling delay, not guaranteed update latency. No server AI is necessary. Initial sync currently copies all imported text; no selective retention, FTS index, vector search or server-side AI yet. Benchmark before optimizing; avoid adding services for speculative scale. Restores can reuse numeric revisions, so the server also checks the client’s opaque history checkpoint on reads and writes. On a mismatch, the native app retains the old cache and outbox and loads a separate comparison snapshot on request. Recovered versions and review choices remain on that device. See [operations](OPERATIONS.md).
+SQLite WAL + FULL synchronous, indexed sequence lookups, one serialized transaction boundary, paged sync, per-row local saves, no external services to run. Browser and native foreground poll rather than maintain WebSockets. iPhone and iPad can also opt in to opportunistic background sync; one second is a target foreground polling delay, not guaranteed update latency. No server AI is necessary. Initial sync currently copies all imported text; no selective retention, FTS index, vector search or server-side AI yet. Benchmark before optimizing; avoid adding services for speculative scale. Restores can reuse numeric revisions, so the server also checks the client’s opaque history checkpoint on reads and writes. On a mismatch, the native app retains the old cache and outbox and loads a separate comparison snapshot on request. Recovered versions and review choices remain on that device. See [operations](OPERATIONS.md).

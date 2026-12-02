@@ -2,7 +2,7 @@
 
 **Your day, your devices, your data.** A private, single-user planning workspace for iPhone, iPad, Mac and a browser. Native clients work offline, generate summaries locally and sync to a lightweight Go/SQLite server on Proxmox.
 
-> Planner update 0.2 (source preview). Go, portable Swift and synthetic browser checks pass. Native Xcode builds, actual device notification delivery and live-provider testing remain required. See [release notes](RELEASE_NOTES.md). No live accounts or personal data are included.
+> DayOS 0.2.3 Go-security source preview. The operator reported a successful Go 1.27.4 deployment and two clean Go vulnerability scans on 2026-12-02. Historical portable Swift and synthetic browser checks passed; native Xcode, device notification and live-provider testing remain required. See [current status](STATUS.md) and [release notes](RELEASE_NOTES.md). No live accounts or personal data are included.
 
 ## Start here
 
@@ -19,8 +19,18 @@ Detailed guides cover [self-hosting](docs/SELF-HOSTING.md), [integrations](docs/
 
 ## Engineering priorities
 
-Reliability and privacy first, then responsiveness and measured performance, then convenience. No cloud inference by default, no public exposure, no silent overwrite of a conflicting edit, no automatic external task writes. Keep the backend simple enough to run in the existing LXC without an AI runtime.
+Reliability and privacy first, then responsiveness and measured performance, then convenience. No cloud inference by default, no public exposure, no silent overwrite of a conflicting edit, no unapproved external task writes (opt-in linked Apple Reminders sync is supported). Keep the backend simple enough to run in the existing LXC without an AI runtime.
 
 ## 0.2.3 update
 
 See [UI_OCR_RELEASE.md](UI_OCR_RELEASE.md) for the adaptive native interface, reviewed image capture, optional browser OCR preparation, durable browser edits, and acceptance checks.
+
+## Existing installation: quick update
+
+On the DayOS LXC (`192.168.0.115`), after reviewed changes are on GitHub `main`:
+
+```bash
+/usr/local/sbin/dayos-daily-update
+```
+
+Already scheduled daily at 05:00 America/Detroit. This updates the backend and embedded web UI, not Apple apps. See [DEV.md](DEV.md) for pinned-commit installation, verification and Xcode commands; [DEPLOYMENT.md](DEPLOYMENT.md) records the existing cron and security evidence. Preserve the existing database, TLS CA and tokens.

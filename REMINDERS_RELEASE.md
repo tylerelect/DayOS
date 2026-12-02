@@ -6,7 +6,7 @@ See `docs/INTEGRATIONS.md` (Apple Reminders) for setup, privacy, conflict behavi
 
 ## Upgrade
 
-Re-extract source, run `cd frontend && xcodegen generate`, then build the existing macOS and iOS schemes using the same signing identity. Install as an update; do not delete the existing app or local workspace. No backend reinstall is required if already running 0.2. No deployment or live user data modifications performed.
+Re-extract source, run `cd frontend && xcodegen generate`, then build the existing macOS and iOS schemes using the same signing identity. Install as an update; do not delete the existing app or local workspace. For this historical Reminders-only change, no backend reinstall was required if already running 0.2. Later cumulative updates include backend/web changes; use the existing updater in DEV.md for those. No deployment or live user data modifications performed.
 
 ## Verification
 

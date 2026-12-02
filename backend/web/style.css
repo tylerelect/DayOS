@@ -45,3 +45,17 @@ main{max-width:none;width:100%;padding:0;min-height:calc(100dvh - 3.6rem)}
 @media(max-width:1400px){.dashboard{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-planning{grid-column:1/-1}}
 @media(max-width:950px){#workspace{display:block}#nav{position:static;min-height:0;max-height:none;flex-direction:row;flex-wrap:wrap;border-right:0;border-bottom:1px solid var(--border);padding:.75rem}#workspace-content{padding:1rem}.dashboard{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:650px){.dashboard{display:flex;flex-direction:column}.dashboard-column{width:100%}.month-grid button{min-height:3rem}#nav{gap:.3rem}#nav button{font-size:.85rem;min-height:2.3rem;padding:.45rem .6rem}header{position:static}.timeline-scroll{max-height:65vh}}
+
+/* Recurrence review: separate controls, no nested buttons, reversible removal. */
+.recurrence-row{display:flex;align-items:stretch;gap:.4rem;margin:.6rem 0;min-width:0}
+.recurrence-row .recurrence-card{flex:1;min-width:0;margin:0}
+.recurrence-remove{align-self:center;color:#b91c1c;padding:.5rem;font-size:.85rem;flex:none}
+#trash-nav[data-has-items=true] .trash-icon{color:#dc2626}
+#trash-nav[data-has-items=false] .trash-icon{color:CanvasText}
+@media(prefers-color-scheme:dark){.recurrence-remove{color:#f87171}#trash-nav[data-has-items=true] .trash-icon{color:#f87171}#trash-nav[data-has-items=false] .trash-icon{color:white}}
+@media(min-width:951px){#trash-nav{margin-top:auto}}
+#remove-notices{position:fixed;bottom:1rem;right:1rem;z-index:30;display:flex;flex-direction:column;gap:.5rem;max-width:min(30rem,calc(100vw - 2rem));pointer-events:none}
+.remove-notice{display:flex;align-items:center;gap:.8rem;justify-content:space-between;background:#a51826;color:#fff;padding:.8rem 1rem;border-radius:10px;box-shadow:0 4px 18px #0004;pointer-events:auto;overflow-wrap:anywhere}
+.remove-notice button{flex:none;color:#fff;background:transparent;border:1px solid #ffffffaa;font-weight:600}
+.remove-notice button:focus-visible{outline:2px solid white;outline-offset:2px}
+@media(max-width:420px){.recurrence-row{flex-wrap:wrap}.recurrence-row .recurrence-card{flex-basis:100%}.recurrence-remove{margin-left:auto}}

@@ -45,3 +45,7 @@ Three review stages were rerun after the network/input hardening changes: Go tes
 - Change a reminder's actual due time; verify the corresponding DayOS session moves with the same duration and deadline. Test conflicting edits on both sides; verify status reports conflict and neither side is silently overwritten. Resolve by matching dates. Test an ordinary event does not get a reminder.
 - Close DayOS before due time; verify the OS reminder alert arrives (account/notification settings permitting). Check off, reopen the writer, and verify sync. Test permission revocation and missing list; verify local fallback when enabled. Test deleting a DayOS task removes only its linked mirror. Test moving/deleting a reminder does not delete DayOS data.
 - Test iCloud propagation, sleep, offline edits, different time zones, all-day reminders, and actual OS snooze behavior. Validate native builds with Xcode and physical devices; portable tests do not exercise EventKit itself.
+
+## Current deployment evidence (2026-12-02)
+
+The operator reported successful Go 1.27.4 deployment, Go tests, two clean vulnerability scans, TLS and HTTPS health, and confirmed the compiled binary version. Exact deployed commit not supplied. See [STATUS.md](../STATUS.md) for remaining work and [DEPLOYMENT.md](../DEPLOYMENT.md) for repeatable verification. Historical test records above are not fresh tests of the documentation-only archive.

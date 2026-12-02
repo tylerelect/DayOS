@@ -1,6 +1,6 @@
 # Backend and web frontend
 
-Go standard library HTTP server and a small cgo wrapper around system SQLite. No Python, Docker, Redis, Node runtime or external database required in the LXC. The Go module currently has no external Go package dependencies. Use current stable supported Go with cgo, a C compiler and SQLite headers. The `go.mod` minimum is a language compatibility floor, not a recommendation to deploy an obsolete toolchain.
+Go standard library HTTP server and a small cgo wrapper around system SQLite. No Python, Docker, Redis, Node runtime or external database required in the LXC. The Go module currently has no external Go package dependencies. Use current stable supported Go with cgo, a C compiler and SQLite headers. The `go.mod` minimum is Go 1.27.4; use the newest stable security release. The installer downloads and verifies official release metadata, runs source and binary vulnerability checks, and rebuilds the executable. Updating the compiler alone does not patch an existing binary.
 
 ```sh
 # In backend/
@@ -18,3 +18,5 @@ For deployment from the Debian container console, follow the [backend command](.
 For safe local process testing without touching the DayOS container, run `python3 ../tests/api_smoke.py` from this directory. It creates temporary credentials, database, TLS material and an ephemeral loopback listener. Python is a development-only dependency.
 
 Security reports, patch policy and regression coverage: [SECURITY.md](../docs/SECURITY.md). The root-maintenance timer is separate from the API.
+
+For the existing installation, use `/usr/local/sbin/dayos-daily-update` inside the LXC after reviewed changes are published to GitHub main. It updates backend and web together at 05:00 America/Detroit or on manual invocation; do not recreate cron. See [deployment reference](../DEPLOYMENT.md).
