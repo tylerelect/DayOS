@@ -400,12 +400,26 @@ async function importChats(){
       const text=lines.reverse().join('\n\n'), chars=Array.from(text);for(let i=0;i<chars.length;i+=40000){const part=i/40000,recordID='chat-'+await hash(part===0?id:id+':'+part);const existing=records.get(recordID);if(existing?.deleted)continue;const r={...newRecord('source',String(c.title||'ChatGPT conversation').slice(0,240)+(part?' · Part '+(part+1):''),chars.slice(i,i+40000).join(''),''),id:recordID,source:'ChatGPT export',created:typeof c.update_time==='number'&&validDate(c.update_time*1000)?new Date(c.update_time*1000).toISOString():new Date().toISOString()};if(existing){r.revision=existing.revision;r.created=existing.created;r.project=existing.project;if(existing.body===r.body&&existing.title===r.title)continue;}if(!await mutate(r))throw Error('Import paused; resolve the pending write before retrying.');imported++;}
     }alert(imported+' conversation parts imported.');}catch(e){alert(e.message);}};input.click();
 }
-$('connect').onclick = async () => {
-  if (!($('token').value.trim()) || $('connect').disabled) return;
+// Persist only on HTTPS. Storage restrictions still allow a tab-only connection.
+const tokenKey = 'dayos.deviceToken';
+function savedToken() {
+  try { return location.protocol === 'https:' ? localStorage.getItem(tokenKey) : null; }
+  catch { return null; }
+}
+function rememberToken(value) {
+  if (location.protocol !== 'https:') return;
+  try {
+    if (value) localStorage.setItem(tokenKey, value);
+    else localStorage.removeItem(tokenKey);
+  } catch { /* Browser storage is unavailable. */ }
+}
+async function connect(value, restoring = false) {
+  if (!value || token || $('connect').disabled) return;
   $('connect').disabled = true;
-  token = $('token').value.trim();
+  token = value;
   try {
     await api('changes?after=0');
+    if (!restoring) rememberToken(value);
     $('token').value = '';
     $('login').hidden = true;
     $('workspace').hidden = false;
@@ -414,18 +428,23 @@ $('connect').onclick = async () => {
     clearInterval(timer);
     timer = setInterval(sync, 1000);
   } catch (e) {
+    if (restoring && e.status === 401 && savedToken() === value) rememberToken(null);
     token = '';
     $('status').textContent = e.message;
   } finally { $('connect').disabled = false; }
-};
+}
+$('connect').onclick = () => connect($('token').value.trim());
 const hasUnsavedVersions = () => pending || recoveryRequired || recovery.some(item => !item.choice);
 $('logout').onclick = () => {
-  if (!hasUnsavedVersions() || confirm('Leave and lose unsaved versions in this browser tab?')) location.reload();
+  if (hasUnsavedVersions() && !confirm('Leave and lose unsaved versions in this browser tab?')) return;
+  rememberToken(null);
+  location.reload();
 };
+void connect(savedToken(), true);
 $('retry').onclick = async () => { if (await sendPending()) await sync(); };
 $('search').oninput = render;
 window.addEventListener('beforeunload', e => { if (hasUnsavedVersions()) { e.preventDefault(); e.returnValue = ''; } });
 document.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { kind = b.dataset.kind; $('search').value = ''; render(); });
 $('new').onsubmit = async e => { e.preventDefault(); if (await mutate(newRecord(kind, $('title').value.trim(), $('body').value, $('due').value))) $('new').reset(); };
-window.addEventListener('online', sync);
+window.addEventListener('online', () => token ? sync() : connect(savedToken(), true));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void sync(); });
