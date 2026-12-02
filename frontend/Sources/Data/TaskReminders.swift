@@ -1,0 +1,83 @@
+import Foundation
+import UserNotifications
+import DayCore
+import CryptoKit
+
+@MainActor final class TaskReminderDelegate: NSObject, UNUserNotificationCenterDelegate {
+    weak var store: AppStore?
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let action = response.actionIdentifier
+        let id = response.notification.request.content.userInfo["task"] as? String ?? ""
+        let stamp = response.notification.request.content.userInfo["stamp"] as? String ?? ""
+        await MainActor.run { self.handle(action, id: id, stamp: stamp) }
+    }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .list, .sound] }
+    private func handle(_ action: String, id: String, stamp: String) {
+        guard let store, store.state.recoveryRequired != true, var r = store.records.first(where: { $0.id == id }), !r.done,
+              TaskReminders.stamp(r) == stamp, !store.unresolved.contains(where: { $0.server.id == id || $0.local.id == id }) else { return }
+        switch action {
+        case "dayos.yes": r.done = true; _ = store.edit(r)
+        case "dayos.delete": r.deleted = true; _ = store.edit(r)
+        case "dayos.postpone", UNNotificationDefaultActionIdentifier: store.postponeID = id
+        default: return
+        }
+        Task { await store.sync(); await store.refreshTaskNotifications(force: true) }
+    }
+}
+
+@MainActor enum TaskReminders {
+    static let delegate = TaskReminderDelegate()
+    static var enabled: Bool { UserDefaults.standard.bool(forKey: "DayOS.reminders") }
+    private static var checking = false
+    private static var nextCheck = Date.distantPast
+    static func install(store: AppStore) {
+        delegate.store = store
+        let center = UNUserNotificationCenter.current()
+        center.delegate = delegate
+        center.setNotificationCategories([UNNotificationCategory(identifier: "dayos.task", actions: [
+            UNNotificationAction(identifier: "dayos.yes", title: "Yes", options: []),
+            UNNotificationAction(identifier: "dayos.postpone", title: "Postpone", options: [.foreground]),
+            UNNotificationAction(identifier: "dayos.delete", title: "Delete", options: [.destructive, .authenticationRequired])
+        ], intentIdentifiers: [])])
+    }
+    static func stamp(_ record: Record) -> String {
+        let text = [record.title, record.start, record.end, record.due, PlannerDates.followUp(record)?.ISO8601Format() ?? ""].joined(separator: "\u{1F}")
+        return SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    static func setEnabled(_ value: Bool) async {
+        UserDefaults.standard.set(value, forKey: "DayOS.reminders")
+        nextCheck = .distantPast
+        if value { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) }
+        else {
+            UserDefaults.standard.removeObject(forKey: "DayOS.taskReminderStamps")
+            let c = UNUserNotificationCenter.current()
+            c.removePendingNotificationRequests(withIdentifiers: await c.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("dayos.task.") })
+            c.removeDeliveredNotifications(withIdentifiers: await c.deliveredNotifications().map { $0.request.identifier }.filter { $0.hasPrefix("dayos.task.") })
+        }
+    }
+    static func refresh(records: [Record], force: Bool = false) async {
+        guard enabled, !checking, force || Date() >= nextCheck else { return }
+        checking = true; defer { checking = false; nextCheck = Date().addingTimeInterval(5) }
+        let center = UNUserNotificationCenter.current()
+        let candidates = records.compactMap { r -> (Record, Date)? in PlannerDates.followUp(r).map { (r, $0) } }.sorted { $0.1 < $1.1 }
+        let active = Dictionary(uniqueKeysWithValues: candidates.map { ("dayos.task." + $0.0.id, stamp($0.0)) })
+        let pending = await center.pendingNotificationRequests()
+        let delivered = await center.deliveredNotifications()
+        let stale = pending.filter { $0.identifier.hasPrefix("dayos.task.") && active[$0.identifier] != ($0.content.userInfo["stamp"] as? String) }.map(\.identifier)
+        center.removePendingNotificationRequests(withIdentifiers: stale)
+        center.removeDeliveredNotifications(withIdentifiers: delivered.filter { $0.request.identifier.hasPrefix("dayos.task.") && active[$0.request.identifier] != ($0.request.content.userInfo["stamp"] as? String) }.map { $0.request.identifier })
+        var seen = UserDefaults.standard.dictionary(forKey: "DayOS.taskReminderStamps") as? [String: String] ?? [:]
+        seen = seen.filter { active[$0.key] == $0.value }
+        let existing = Set(pending.filter { !stale.contains($0.identifier) }.map(\.identifier))
+        var slots = max(0, 60 - existing.count)
+        for (r, date) in candidates {
+            let id = "dayos.task." + r.id; let key = stamp(r)
+            guard enabled, slots > 0, !existing.contains(id), seen[id] != key else { continue }
+            let content = UNMutableNotificationContent(); content.title = "DayOS · Completion check"; content.body = "Did you finish \(r.title)?"; content.categoryIdentifier = "dayos.task"; content.sound = .default
+            content.userInfo = ["task": r.id, "stamp": key]
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, date.timeIntervalSinceNow), repeats: false)
+            do { try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger)); seen[id] = key; slots -= 1 } catch { }
+        }
+        UserDefaults.standard.set(seen, forKey: "DayOS.taskReminderStamps")
+    }
+}

@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var fileKind = "chat"
     @State private var working = false
     @State private var status = ""
+    @State private var reminders = TaskReminders.enabled
     var body: some View {
         NavigationStack {
             Form {
@@ -42,9 +43,30 @@ struct SettingsView: View {
                     #endif
                     Text("TickTick: " + store.tickStatusText).font(.caption)
                     Button("Check TickTick status") { Task { await store.refreshTickStatus() } }
+                    Button("Import TickTick now") { Task { await store.refreshTickNow() } }
+                    Text("TickTick uses a server-side OAuth token. Move Inbox tasks to a regular list if they are not visible.").font(.caption)
+                    Toggle("Task follow-up notifications", isOn: $reminders)
+                        .onChange(of: reminders) { _, value in Task { await TaskReminders.setEnabled(value); await store.refreshTaskNotifications(force: true) } }
+                }
+                Section("Apple Reminders") {
+                    Picker("Reminder integration", selection: Binding(get: { store.appleReminders.mode }, set: { value in
+                        Task { await store.appleReminders.setMode(value); await store.refreshTaskNotifications(force: true) }
+                    })) {
+                        ForEach(AppleReminderBridge.Mode.allCases) { mode in Text(mode.rawValue).tag(mode) }
+                    }
+                    Text("Create a list named DayOS in Apple Reminders under iCloud. Choose Sync tasks on one Apple device (prefer your Mac), and Use Apple alerts on the others. DayOS mirrors task titles and scheduled follow-ups; check off or change the due time in Reminders to update DayOS on its next sync. Other lists are untouched.").font(.caption)
+                    Text(store.appleReminders.status).font(.caption).foregroundStyle(.secondary)
+                    Button("Sync Apple Reminders now") { Task { await store.sync(); await store.refreshTaskNotifications(force: true) } }
+                        .disabled(store.appleReminders.mode == .off)
+                    Text("Apple Reminders alerts replace DayOS local alerts for verified linked tasks. DayOS's own notification setting controls fallback alerts. Disabling integration leaves existing reminders intact.").font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Import & Capture") {
+                    Link("Export ChatGPT history", destination: URL(string: "https://chatgpt.com/#settings/DataControls")!)
+                    Text("Export all your chats, unzip the export, then select conversations.json. Current-branch text is split into bounded records. Attachments are not imported. DayOS cannot directly sign in to read chats.").font(.caption)
                     Button("Import ChatGPT conversations.json", systemImage: "doc") { fileKind = "chat"; importing = true }.disabled(working)
-                    PhotosPicker(selection: $photo, matching: .images) { Label("Capture screenshot from Photos", systemImage: "photo") }.disabled(working)
-                    Button("Capture image file", systemImage: "doc.viewfinder") { fileKind = "image"; importing = true }.disabled(working)
+                    PhotosPicker(selection: $photo, matching: .images) { Label("Extract text from Photos", systemImage: "photo") }.disabled(working)
+                    Button("Extract text from image file", systemImage: "doc.viewfinder") { fileKind = "image"; importing = true }.disabled(working)
+                    Text("Scan assignment screenshots, messages or notes. Both options use on-device OCR, save only the recognized text to Inbox, and let you review it before generating tasks.").font(.caption)
                 }
                 Section("Local intelligence") {
                     Text("Apple Intelligence generates on the current device. On Mac, Deep analysis uses a separately started MLX server at 127.0.0.1:8080. Both save results to the shared workspace.")

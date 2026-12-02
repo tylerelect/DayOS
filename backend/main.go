@@ -27,20 +27,23 @@ import (
 var web embed.FS
 
 type Record struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	Title    string `json:"title"`
-	Body     string `json:"body"`
-	Project  string `json:"project"`
-	Due      string `json:"due"`
-	Start    string `json:"start"`
-	End      string `json:"end"`
-	Done     bool   `json:"done"`
-	Deleted  bool   `json:"deleted"`
-	Source   string `json:"source"`
-	Model    string `json:"model"`
-	Created  string `json:"created"`
-	Revision int64  `json:"revision"`
+	ID               string `json:"id"`
+	Kind             string `json:"kind"`
+	Title            string `json:"title"`
+	Body             string `json:"body"`
+	Project          string `json:"project"`
+	Due              string `json:"due"`
+	Start            string `json:"start"`
+	End              string `json:"end"`
+	Done             bool   `json:"done"`
+	CompletedAt      string `json:"completedAt,omitempty"`
+	Parent           string `json:"parent,omitempty"`
+	EstimatedMinutes int    `json:"estimatedMinutes,omitempty"`
+	Deleted          bool   `json:"deleted"`
+	Source           string `json:"source"`
+	Model            string `json:"model"`
+	Created          string `json:"created"`
+	Revision         int64  `json:"revision"`
 }
 type Mutation struct {
 	ID     string `json:"id"`
@@ -80,11 +83,11 @@ var idPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
 func validRecord(r Record) bool {
 	switch r.Kind {
-	case "task", "project", "event", "source", "overview", "setting", "suggestion":
+	case "task", "subject", "project", "event", "source", "overview", "setting", "suggestion":
 	default:
 		return false
 	}
-	return idPattern.MatchString(r.ID) && len(r.Title) <= 1000 && len(r.Body) <= 200000 && len(r.Project) <= 256 && len(r.Source) <= 1000 && len(r.Model) <= 256 && len(r.Due) <= 100 && len(r.Start) <= 100 && len(r.End) <= 100 && len(r.Created) <= 100
+	return idPattern.MatchString(r.ID) && len(r.Title) <= 1000 && len(r.Body) <= 200000 && len(r.Project) <= 256 && len(r.Source) <= 1000 && len(r.Model) <= 256 && len(r.Due) <= 100 && len(r.Start) <= 100 && len(r.End) <= 100 && len(r.Created) <= 100 && len(r.CompletedAt) <= 100 && (r.Parent == "" || idPattern.MatchString(r.Parent)) && r.EstimatedMinutes >= 0 && r.EstimatedMinutes <= 525600
 }
 func encode(v any) string {
 	b, e := json.Marshal(v)
@@ -150,6 +153,19 @@ func (s *service) record(id string) (Record, error) {
 	return decode[Record](r[0][0])
 }
 func (s *service) saveRecord(r Record) (Record, error) {
+	old, e := s.record(r.ID)
+	if e != nil {
+		return r, e
+	}
+	// Completion time is server-owned; older clients can omit the field.
+	r.CompletedAt = ""
+	if r.Kind == "task" && r.Done {
+		if old.Done {
+			r.CompletedAt = old.CompletedAt
+		} else {
+			r.CompletedAt = time.Now().UTC().Format(time.RFC3339)
+		}
+	}
 	n, e := s.next()
 	if e != nil {
 		return r, e
@@ -366,6 +382,13 @@ func (s *service) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/ticktick/publish/projects", s.tickPublishHandler)
 	mux.HandleFunc("POST /api/ticktick/publish", s.tickPublishHandler)
+	mux.HandleFunc("POST /api/ticktick/refresh", func(w http.ResponseWriter, r *http.Request) {
+		if s.tick == nil {
+			write(w, 200, tickStatus{})
+			return
+		}
+		write(w, 200, s.tick.requestRefresh())
+	})
 	mux.HandleFunc("GET /api/ticktick/status", func(w http.ResponseWriter, r *http.Request) {
 		if s.tick == nil {
 			write(w, 200, tickStatus{})

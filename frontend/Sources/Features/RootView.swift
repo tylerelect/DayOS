@@ -7,10 +7,11 @@ struct RootView: View {
     @State private var selection: SectionID? = .today
     @State private var editing: Record?
     @State private var showSettings = false
+    @State private var postponing: Record?
     enum SectionID: String, CaseIterable, Identifiable {
-        case today = "Today", tasks = "Tasks", projects = "Projects", calendar = "Calendar", inbox = "Inbox", overviews = "Overviews", conflicts = "Conflicts", recovery = "Recovery"
+        case today = "Today", tasks = "Tasks", academics = "Academics", trash = "Recently Deleted", projects = "Projects", calendar = "Calendar", inbox = "Inbox", overviews = "Overviews", conflicts = "Conflicts", recovery = "Recovery"
         var id: String { rawValue }
-        var icon: String { switch self { case .today: "sun"; case .tasks: "list-todo"; case .projects: "folder"; case .calendar: "calendar-days"; case .inbox: "inbox"; case .overviews: "layout-dashboard"; case .conflicts: "git-merge"; case .recovery: "rotate-ccw" } }
+        var icon: String { switch self { case .academics: "folder"; case .trash: "rotate-ccw"; case .today: "sun"; case .tasks: "list-todo"; case .projects: "folder"; case .calendar: "calendar-days"; case .inbox: "inbox"; case .overviews: "layout-dashboard"; case .conflicts: "git-merge"; case .recovery: "rotate-ccw" } }
         var kind: String? { switch self { case .tasks: "task"; case .projects: "project"; case .calendar: "event"; case .inbox: "source"; case .overviews: "overview"; default: nil } }
     }
     var body: some View {
@@ -39,6 +40,10 @@ struct RootView: View {
         .onChange(of: store.state.recoveryRequired, initial: true) { _, required in
             if required == true { selection = .recovery }
         }
+        .onChange(of: store.postponeID, initial: true) { _, id in
+            if let id, let r = store.records.first(where: { $0.id == id && !$0.done }) { postponing = r; store.postponeID = nil }
+        }
+        .sheet(item: $postponing) { PostponeView(store: store, record: $0) }
         .sheet(item: $editing) { record in RecordEditor(store: store, draft: record) }
         .sheet(isPresented: $showSettings) { SettingsView(store: store) }
         .alert("DayOS", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) { Button("OK", role: .cancel) { store.notice = nil } } message: { Text(store.notice ?? "") }
@@ -53,13 +58,19 @@ struct RootView: View {
             guard scenePhase == .active else { return }
             while !Task.isCancelled {
                 await store.sync()
-                do { try await Task.sleep(for: .seconds(3)) } catch { break }
+                await store.refreshTaskNotifications()
+                do { try await Task.sleep(for: .seconds(store.connected ? 1 : 5)) } catch { break }
             }
         }
     }
     @ViewBuilder private var detail: some View {
         switch selection ?? .today {
+        case .academics: AcademicsView(store: store, edit: { editing = $0 })
+        case .trash: List(store.state.allRecords.filter(\.deleted).sorted { $0.title < $1.title }) { record in
+            HStack { Text(record.title); Spacer(); Button("Restore") { var r = record; r.deleted = false; _ = store.edit(r) } }
+        }
         case .today: TodayView(store: store, edit: { editing = $0 })
+        case .calendar: PlannerCalendar(store: store, edit: { editing = $0 })
         case .recovery: RecoveryView(store: store)
         case .conflicts: ConflictView(store: store)
         case .overviews: RecordList(store: store, kind: "overview", edit: { editing = $0 })

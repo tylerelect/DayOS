@@ -15,6 +15,11 @@ struct RecordEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var hasDue = false
     @State private var date = Date()
+    @State private var scheduled = false
+    @State private var start = Date()
+    @State private var end = Date().addingTimeInterval(3600)
+    @State private var estimate = 60
+    private var overlaps: [Record] { scheduled ? PlannerDates.overlaps(store.records, excluding: draft.id, start: start, end: end) : [] }
     var body: some View {
         NavigationStack {
             Form {
@@ -23,13 +28,21 @@ struct RecordEditor: View {
                 if ["task", "source"].contains(draft.kind) {
                     Picker("Project", selection: $draft.project) {
                         Text("None").tag("")
-                        ForEach(store.records.filter { $0.kind == "project" }.sorted { $0.title < $1.title }) { p in Text(p.title).tag(p.id) }
+                        ForEach(store.records.filter { ["project", "subject"].contains($0.kind) }.sorted { $0.title < $1.title }) { p in Text(p.title).tag(p.id) }
                     }
                 }
                 if draft.kind == "task" {
                     Toggle("Due date", isOn: $hasDue)
                     if hasDue { DatePicker("Due", selection: $date, displayedComponents: .date) }
                     Toggle("Completed", isOn: $draft.done)
+                    Stepper("Estimated work: \(estimate) min", value: $estimate, in: 5...10080, step: 5)
+                    Toggle("Schedule work", isOn: $scheduled)
+                    if scheduled {
+                        DatePicker("Start", selection: $start)
+                        DatePicker("End", selection: $end)
+                        if end <= start { Text("End must be after start.").foregroundStyle(.red) }
+                        if !overlaps.isEmpty { Text("Overlaps: " + overlaps.map(\.title).joined(separator: ", ")).foregroundStyle(.orange) }
+                    }
                 }
             }
             .navigationTitle("\(draft.kind.capitalized)")
@@ -38,11 +51,18 @@ struct RecordEditor: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Save") {
                     draft.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
                     if draft.kind == "task" { draft.due = hasDue ? date.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day().dateSeparator(.dash)) : "" }
+                    if draft.kind == "task" {
+                        draft.start = scheduled ? start.ISO8601Format() : ""
+                        draft.end = scheduled ? end.ISO8601Format() : ""
+                        draft.estimatedMinutes = estimate
+                    }
                     if onSave?(draft) ?? store.saveDraft(draft, workspaceVersion: workspaceVersion) { dismiss() }
-                }.disabled(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.title.utf8.count > 1000 || draft.body.utf8.count > 200000) }
+                }.disabled(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.title.utf8.count > 1000 || draft.body.utf8.count > 200000 || (scheduled && end <= start)) }
             }
             .onAppear {
                 hasDue = !draft.due.isEmpty
+                estimate = max(5, min(10080, draft.estimatedMinutes ?? 60))
+                if let a = PlannerDates.instant(draft.start) { scheduled = true; start = a; end = PlannerDates.instant(draft.end) ?? a.addingTimeInterval(3600) }
                 if let parsed = try? Date(draft.due, strategy: Date.ISO8601FormatStyle(timeZone: .current).year().month().day().dateSeparator(.dash)) { date = parsed }
             }
         }.frame(minWidth: 320, minHeight: 360)

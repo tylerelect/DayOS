@@ -6,11 +6,12 @@ struct RecordList: View {
     let kind: String
     let edit: (Record) -> Void
     @State private var search = ""
+    @State private var taskFilter = "All"
     @State private var deletion: Record?
     @State private var tickCopy: Record?
     @State private var generationDetails: Record?
     private var items: [Record] {
-        store.records.filter { $0.kind == kind && (search.isEmpty || $0.title.localizedStandardContains(search) || $0.body.localizedStandardContains(search)) }.sorted { a, b in
+        store.records.filter { $0.kind == kind && (kind != "task" || taskFilter == "All" || (taskFilter == "Completed" ? $0.done : !$0.done)) && (search.isEmpty || $0.title.localizedStandardContains(search) || $0.body.localizedStandardContains(search)) }.sorted { a, b in
             if kind == "event" { return a.start < b.start }
             if kind == "task" { if a.done != b.done { return !a.done }; return (a.due.isEmpty ? "9999" : a.due) < (b.due.isEmpty ? "9999" : b.due) }
             return a.created > b.created
@@ -18,6 +19,7 @@ struct RecordList: View {
     }
     var body: some View {
         List {
+            if kind == "task" { Picker("Tasks", selection: $taskFilter) { ForEach(["All", "Open", "Completed"], id: \.self) { Text($0) } }.pickerStyle(.segmented) }
             if items.isEmpty { ContentUnavailableView("Nothing here yet", systemImage: "tray", description: Text("Add a record or import a source from Settings.")) }
             ForEach(items) { r in
                 VStack(alignment: .leading, spacing: 6) {
@@ -31,7 +33,7 @@ struct RecordList: View {
                     if !r.due.isEmpty { Text("Due \(r.due)").font(.caption) }
                     if !r.start.isEmpty { Text(r.start).font(.caption) }
                     Text([r.source, r.model].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
-                    if let project = store.records.first(where: { $0.id == r.project && $0.kind == "project" }) { Label(project.title, systemImage: "folder").font(.caption).foregroundStyle(.secondary) }
+                    if let project = store.records.first(where: { $0.id == r.project && ["project", "subject"].contains($0.kind) }) { Label(project.title, systemImage: "folder").font(.caption).foregroundStyle(.secondary) }
                     if kind == "project" {
                         let linked = store.records.filter { $0.project == r.id }
                         DisclosureGroup("\(linked.count) linked records") {

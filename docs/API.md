@@ -12,6 +12,7 @@ Use HTTPS, validate the server certificate, reject redirects and send `Authoriza
 | GET `/api/sync/changes?after=0` | nonnegative cursor | Page: `history`, `cursor`, `changes`, `more`, optional `reset` |
 | POST `/api/sync/mutations` | `id`, `base`, `record` | `history` and either `record` or `conflict` (HTTP 200 also for domain conflict) |
 | POST `/api/sync/conflicts/resolve` | `id`, `choice`, `expected` | `history` and optional `record` and `conflict` |
+| POST `/api/ticktick/refresh` | none | Current status; queues a bounded, rate-limited refresh if configured |
 | GET `/api/ticktick/status` | none | `enabled`, `running`, `lastSuccess`, `message`, `publishEnabled` |
 | GET `/api/ticktick/publish/projects` | none | Eligible TickTick lists, if copy publishing is enabled |
 | POST `/api/ticktick/publish` | `id`, `revision`, `project`; header `DayOS-History` | `status` is `published`, `denied`, or `uncertain` |
@@ -21,7 +22,7 @@ HTTP 401 = authentication failure; 400 = malformed or invalid request; 409 = reu
 
 ## Record and mutation example
 
-All fields below are present in the common native wire record (empty strings where unused). ID is stable; `project` is an optional project record ID encoded as a string. `due` is normally `YYYY-MM-DD`, event `start`/`end` and `created` are ISO 8601 strings. `revision` is server assigned. `kind` is `task`, `project`, `event`, `source`, `overview`, `setting` or `suggestion`.
+All fields below are present in the common native wire record (empty strings where unused). ID is stable; `project` is an optional project or subject record ID encoded as a string. Optional `parent` links a study session to its assignment; optional `estimatedMinutes` stores the original planned effort. Task `start` and `end` represent scheduled work, separately from the deadline. `completedAt` is a server-owned ISO 8601 timestamp for the transition to complete (the time the server first records it, not necessarily the actual finish time). Historical completed records without it are not backfilled. Reopening clears it. `due` is normally `YYYY-MM-DD`, event `start`/`end` and `created` are ISO 8601 strings. `revision` is server assigned. `kind` is `task`, `subject`, `project`, `event`, `source`, `overview`, `setting` or `suggestion`.
 
 ```json
 {

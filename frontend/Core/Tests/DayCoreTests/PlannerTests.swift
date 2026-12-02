@@ -1,0 +1,57 @@
+import Foundation
+import Testing
+@testable import DayCore
+
+struct PlannerTests {
+    let utc = TimeZone(secondsFromGMT: 0)!
+    private var calendar: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = utc; return c }
+    @Test func taskFollowupExcludesEventsAndCompletedWork() throws {
+        let start = try #require(PlannerDates.instant("2026-12-01T14:00:00Z"))
+        var r = Record(kind: "task", title: "Workout", start: start.ISO8601Format(), end: start.addingTimeInterval(3600).ISO8601Format())
+        #expect(PlannerDates.followUp(r, calendar: calendar) == start.addingTimeInterval(3600))
+        r.done = true; #expect(PlannerDates.followUp(r, calendar: calendar) == nil)
+        r.done = false; r.kind = "event"; #expect(PlannerDates.followUp(r, calendar: calendar) == nil)
+        r.kind = "task"; r.deleted = true; #expect(PlannerDates.followUp(r, calendar: calendar) == nil)
+    }
+    @Test func scheduleAndDeadlineAreIndependent() throws {
+        let r = Record(kind: "task", title: "Homework", due: "2026-12-05", start: "2026-12-01T14:00:00Z", end: "2026-12-01T15:00:00Z")
+        let day = try #require(PlannerDates.instant("2026-12-01T12:00:00Z"))
+        #expect(PlannerDates.onDay(r, day: day, calendar: calendar))
+        #expect(PlannerDates.onDay(r, day: day.addingTimeInterval(4 * 86400), calendar: calendar))
+        #expect(!PlannerDates.onDay(r, day: day.addingTimeInterval(86400), calendar: calendar))
+    }
+    @Test func academicMetadataRoundTripsAndOldRecordsDecode() throws {
+        var r = Record(kind: "task", title: "Study", project: "subject-a")
+        let old = try JSONDecoder().decode(Record.self, from: JSONEncoder().encode(r))
+        #expect(old.estimatedMinutes == nil && old.parent == nil)
+        r.parent = "assignment-a"; r.estimatedMinutes = 45; r.completedAt = "2026-12-01T15:00:00Z"; r.done = true
+        #expect(try JSONDecoder().decode(Record.self, from: JSONEncoder().encode(r)) == r)
+        #expect(PlannerDates.completions([r], calendar: calendar)["2026-12-01"] == 1)
+    }
+    @Test func overlapBoundariesAndCompletedWork() throws {
+        let start = try #require(PlannerDates.instant("2026-12-01T14:00:00Z"))
+        let event = Record(id: "meeting", kind: "event", title: "Meeting", start: start.ISO8601Format(), end: start.addingTimeInterval(3600).ISO8601Format())
+        #expect(PlannerDates.overlaps([event], excluding: "other", start: start.addingTimeInterval(1800), end: start.addingTimeInterval(7200)).count == 1)
+        #expect(PlannerDates.overlaps([event], excluding: "other", start: start.addingTimeInterval(3600), end: start.addingTimeInterval(7200)).isEmpty)
+        #expect(PlannerDates.overlaps([event], excluding: "meeting", start: start, end: start.addingTimeInterval(3600)).isEmpty)
+    }
+    @Test func timelineSeparatesOverlaps() throws {
+        let day = try #require(PlannerDates.instant("2026-12-01T12:00:00Z"))
+        let a = Record(id: "a", kind: "event", title: "Meeting", start: "2026-12-01T12:00:00Z", end: "2026-12-01T13:00:00Z")
+        let b = Record(id: "b", kind: "task", title: "Workout", start: "2026-12-01T12:30:00Z", end: "2026-12-01T13:30:00Z")
+        let blocks = CalendarLayout.blocks([a,b], day: day, calendar: calendar)
+        #expect(blocks.count == 2)
+        #expect(blocks.map(\.lane) == [0,1])
+        #expect(blocks.allSatisfy { $0.laneCount == 2 })
+        #expect(blocks.first?.startMinute == 720)
+    }
+    @Test func taskDetectionDoesNotTreatMeetingsAsTasks() throws {
+        let now = try #require(PlannerDates.instant("2026-12-01T12:00:00Z"))
+        let exercise = Record(id: "gym", kind: "event", title: "Workout", start: "2026-12-01T14:00:00Z", end: "2026-12-01T15:00:00Z")
+        var meeting = exercise; meeting.id = "meeting"; meeting.title = "Study meeting"
+        #expect(CalendarTaskDetection.candidates([exercise,meeting], knownIDs: [], now: now) == [exercise])
+        let task = CalendarTaskDetection.task(from: exercise)
+        #expect(task.kind == "task" && task.estimatedMinutes == 60 && task.id == "work-gym")
+        #expect(CalendarTaskDetection.candidates([exercise,meeting], knownIDs: [task.id], now: now).isEmpty)
+    }
+}

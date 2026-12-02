@@ -10,6 +10,9 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
     public var start: String
     public var end: String
     public var done: Bool
+    public var completedAt: String? = nil
+    public var parent: String? = nil
+    public var estimatedMinutes: Int? = nil
     public var deleted: Bool
     public var source: String
     public var model: String
@@ -44,6 +47,7 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
         if due != other.due { result.append("Due: \(other.due.isEmpty ? "None" : other.due) → \(due.isEmpty ? "None" : due)") }
         if body != other.body { result.append("Details differ") }
         if project != other.project { result.append("Project differs") }
+        if parent != other.parent || estimatedMinutes != other.estimatedMinutes { result.append("Study plan differs") }
         if start != other.start || end != other.end { result.append("Event time differs") }
         if done != other.done { result.append(done ? "Marked complete" : "Reopened") }
         if deleted != other.deleted { result.append(deleted ? "Deleted" : "Restored") }

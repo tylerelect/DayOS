@@ -66,6 +66,7 @@ struct APIClient: Sendable {
         #endif
         return try JSONDecoder().decode(T.self, from: data)
     }
+    func tickRefresh() async throws -> TickStatus { try await request("/api/ticktick/refresh", body: Data("{}".utf8)) }
     func tickStatus() async throws -> TickStatus { try await request("/api/ticktick/status") }
     func tickPublishProjects() async throws -> [TickPublishProject] {
         try await request("/api/ticktick/publish/projects")

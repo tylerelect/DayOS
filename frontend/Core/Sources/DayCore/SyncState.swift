@@ -40,11 +40,12 @@ public struct SyncState: Codable, Equatable, Sendable {
     // IDs that may already have reached the server. Never reuse an attempted ID with changed payload.
     public var attempted: Set<String> = []
     public init() {}
-    public var visible: [Record] {
+    public var allRecords: [Record] {
         var result = records
         for m in pending { result[m.record.id] = m.record }
-        return Array(result.values).filter { !$0.deleted }
+        return Array(result.values)
     }
+    public var visible: [Record] { allRecords.filter { !$0.deleted } }
     public mutating func edit(_ record: Record) {
         if let last = pending.lastIndex(where: { $0.record.id == record.id }), !attempted.contains(pending[last].id),
            pending[last].base == record.revision {

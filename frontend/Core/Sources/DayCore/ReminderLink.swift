@@ -1,0 +1,67 @@
+import Foundation
+
+/// Shared snapshot stored on the managed reminder. Minute precision matches Reminders UI.
+public struct ReminderProjection: Codable, Equatable, Sendable {
+    public var done: Bool
+    public var minute: Int64?
+    public init(done: Bool, date: Date?) {
+        self.done = done
+        minute = date.map { Int64(floor($0.timeIntervalSince1970 / 60)) }
+    }
+    public var date: Date? { minute.map { Date(timeIntervalSince1970: Double($0) * 60) } }
+    public init(_ record: Record) {
+        var task = record; task.done = false
+        self.init(done: record.done, date: PlannerDates.followUp(task))
+    }
+}
+
+public struct ReminderLink: Equatable, Sendable {
+    public var id: String
+    public var baseline: ReminderProjection
+    public init(id: String, baseline: ReminderProjection) { self.id = id; self.baseline = baseline }
+    public var url: URL? {
+        var c = URLComponents(); c.scheme = "dayos-reminder"; c.host = "task"
+        c.queryItems = [.init(name: "id", value: id), .init(name: "done", value: baseline.done ? "1" : "0"), .init(name: "minute", value: baseline.minute.map(String.init) ?? "none")]
+        return c.url
+    }
+    public init?(url: URL?) {
+        guard let url, let c = URLComponents(url: url, resolvingAgainstBaseURL: false), c.scheme == "dayos-reminder", c.host == "task",
+              let items = c.queryItems, items.count == 3,
+              let id = items.first(where: { $0.name == "id" })?.value, !id.isEmpty,
+              let done = items.first(where: { $0.name == "done" })?.value, ["0", "1"].contains(done),
+              let minute = items.first(where: { $0.name == "minute" })?.value else { return nil }
+        if minute != "none" {
+            guard let n = Int64(minute), (-100_000_000...100_000_000).contains(n) else { return nil }
+            baseline = ReminderProjection(done: done == "1", date: Date(timeIntervalSince1970: Double(n) * 60))
+        } else { baseline = ReminderProjection(done: done == "1", date: nil) }
+        self.id = id
+    }
+    public enum Merge: Equatable, Sendable { case merged(ReminderProjection), conflict }
+    /// Merge independent changes; never silently resolve simultaneous incompatible date changes.
+    public func merge(dayOS: ReminderProjection, apple: ReminderProjection) -> Merge {
+        func field<T: Equatable>(_ old: T, _ local: T, _ remote: T) -> T? {
+            if local == remote || remote == old { return local }
+            if local == old { return remote }
+            return nil
+        }
+        guard let done = field(baseline.done, dayOS.done, apple.done),
+              let minute = field(baseline.minute, dayOS.minute, apple.minute) else { return .conflict }
+        // Removing a reminder date is ambiguous: do not erase a deadline or schedule.
+        if minute == nil && dayOS.minute != nil { return .conflict }
+        var result = dayOS; result.done = done; result.minute = minute
+        return .merged(result)
+    }
+    /// Postponing a Reminders due date moves the work session, preserving duration and academic deadline.
+    public static func apply(_ projection: ReminderProjection, to record: Record) -> Record {
+        var r = record; r.done = projection.done
+        if projection.minute != ReminderProjection(record).minute, let end = projection.date {
+            var original = record; original.done = false
+            let oldEnd = PlannerDates.instant(record.end) ?? PlannerDates.followUp(original)
+            let duration: TimeInterval
+            if let start = PlannerDates.instant(record.start), let oldEnd, oldEnd > start { duration = oldEnd.timeIntervalSince(start) }
+            else { duration = Double(max(1, record.estimatedMinutes ?? 60)) * 60 }
+            r.start = end.addingTimeInterval(-duration).ISO8601Format(); r.end = end.ISO8601Format()
+        }
+        return r
+    }
+}

@@ -47,9 +47,15 @@ enum Capture {
             }
             if lines.isEmpty { continue }
             let title = String((c["title"] as? String ?? "ChatGPT conversation").prefix(240))
-            let body = String(lines.joined(separator: "\n\n").suffix(40000))
+            let text = lines.joined(separator: "\n\n")
+            let characters = Array(text.unicodeScalars)
             let created = (c["update_time"] as? Double).map { Date(timeIntervalSince1970: $0).ISO8601Format() } ?? Date().ISO8601Format()
-            result.append(Record(id: stableID("chat", id), kind: "source", title: title, body: body, source: "ChatGPT export", created: created))
+            for offset in stride(from: 0, to: characters.count, by: 40000) {
+                let part = offset / 40000
+                let body = String(String.UnicodeScalarView(characters[offset..<min(offset + 40000, characters.count)]))
+                let key = part == 0 ? id : id + ":" + String(part)
+                result.append(Record(id: stableID("chat", key), kind: "source", title: title + (part == 0 ? "" : " · Part \(part + 1)"), body: body, source: "ChatGPT export", created: created))
+            }
         }
         return result
     }

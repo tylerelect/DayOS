@@ -36,3 +36,7 @@ swift test
 ```
 
 `project.yml` is the source for the generated Xcode project. SwiftData stores the local cache and pending edits; DayCore contains portable sync logic.
+
+## Apple Reminders alerts
+
+See [Apple Reminders setup](../docs/INTEGRATIONS.md#apple-reminders-021). Use one active writer (prefer Mac), and alerts-only mode on other Apple devices sharing your iCloud DayOS list. Reminders access is optional; existing local notifications remain the fallback.

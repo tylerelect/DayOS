@@ -9,9 +9,11 @@ settings:
     SWIFT_VERSION: '6.0'
     SWIFT_STRICT_CONCURRENCY: complete
     GENERATE_INFOPLIST_FILE: YES
-    CURRENT_PROJECT_VERSION: 1
-    MARKETING_VERSION: 0.1.0
+    CURRENT_PROJECT_VERSION: 3
+    MARKETING_VERSION: 0.2.1
     INFOPLIST_KEY_CFBundleDisplayName: DayOS
+    INFOPLIST_KEY_NSRemindersFullAccessUsageDescription: DayOS syncs task completion and scheduled follow-ups with your selected Apple Reminders list.
+    INFOPLIST_KEY_NSRemindersUsageDescription: DayOS syncs task completion and scheduled follow-ups with Apple Reminders.
     INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription: DayOS imports your calendars for private daily planning.
     INFOPLIST_KEY_NSLocalNetworkUsageDescription: DayOS synchronizes with your private home server.
 packages:

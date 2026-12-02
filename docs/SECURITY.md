@@ -50,3 +50,7 @@ References consulted:
 - OWASP secure application development (untrusted imported inputs): https://cheatsheetseries.owasp.org/cheatsheets/Secure_Application_Development_Cheat_Sheet.html
 - Debian security tracker: https://security-tracker.debian.org/tracker/
 - Apple Automation permission: https://developer.apple.com/documentation/bundleresources/information-property-list/nsappleeventsusagedescription
+
+### Apple Reminders integration (0.2.1)
+
+Explicit native full Reminders permission is required. Writes are limited to valid DayOS-linked items in the single writable list named DayOS selected by the user through creation of that list. Task titles, task IDs, completion flags and follow-up dates are copied to the OS-configured Reminders account (potentially iCloud); no task bodies, credentials or source records are sent. User-supplied reminder text and unlinked items are not imported. No Linux/iCloud API or new server endpoint. An external link may be edited by users with access to the list; use a private, unshared list. Do not enable writer mode on more than one installation. EventKit and iCloud security/availability are outside the portable test scope.

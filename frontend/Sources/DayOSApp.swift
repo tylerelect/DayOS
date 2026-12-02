@@ -9,7 +9,7 @@ struct DayOSApp: App {
     @Environment(\.scenePhase) private var scenePhase
     #endif
     init() {
-        do { _store = State(initialValue: try AppStore()); startupError = nil }
+        do { let appStore = try AppStore(); _store = State(initialValue: appStore); startupError = nil; TaskReminders.install(store: appStore) }
         catch { _store = State(initialValue: nil); startupError = error.localizedDescription }
     }
     var body: some Scene {

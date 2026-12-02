@@ -86,9 +86,10 @@ extension AppStore {
                                   title: "Generation sources", body: provenanceBody, source: overview.id)
             guard provenanceBody.utf8.count <= 200000 else { throw AppError(message: "Generation metadata exceeds the sync limit.") }
             var additions = [overview, metadata]
+            var known = Set(records.filter { $0.kind == "task" }.map { $0.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
             for action in result.actions.prefix(5) {
                 let title = String(action.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240))
-                guard !title.isEmpty else { continue }
+                guard !title.isEmpty, known.insert(title.lowercased()).inserted else { continue }
                 let date = action.due.count == 10 && (try? Date(action.due, strategy: .iso8601.year().month().day().dateSeparator(.dash))) != nil ? action.due : ""
                 additions.append(Record(kind: "suggestion", title: title, body: String(action.reason.prefix(4000)), due: date, source: overview.id, model: overview.model))
             }
@@ -103,7 +104,7 @@ extension AppStore {
     func acceptSuggestion(_ suggestion: Record) {
         let id = "task-" + suggestion.id
         if !records.contains(where: { $0.id == id }) {
-            let task = Record(id: id, kind: "task", title: suggestion.title, body: suggestion.body, due: suggestion.due, source: "Approved AI suggestion")
+            let task = Record(id: id, kind: "task", title: suggestion.title, body: suggestion.body, due: suggestion.due, start: suggestion.start, end: suggestion.end, source: "Approved AI suggestion")
             guard edit(task) else { return }
         }
         var updated = suggestion; updated.done = true; _ = edit(updated)

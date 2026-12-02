@@ -1,0 +1,95 @@
+import SwiftUI
+import DayCore
+
+struct PlannerCalendar: View {
+    let store: AppStore
+    let edit: (Record) -> Void
+    @State private var date = Date()
+    @State private var mode = "Month"
+    @State private var width: CGFloat = 320
+    private var calendar: Calendar { .current }
+    private var days: [Date] {
+        let start = calendar.startOfDay(for: date)
+        if mode == "Month" {
+            guard let interval = calendar.dateInterval(of: .month, for: date),
+                  let week = calendar.dateInterval(of: .weekOfYear, for: interval.start),
+                  let last = calendar.date(byAdding: .day, value: -1, to: interval.end),
+                  let end = calendar.dateInterval(of: .weekOfYear, for: last)?.end else { return [] }
+            let count = calendar.dateComponents([.day], from: week.start, to: end).day ?? 0
+            return (0..<count).compactMap { calendar.date(byAdding: .day, value: $0, to: week.start) }
+        }
+        let count = mode == "Day" ? 1 : mode == "3 days" ? 3 : mode == "Week" ? 7 : 30
+        return (0..<count).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+    }
+    private func records(_ day: Date) -> [Record] {
+        store.records.filter { PlannerDates.onDay($0, day: day) }.sorted { ($0.start, $0.title) < ($1.start, $1.title) }
+    }
+    private func move(_ direction: Int) {
+        let count = mode == "Day" ? 1 : mode == "3 days" ? 3 : mode == "Week" ? 7 : 30
+        date = calendar.date(byAdding: mode == "Month" ? .month : .day, value: mode == "Month" ? direction : direction * count, to: date) ?? date
+    }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Picker("Calendar view", selection: $mode) { ForEach(["Month", "Day", "3 days", "Week", "List"], id: \.self) { Text($0) } }.pickerStyle(.segmented)
+                HStack {
+                    Button("Previous", systemImage: "chevron.left") { move(-1) }.labelStyle(.iconOnly)
+                    Spacer()
+                    Text(mode == "Month" ? date.formatted(.dateTime.month(.wide).year()) : date.formatted(.dateTime.month(.abbreviated).day().year())).font(.headline)
+                    Spacer()
+                    Button("Next", systemImage: "chevron.right") { move(1) }.labelStyle(.iconOnly)
+                    Button("Today") { date = Date() }
+                }
+                if mode == "Month" {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 3), count: 7), spacing: 4) {
+                        ForEach(0..<7, id: \.self) { i in Text(calendar.veryShortStandaloneWeekdaySymbols[(calendar.firstWeekday - 1 + i) % 7]).font(.caption).foregroundStyle(.secondary) }
+                        ForEach(days, id: \.self) { day in
+                            let entries = records(day)
+                            Button { date = day } label: {
+                                VStack(spacing: 3) {
+                                    Text(day.formatted(.dateTime.day())).font(.subheadline)
+                                    Text(entries.isEmpty ? " " : "\(entries.count)").font(.caption2).foregroundStyle(.secondary)
+                                }.frame(maxWidth: .infinity, minHeight: 44)
+                                    .background(calendar.isDate(day, inSameDayAs: date) ? Color.accentColor.opacity(0.2) : Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
+                                    .opacity(calendar.isDate(day, equalTo: date, toGranularity: .month) ? 1 : 0.5)
+                            }.buttonStyle(.plain).accessibilityLabel("\(day.formatted(date: .complete, time: .omitted)), \(entries.count) items")
+                        }
+                    }
+                    daySection(date)
+                } else if mode != "List" {
+                    CalendarTimeline(dates: days, records: store.records, edit: edit, availableWidth: width - 32)
+                    Text("Agenda & deadlines").font(.headline)
+                    ForEach(days, id: \.self) { day in daySection(day) }
+                } else {
+                    // Agenda groups reflow into columns only when the window has room.
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), alignment: .top)], alignment: .leading, spacing: 12) {
+                        ForEach(days, id: \.self) { day in
+                            if mode != "List" || !records(day).isEmpty || calendar.isDate(day, inSameDayAs: date) { daySection(day) }
+                        }
+                    }
+                }
+            }.padding()
+        }.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+    private func daySection(_ day: Date) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(day.formatted(.dateTime.weekday(.wide).month().day())).font(.headline)
+            let entries = records(day)
+            if entries.isEmpty { Text("No events or due tasks").font(.caption).foregroundStyle(.secondary) }
+            ForEach(entries) { record in
+                HStack(alignment: .top) {
+                    if record.kind == "task" {
+                        Button(record.done ? "Reopen" : "Complete", systemImage: record.done ? "checkmark.circle.fill" : "circle") { var r = record; r.done.toggle(); _ = store.edit(r) }.labelStyle(.iconOnly).buttonStyle(.plain)
+                    } else { Image(systemName: "calendar").foregroundStyle(.secondary) }
+                    VStack(alignment: .leading) {
+                        Text(record.title).strikethrough(record.done)
+                        if let start = PlannerDates.instant(record.start) { Text(start.formatted(date: .omitted, time: .shortened) + (PlannerDates.instant(record.end).map { " – " + $0.formatted(date: .omitted, time: .shortened) } ?? "")).font(.caption).foregroundStyle(.secondary) }
+                    }
+                    Spacer(minLength: 0)
+                    if record.kind == "task" { Button("Edit", systemImage: "pencil") { edit(record) }.labelStyle(.iconOnly) }
+                }
+            }
+            Button("Add task", systemImage: "plus") { edit(Record(kind: "task", title: "", due: PlannerDates.dayKey(day))) }.font(.caption)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(12).background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
+    }
+}

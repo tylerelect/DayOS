@@ -5,15 +5,41 @@ struct TodayView: View {
     let store: AppStore
     let edit: (Record) -> Void
     @State private var details: Record?
+    @State private var now = Date()
     private var tasks: [Record] { store.records.filter { $0.kind == "task" && !$0.done }.sorted { ($0.due.isEmpty ? "9999" : $0.due) < ($1.due.isEmpty ? "9999" : $1.due) } }
     private var events: [Record] {
         store.records.filter { r in
-            guard r.kind == "event", let date = try? Date(r.start, strategy: .iso8601) else { return false }
-            return Calendar.current.isDateInToday(date)
+            return PlannerDates.onDay(r, day: Date())
         }.sorted { $0.start < $1.start }
     }
     var body: some View {
         List {
+            Section("Progress") { ProgressDashboard(records: store.records) }
+            Section("Completion checks") {
+                ForEach(store.reminderRecords.filter { (PlannerDates.followUp($0) ?? .distantFuture) <= now }) { r in
+                    VStack(alignment: .leading) {
+                        Text("Did you finish \(r.title)?")
+                        HStack {
+                            Button("Yes") { var t = r; t.done = true; _ = store.edit(t) }.buttonStyle(.borderless)
+                            Button("Postpone") { store.postponeID = r.id }.buttonStyle(.borderless)
+                            Button("Delete", role: .destructive) { var t = r; t.deleted = true; _ = store.edit(t) }.buttonStyle(.borderless)
+                        }
+                    }
+                }
+            }
+            let detected = CalendarTaskDetection.candidates(store.records, knownIDs: Set(store.state.allRecords.map(\.id)))
+            if !detected.isEmpty {
+                Section("Detected work on your calendar") {
+                    Text("Confirm which calendar items are tasks. The original calendar stays unchanged.").font(.caption).foregroundStyle(.secondary)
+                    ForEach(detected) { event in
+                        VStack(alignment: .leading) {
+                            Text(event.title)
+                            if let date = PlannerDates.instant(event.start) { Text(date.formatted()).font(.caption) }
+                            Button("Track as task") { edit(CalendarTaskDetection.task(from: event)) }.buttonStyle(.borderless)
+                        }
+                    }
+                }
+            }
             Section {
                 Text(Date().formatted(date: .complete, time: .omitted)).foregroundStyle(.secondary)
                 HStack { Label("\(tasks.count) open", systemImage: "checklist"); Spacer(); Label("\(events.count) events", systemImage: "calendar") }.font(.subheadline)
@@ -88,8 +114,14 @@ struct TodayView: View {
                 Button("New task", systemImage: "plus") { edit(Record(kind: "task", title: "")) }
             }
             Section("Calendar today") {
-                if events.isEmpty { Text("No imported events today.").foregroundStyle(.secondary) }
+                if events.isEmpty { Text("No calendar items today.").foregroundStyle(.secondary) }
                 ForEach(events) { r in VStack(alignment: .leading) { Text(r.title); if let d = try? Date(r.start, strategy: .iso8601) { Text(d.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary) } } }
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                now = Date()
+                do { try await Task.sleep(for: .seconds(15)) } catch { break }
             }
         }
         .sheet(item: $details) { GenerationDetailsView(store: store, overview: $0) }

@@ -47,17 +47,19 @@ type tickStatus struct {
 	Message        string `json:"message"`
 }
 type tickConnector struct {
-	mu           sync.Mutex
-	status       tickStatus
-	tokenFile    string
-	allowPublish bool
-	baseURL      string
-	client       *http.Client
-	s            *service
+	mu              sync.Mutex
+	status          tickStatus
+	lastAttempt     time.Time
+	refreshRequests chan struct{}
+	tokenFile       string
+	allowPublish    bool
+	baseURL         string
+	client          *http.Client
+	s               *service
 }
 
 func newTickConnector(s *service, tokenFile string) *tickConnector {
-	return &tickConnector{s: s, tokenFile: tokenFile, baseURL: "https://api.ticktick.com/open/v1", client: &http.Client{Transport: outboundTransport(), Timeout: 20 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}, status: tickStatus{Enabled: tokenFile != "", Message: "Read-only import; missing tasks are preserved"}}
+	return &tickConnector{s: s, tokenFile: tokenFile, refreshRequests: make(chan struct{}, 1), baseURL: "https://api.ticktick.com/open/v1", client: &http.Client{Transport: outboundTransport(), Timeout: 20 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}, status: tickStatus{Enabled: tokenFile != "", Message: "Waiting for first import"}}
 }
 func outboundTransport() *http.Transport {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
@@ -122,7 +124,7 @@ func (t *tickConnector) completed(ctx context.Context, token string, projects []
 	var tasks []tickTask
 	if err := t.readResponse(req, token, &tasks); err != nil {
 		switch err {
-		case tickHTTPError(http.StatusForbidden), tickHTTPError(http.StatusNotFound), tickHTTPError(http.StatusMethodNotAllowed):
+		case tickHTTPError(http.StatusBadRequest), tickHTTPError(http.StatusForbidden), tickHTTPError(http.StatusNotFound), tickHTTPError(http.StatusMethodNotAllowed):
 			return nil, nil // Older or restricted accounts can still use project-data import.
 		default:
 			return nil, err
@@ -182,6 +184,8 @@ func tickTaskRecord(projectID, now string, task tickTask) (Record, bool) {
 func sameContent(a, b Record) bool {
 	a.Revision = 0
 	b.Revision = 0
+	a.CompletedAt = ""
+	b.CompletedAt = ""
 	a.Created = ""
 	b.Created = ""
 	return a == b
@@ -236,13 +240,15 @@ func (s *service) importTick(r Record, knownOnly bool) error {
 		return e
 	})
 }
-func (t *tickConnector) refresh(ctx context.Context) {
+func (t *tickConnector) refresh(ctx context.Context) { t.refreshWithLimit(ctx, false) }
+func (t *tickConnector) refreshWithLimit(ctx context.Context, manual bool) {
 	t.mu.Lock()
-	if !t.status.Enabled || t.status.Running {
+	if !t.status.Enabled || t.status.Running || (manual && time.Since(t.lastAttempt) < 30*time.Second) {
 		t.mu.Unlock()
 		return
 	}
 	t.status.Running = true
+	t.lastAttempt = time.Now()
 	t.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -252,11 +258,22 @@ func (t *tickConnector) refresh(ctx context.Context) {
 	t.status.Running = false
 	if e != nil {
 		t.status.Message = e.Error()
+		switch e {
+		case tickHTTPError(http.StatusUnauthorized):
+			t.status.Message += " · OAuth token expired or invalid; reauthorize on server"
+		case tickHTTPError(http.StatusForbidden):
+			t.status.Message += " · verify tasks:read permission"
+		case tickHTTPError(http.StatusTooManyRequests):
+			t.status.Message += " · provider rate limit; retry later"
+		}
 		log.Printf("TickTick import: %s", e)
 		return
 	}
 	t.status.LastSuccess = time.Now().UTC().Format(time.RFC3339)
 	t.status.Message = fmt.Sprintf("Read-only import: %d records checked; missing tasks preserved", count)
+	if count == 0 {
+		t.status.Message += " · No accessible lists; move Inbox tasks into a regular TickTick list"
+	}
 }
 func (t *tickConnector) readToken() (string, error) {
 	b, err := os.ReadFile(t.tokenFile)
@@ -344,6 +361,20 @@ func (t *tickConnector) pull(ctx context.Context) (int, error) {
 	}
 	return count, nil
 }
+func (t *tickConnector) requestRefresh() tickStatus {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.status.Enabled && !t.status.Running && time.Since(t.lastAttempt) >= 30*time.Second {
+		select {
+		case t.refreshRequests <- struct{}{}:
+			t.status.Message = "Refresh queued"
+		default:
+		}
+	}
+	status := t.status
+	status.PublishEnabled = status.Enabled && t.allowPublish
+	return status
+}
 func (t *tickConnector) run(ctx context.Context) {
 	if !t.snapshot().Enabled {
 		return
@@ -357,6 +388,8 @@ func (t *tickConnector) run(ctx context.Context) {
 			return
 		case <-timer.C:
 			t.refresh(ctx)
+		case <-t.refreshRequests:
+			t.refreshWithLimit(ctx, true)
 		}
 	}
 }

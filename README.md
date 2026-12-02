@@ -2,7 +2,7 @@
 
 **Your day, your devices, your data.** A private, single-user planning workspace for iPhone, iPad, Mac and a browser. Native clients work offline, generate summaries locally and sync to a lightweight Go/SQLite server on Proxmox.
 
-> Source starter 0.1, self-hosting layout revision. The Go server, shared Swift core, and embedded web UI have automated checks. Both native targets build in Xcode and still need physical-device acceptance. No live accounts or personal data are included.
+> Planner update 0.2 (source preview). Go, portable Swift and synthetic browser checks pass. Native Xcode builds, actual device notification delivery and live-provider testing remain required. See [release notes](RELEASE_NOTES.md). No live accounts or personal data are included.
 
 ## Start here
 

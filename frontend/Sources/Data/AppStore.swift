@@ -7,6 +7,7 @@ import UIKit
 
 @MainActor @Observable
 final class AppStore {
+    let appleReminders = AppleReminderBridge()
     private let cache: LocalCache
     private(set) var state: SyncState
     private(set) var endpoint: String
@@ -16,6 +17,7 @@ final class AppStore {
     private(set) var workspaceVersion = UUID()
     private(set) var status = "Offline · local workspace"
     var notice: String?
+    var postponeID: String?
     var generating = false
     private(set) var tickPublishEnabled = false
     private(set) var tickStatusText = "Not checked"
@@ -56,6 +58,7 @@ final class AppStore {
         await scheduleBackgroundSync()
         guard backgroundSyncEnabled, !Task.isCancelled, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
         await sync(writeLimit: 10)
+        await refreshTaskNotifications()
     }
     #endif
 
@@ -72,10 +75,23 @@ final class AppStore {
                 : "Not configured on server"
         } catch {
             tickPublishEnabled = false
-            tickStatusText = "Unavailable"
+            tickStatusText = "Unavailable · \(error.localizedDescription)"
         }
     }
 
+    func refreshTickNow() async {
+        do {
+            let status = try await client().tickRefresh()
+            tickStatusText = status.enabled ? status.message : "Not configured on server"
+            for _ in 0..<10 {
+                try await Task.sleep(for: .seconds(1))
+                let current = try await client().tickStatus()
+                tickStatusText = current.enabled ? current.message : "Not configured on server"
+                if !current.running && current.message != "Refresh queued" { break }
+            }
+            await sync()
+        } catch { tickStatusText = error.localizedDescription }
+    }
     func tickPublishProjects() async throws -> [TickPublishProject] {
         try await client().tickPublishProjects()
     }
@@ -106,7 +122,16 @@ final class AppStore {
         if !messages.isEmpty { sourceStatus = messages.joined(separator: " · ") }
         await refreshTickStatus()
     }
+    func refreshTaskNotifications(force: Bool = false) async {
+        await appleReminders.refresh(store: self, force: force)
+        await TaskReminders.refresh(records: reminderRecords.filter { !appleReminders.covered.contains($0.id) }, force: force)
+    }
     var records: [Record] { state.visible }
+    var reminderRecords: [Record] {
+        guard state.recoveryRequired != true else { return [] }
+        let ids = Set(unresolved.flatMap { [$0.local.id, $0.server.id] })
+        return records.filter { !ids.contains($0.id) }
+    }
     var unresolved: [Conflict] { state.conflicts.values.filter { !$0.resolved }.sorted { $0.id < $1.id } }
     var activeOverview: Record? {
         let overviews = records.filter { $0.kind == "overview" }.sorted { $0.created > $1.created }
@@ -120,6 +145,9 @@ final class AppStore {
         if state.recoveryRequired == true { status = "Sync paused · review workspace recovery" }
     }
     private func commit(_ next: SyncState) throws { try cache.save(next); state = next }
+    private func requestSync() {
+        Task { await sync() }
+    }
     func configure(endpoint text: String, token key: String) async throws {
         let url = try APIClient.validatedURL(text)
         guard !syncing else { throw AppError(message: "Wait for the current sync to finish.") }
@@ -136,7 +164,7 @@ final class AppStore {
     }
     @discardableResult func edit(_ record: Record) -> Bool {
         do {
-            var next = state; next.edit(record); try commit(next); return true
+            var next = state; next.edit(record); try commit(next); requestSync(); return true
         } catch { notice = "Could not save: \(error.localizedDescription)"; return false }
     }
     func saveDraft(_ record: Record, workspaceVersion: UUID) -> Bool {
@@ -157,7 +185,7 @@ final class AppStore {
         for var r in incoming {
             r.fitImportedTextToWireLimits()
             if let old = existing[r.id] {
-                r.revision = old.revision; r.created = old.created
+                r.revision = old.revision; r.created = old.created; r.completedAt = old.completedAt
                 if r.kind == "source" { r.project = old.project }
                 guard r != old else { continue }
                 // Don't silently replace a user-edited imported record. Preserve the source as a separate capture if needed.
@@ -165,7 +193,7 @@ final class AppStore {
             } else if let old = next.records[r.id], old.deleted { continue }
             next.edit(r); count += 1
         }
-        if count > 0 { try commit(next) }
+        if count > 0 { try commit(next); requestSync() }
         return count
     }
     func saveGeneration(_ records: [Record], overview: Record) throws {
@@ -179,6 +207,7 @@ final class AppStore {
         setting.body = overview.id
         next.edit(setting)
         try commit(next)
+        requestSync()
     }
     func selectOverview(_ r: Record) {
         var setting = records.first { $0.id == "active-overview" } ?? Record(id: "active-overview", kind: "setting", title: "Active overview")
