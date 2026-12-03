@@ -11,21 +11,21 @@ struct RootView: View {
     enum SectionID: String, CaseIterable, Identifiable {
         case today = "Today", tasks = "Tasks", academics = "Academics", trash = "Recently Deleted", projects = "Projects", calendar = "Calendar", inbox = "Inbox", overviews = "Overviews", conflicts = "Conflicts", recovery = "Recovery"
         var id: String { rawValue }
-        var icon: String { switch self { case .academics: "folder"; case .trash: "rotate-ccw"; case .today: "sun"; case .tasks: "list-todo"; case .projects: "folder"; case .calendar: "calendar-days"; case .inbox: "inbox"; case .overviews: "layout-dashboard"; case .conflicts: "git-merge"; case .recovery: "rotate-ccw" } }
+        var icon: String { switch self { case .academics: "book-search"; case .trash: "trash"; case .today: "sun"; case .tasks: "list-todo"; case .projects: "folder"; case .calendar: "calendar-days"; case .inbox: "inbox"; case .overviews: "layout-dashboard"; case .conflicts: "git-merge"; case .recovery: "rotate-ccw" } }
         var kind: String? { switch self { case .tasks: "task"; case .projects: "project"; case .calendar: "event"; case .inbox: "source"; case .overviews: "overview"; default: nil } }
     }
     var body: some View {
         NavigationSplitView {
             List(selection: $selection) {
-                ForEach(SectionID.allCases) { section in Label { Text(section.rawValue) } icon: { Image(section.icon).renderingMode(.template).resizable().scaledToFit().frame(width: 18, height: 18).accessibilityHidden(true) }.tag(section) }
+                ForEach(SectionID.allCases) { section in Label { Text(section.rawValue) } icon: { navigationIcon(section.icon) }.tag(section) }
             }
             .navigationTitle("DayOS")
-            .toolbar { Button("Settings", systemImage: "gearshape") { showSettings = true } }
+            .toolbar { settingsButton }
         } detail: {
             detail.id(store.workspaceVersion).navigationTitle((selection ?? .today).rawValue)
                 .toolbar {
                     ToolbarItem { Button("Sync", systemImage: "arrow.clockwise") { Task { await store.sync() } }.disabled(store.state.recoveryRequired == true || store.endpoint.isEmpty) }
-                    ToolbarItem { Button("Settings", systemImage: "gearshape") { showSettings = true } }
+                    ToolbarItem { settingsButton }
                 }
                 .safeAreaInset(edge: .bottom) {
                     SyncStatusBar(store: store)
@@ -57,6 +57,20 @@ struct RootView: View {
                 do { try await Task.sleep(for: .seconds(store.connected ? 1 : 5)) } catch { break }
             }
         }
+    }
+    private var settingsButton: some View {
+        Button { showSettings = true } label: {
+            navigationIcon("cog")
+        }
+        .accessibilityLabel("Settings")
+    }
+    private func navigationIcon(_ name: String) -> some View {
+        Image(name)
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .frame(width: 18, height: 18)
+            .accessibilityHidden(true)
     }
     @ViewBuilder private var detail: some View {
         switch selection ?? .today {

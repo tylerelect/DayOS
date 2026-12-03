@@ -8,6 +8,16 @@ struct PlannerCalendar: View {
     @State private var mode = "Month"
     @State private var width: CGFloat = 320
     @Environment(\.dynamicTypeSize) private var dynamicType
+    private let modes = ["Month", "Day", "2 days", "3 days", "Week", "List"]
+    private var dayCount: Int {
+        switch mode {
+        case "Day": 1
+        case "2 days": 2
+        case "3 days": 3
+        case "Week": 7
+        default: 30
+        }
+    }
     private var calendar: Calendar { .current }
     private var days: [Date] {
         let start = calendar.startOfDay(for: date)
@@ -19,24 +29,22 @@ struct PlannerCalendar: View {
             let count = calendar.dateComponents([.day], from: week.start, to: end).day ?? 0
             return (0..<count).compactMap { calendar.date(byAdding: .day, value: $0, to: week.start) }
         }
-        let count = mode == "Day" ? 1 : mode == "3 days" ? 3 : mode == "Week" ? 7 : 30
         let first = mode == "Week" ? calendar.dateInterval(of: .weekOfYear, for: date)?.start ?? start : start
-        return (0..<count).compactMap { calendar.date(byAdding: .day, value: $0, to: first) }
+        return (0..<dayCount).compactMap { calendar.date(byAdding: .day, value: $0, to: first) }
     }
     private func records(_ day: Date) -> [Record] {
         store.records.filter { PlannerDates.onDay($0, day: day) }.sorted { ($0.start, $0.title) < ($1.start, $1.title) }
     }
     private func move(_ direction: Int) {
-        let count = mode == "Day" ? 1 : mode == "3 days" ? 3 : mode == "Week" ? 7 : 30
-        date = calendar.date(byAdding: mode == "Month" ? .month : .day, value: mode == "Month" ? direction : direction * count, to: date) ?? date
+        date = calendar.date(byAdding: mode == "Month" ? .month : .day, value: mode == "Month" ? direction : direction * dayCount, to: date) ?? date
     }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if width < 480 || dynamicType.isAccessibilitySize {
-                    Picker("Calendar view", selection: $mode) { ForEach(["Month", "Day", "3 days", "Week", "List"], id: \.self) { Text($0) } }.pickerStyle(.menu)
+                    Picker("Calendar view", selection: $mode) { ForEach(modes, id: \.self) { Text($0) } }.pickerStyle(.menu)
                 } else {
-                    Picker("Calendar view", selection: $mode) { ForEach(["Month", "Day", "3 days", "Week", "List"], id: \.self) { Text($0) } }.pickerStyle(.segmented)
+                    Picker("Calendar view", selection: $mode) { ForEach(modes, id: \.self) { Text($0) } }.pickerStyle(.segmented)
                 }
                 HStack {
                     Button("Previous", systemImage: "chevron.left") { move(-1) }.labelStyle(.iconOnly)
