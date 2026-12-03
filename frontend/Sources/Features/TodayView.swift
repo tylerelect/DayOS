@@ -139,7 +139,7 @@ struct TodayView: View {
                     }
                 }
             }
-            Section("Suggested actions · review before adding") {
+            Section("Suggested actions") {
                 let isCurrent = store.activeOverview.flatMap { PlannerDates.instant($0.created) }.map { Calendar.current.isDate($0, inSameDayAs: now) } ?? false
                 let suggestions = store.records.filter { isCurrent && $0.kind == "suggestion" && !$0.done && $0.source == store.activeOverview?.id }
                 if suggestions.isEmpty { Text("No current suggestions. Older suggestions are available inside saved overviews.").foregroundStyle(.secondary) }
