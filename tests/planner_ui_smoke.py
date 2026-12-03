@@ -5,24 +5,26 @@ from playwright.sync_api import sync_playwright, expect
 ROOT=pathlib.Path(__file__).resolve().parents[1]/'backend'/'web'
 html=re.sub(r'<script[^>]*>.*?</script>|<link[^>]*>', '', (ROOT/'index.html').read_text())
 with sync_playwright() as p:
-    browser=p.chromium.launch(executable_path=os.environ.get('CHROMIUM','/usr/bin/chromium'),headless=True,args=['--no-sandbox'])
-    page=browser.new_page(viewport={'width':390,'height':844}); errors=[]
-    page.on('pageerror',lambda e: errors.append(str(e))); page.on('dialog',lambda d: d.accept())
-    page.set_content(html); page.add_style_tag(content=(ROOT/'style.css').read_text())
+    browser=p.chromium.launch(executable_path=os.environ.get('CHROMIUM'),headless=True,args=['--no-sandbox'])
+    page=browser.new_page(viewport={'width':390,'height':844}); errors=[]; confirmations=[]
+    page.on('pageerror',lambda e: errors.append(str(e))); page.on('dialog',lambda d: (confirmations.append(d.message),d.accept()))
+    page.route('https://fixture.test/**', lambda route: route.fulfill(body=html, content_type='text/html'))
+    page.goto('https://fixture.test/'); page.add_style_tag(content=(ROOT/'style.css').read_text())
     page.evaluate('''() => {
       let seq=0, ids=0; const rows=new Map(), changes=[];
       if(!crypto.randomUUID) Object.defineProperty(crypto,'randomUUID',{value:()=>`test-${++ids}`});
       const today=new Date(), a=new Date(today); a.setHours(10,0,0,0);const b=new Date(+a+3600000);
       const record=(id,kind,title,extra={})=>({id,kind,title,body:'',project:'',due:'',start:'',end:'',done:false,deleted:false,source:'Synthetic',model:'',created:new Date().toISOString(),revision:0,...extra});
       const save=r=>{r={...r,revision:++seq};if(r.kind==='task'&&r.done)r.completedAt=r.completedAt||new Date().toISOString();rows.set(r.id,r);changes.push({record:r});return r;};
-      save(record('homework','task','Finish homework',{due:'2020-01-01'}));
+      save(record('homework','task','Finish homework',{due:'2020-01-01',profile:'School'}));
       save(record('gym','event','Workout',{start:a.toISOString(),end:b.toISOString()}));
+      save(record('apple-recurring','event','Recurring Apple fixture',{start:new Date(+a+32000).toISOString(),end:new Date(+b+47000).toISOString(),appleBaseline:"baseline-fixture",appleRecurringEvent:true}));
       save(record('meeting','event','Meeting',{start:new Date(+a+1800000).toISOString(),end:new Date(+b+1800000).toISOString()}));
       save(record('subject','subject','Computer science'));
       for(let i=1;i<=3;i++){const start=new Date(a);start.setDate(start.getDate()-7*i);save(record('weekly-'+i,'event','Weekly workout',{start:start.toISOString(),end:new Date(+start+3600000).toISOString()}));}
       window.fixtureSave=save; window.fixtureRows=rows; window.fixtureRecord=record; window.fetch=async(url,opts)=>{let result;if(url.includes('changes?after=')){const after=Number(url.split('after=')[1]);result={history:'fixture',cursor:seq,changes:changes.filter(c=>c.record.revision>after),more:false};}else if(url.endsWith('mutations')){const m=JSON.parse(opts.body);if((rows.get(m.record.id)?.revision||0)!==m.base)throw Error('Unexpected stale fixture write');result={history:'fixture',record:save(m.record)};}else throw Error(url);return {ok:true,status:200,json:async()=>result};};
     }''')
-    page.add_script_tag(content=(ROOT/'recurrence.js').read_text());page.add_script_tag(content=(ROOT/'app.js').read_text());page.locator('#token').fill('fixture');page.locator('#connect').click()
+    page.add_script_tag(content=(ROOT/'recurrence.js').read_text());page.add_script_tag(content=(ROOT/'ocr.js').read_text());page.add_script_tag(content=(ROOT/'app.js').read_text());page.locator('#token').fill('fixture');page.locator('#connect').click()
     expect(page.locator('#workspace')).to_be_visible();expect(page.get_by_role('heading',name='Did you finish Finish homework?')).to_be_visible();expect(page.locator('.heatmap span')).to_have_count(84)
     # Match the native Today plan even when input is unsorted and includes completed work.
     assert page.evaluate('''() => {
@@ -42,6 +44,21 @@ with sync_playwright() as p:
     page.get_by_role('button',name='Settings',exact=True).click()
     expect(page.locator('#heading')).to_have_text('Settings')
     expect(page.locator('#nav [data-kind="settings"] svg circle')).to_have_count(2)
+    show_all = page.get_by_role('checkbox', name='Show all profiles')
+    show_school = page.get_by_role('checkbox', name='Show School')
+    expect(show_all).to_be_checked()
+    expect(show_school).to_be_disabled()
+    show_all.uncheck()
+    expect(show_school).to_be_enabled()
+    show_school.uncheck()
+    page.locator('#nav [data-kind="today"]').click()
+    expect(page.get_by_text('Finish homework', exact=True)).to_have_count(0)
+    page.locator('#nav [data-kind="settings"]').click()
+    show_all.check()
+    page.locator('#nav [data-kind="today"]').click()
+    expect(page.get_by_role('heading', name='Did you finish Finish homework?')).to_be_visible()
+    page.locator('#nav [data-kind="settings"]').click()
+    page.locator('summary',has_text='Theme color').click()
     expect(page.locator('.theme-card')).to_have_count(11)
     for scheme in ['light','dark']:
         page.emulate_media(color_scheme=scheme)
@@ -75,31 +92,49 @@ with sync_playwright() as p:
     pencil=page.get_by_role('button',name='New subject',exact=True).locator('svg')
     expect(pencil.locator('path')).to_have_count(2)
     expect(pencil.locator('path').last).to_have_attribute('d','m15 5 4 4')
-    page.get_by_role('button',name='Today',exact=True).click()
+    page.get_by_role('button',name='Home',exact=True).click()
 
     expect(page.get_by_role('heading',name='Detected work on your calendar')).to_be_visible();page.locator('#items').get_by_text('Review 1 individual calendar items',exact=True).click();expect(page.get_by_role('button',name='Track as task')).to_have_count(1)
     candidate=page.locator('.recurrence-card').filter(has_text='Weekly workout');expect(candidate).to_have_count(1)
-    candidate.click();review=page.locator('#recurrence-dialog');expect(review).to_be_visible();expect(review.get_by_role('heading',name='Weekly workout')).to_be_visible();review.get_by_text('All 3 dated records and gaps').click();expect(review.get_by_text('7 calendar-day gap',exact=False)).to_have_count(2)
-    review.get_by_role('button',name='Confirm suggestion for review only').click();expect(review).to_be_hidden();expect(candidate).to_contain_text('Reviewed')
+    candidate.click();review=page.locator('#recurrence-dialog');expect(review).to_be_visible();expect(review.get_by_label('Title',exact=True)).to_have_value('Weekly workout');review.get_by_text('All 3 dated records and gaps').click();expect(review.get_by_text('7 calendar-day gap',exact=False)).to_have_count(2)
+    review.get_by_role('button',name='Confirm & save').click();expect(review).to_be_hidden();expect(candidate).to_contain_text('Reviewed')
+    assert page.evaluate("[...fixtureRows.values()].filter(r=>r.title==='Weekly workout'&&!r.deleted).every(r=>r.calendarOverride!==true)")
     # Direct removal and Undo are local during the three-second grace period.
     expect(page.locator('#nav button').last).to_have_text('Recently Deleted')
     expect(page.locator('#nav [data-kind="academics"] svg')).to_have_count(1)
     page.emulate_media(color_scheme='dark');trash=page.locator('#trash-nav');expect(trash).to_have_attribute('data-has-items','false')
     assert trash.locator('svg').evaluate('(e)=>getComputedStyle(e).color')=='rgb(255, 255, 255)'
-    page.get_by_role('button',name='Remove repeating suggestion: Weekly workout').click();expect(candidate).to_have_count(0)
-    notice=page.locator('.remove-notice');expect(notice).to_be_visible();notice.get_by_role('button',name='Undo remove').click();expect(candidate).to_have_count(1);expect(notice).to_have_count(0);expect(candidate).to_contain_text('Reviewed')
+    page.get_by_role('button',name='Ignore repeating suggestion: Weekly workout').click();expect(candidate).to_have_count(0)
+    notice=page.locator('.remove-notice');expect(notice).to_be_visible();notice.get_by_role('button',name='Undo ignore').click();expect(candidate).to_have_count(1);expect(notice).to_have_count(0);expect(candidate).to_contain_text('Reviewed')
     assert page.evaluate("[...fixtureRows.values()].find(r=>r.kind==='setting').body")=='reviewed'
-    candidate.click();review.get_by_role('button',name='Remove repeating suggestion',exact=True).click();expect(review).to_be_hidden();expect(candidate).to_have_count(0);expect(notice).to_be_visible()
+    candidate.click();review.get_by_role('button',name='Ignore suggestion',exact=True).click();expect(review).to_be_hidden();expect(candidate).to_have_count(0);expect(notice).to_be_visible()
     expect(notice).to_have_count(0,timeout=5000);expect(trash).to_have_attribute('data-has-items','true',timeout=5000)
     assert trash.locator('svg').evaluate('(e)=>getComputedStyle(e).color')=='rgb(248, 113, 113)'
     expect(page.locator('#items').get_by_text('Review 1 individual calendar items',exact=True)).to_be_visible()
     assert page.evaluate("[...fixtureRows.values()].filter(r=>r.kind==='setting').length")==1
-    assert page.evaluate("[...fixtureRows.values()].filter(r=>r.kind==='event'&&r.title==='Weekly workout'&&!r.deleted).length")==3
-    trash.click();expect(page.get_by_role('heading',name='Weekly workout')).to_be_visible();page.get_by_role('button',name='Restore suggestion').click();expect(trash).to_have_attribute('data-has-items','false');page.get_by_role('button',name='Today',exact=True).click();expect(candidate).to_have_count(1)
-    candidate.click();review.get_by_role('button',name='Not a repeating task').click();expect(notice).to_be_visible();notice.get_by_role('button',name='Undo remove').click();expect(candidate).to_have_count(1)
+    assert page.evaluate("[...fixtureRows.values()].filter(r=>r.kind==='event'&&!r.id.endsWith('-series')&&r.title==='Weekly workout'&&!r.deleted).length")==3
+    trash.click();expect(page.get_by_role('heading',name='Weekly workout')).to_be_visible();page.get_by_role('button',name='Restore suggestion').click();expect(trash).to_have_attribute('data-has-items','false');page.get_by_role('button',name='Home',exact=True).click();expect(candidate).to_have_count(1)
+    candidate.click();review.get_by_role('button',name='Ignore suggestion').click();expect(notice).to_be_visible();notice.get_by_role('button',name='Undo ignore').click();expect(candidate).to_have_count(1)
     # Test an externally created task arriving through the live one-second poll.
     page.get_by_role('button',name='Tasks',exact=True).click();page.evaluate("fixtureSave(fixtureRecord('remote-task','task','Remote task from another device'))");expect(page.get_by_role('heading',name='Remote task from another device')).to_be_visible(timeout=5000)
-    page.get_by_role('button',name='Today',exact=True).click()
+    page.evaluate("fixtureSave(fixtureRecord('apple-issue','event','Apple conflict',{appleIssue:'Apple and DayOS versions differ',appleObserved:'observed-before'}))")
+    page.get_by_role('button',name='Conflicts',exact=True).click();expect(page.get_by_text('Apple and DayOS versions differ',exact=True)).to_be_visible(timeout=5000)
+    page.get_by_role('button',name='Keep Apple version',exact=True).click();page.wait_for_function("() => fixtureRows.get('apple-issue').appleResolution === 'apple'")
+    assert page.evaluate("fixtureRows.get('apple-issue').appleObserved")=='observed-before'
+    page.evaluate("fixtureSave({...fixtureRows.get('apple-issue'),id:'deleted-apple-issue',title:'Deleted Apple conflict',deleted:true,appleIssue:'Deleted Apple and DayOS versions differ',appleObserved:'deleted-observed'})")
+    expect(page.get_by_role('button',name='Conflicts',exact=True)).to_be_visible();page.get_by_role('button',name='Conflicts',exact=True).click()
+    expect(page.get_by_role('heading',name='Deleted record: Deleted Apple conflict')).to_be_visible(timeout=5000)
+    page.get_by_role('button',name='Keep DayOS version',exact=True).last.click()
+    page.wait_for_function("() => fixtureRows.get('deleted-apple-issue').appleResolution === 'dayos'")
+    assert page.evaluate("fixtureRows.get('deleted-apple-issue').appleObserved")=='deleted-observed'
+    assert any(message=='Delete this changed item from Apple?' for message in confirmations)
+    page.evaluate("fixtureSave(fixtureRecord('series-apple-issue','task','Repeating Apple conflict',{deleted:true,appleIssue:'Series confirmation required',appleObserved:'recurring-observed',appleRecurringReminder:true,appleDeleteRequested:true}))")
+    series_issue = page.locator('article').filter(has=page.get_by_role('heading',name='Deleted record: Repeating Apple conflict'))
+    expect(series_issue).to_be_visible(timeout=5000)
+    series_issue.get_by_role('button',name='Keep DayOS version',exact=True).click()
+    page.wait_for_function("() => fixtureRows.get('series-apple-issue').appleDeleteSeries === true")
+    assert any(message=='Delete the entire Apple Reminders series?' for message in confirmations)
+    page.get_by_role('button',name='Home',exact=True).click()
     for width,height in [(1920,1080),(3840,2160),(390,844)]:
         page.set_viewport_size({'width':width,'height':height})
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), (width,page.evaluate('document.documentElement.scrollWidth'))
@@ -109,10 +144,10 @@ with sync_playwright() as p:
             assert page.locator('#nav').evaluate('(e)=>getComputedStyle(e).flexDirection')=='column'
         else: assert page.locator('.dashboard').evaluate('(e)=>getComputedStyle(e).flexDirection')=='column'
 
-    check=page.locator('#completion-checks article');check.get_by_role('button',name='Postpone').click();expect(page.locator('#task-dialog')).to_be_visible();page.get_by_role('button',name='Reschedule',exact=True).click();page.get_by_role('button',name='Extend +1 hour').click();page.get_by_role('button',name='Save',exact=True).click();expect(page.locator('#task-dialog')).to_be_hidden();expect(check).to_have_count(0)
+    check=page.locator('#completion-checks article');check.get_by_role('button',name='Postpone').click();expect(page.locator('#task-dialog')).to_be_visible();page.get_by_role('button',name='Reschedule',exact=True).click();expect(page.get_by_role('button',name='Extend +1 hour')).to_have_count(0);page.get_by_role('button',name='Tomorrow').click();page.get_by_role('button',name='Save',exact=True).click();expect(page.locator('#task-dialog')).to_be_hidden();expect(check).to_have_count(0)
     page.get_by_role('button',name='Calendar',exact=True).click();page.get_by_role('button',name='Day',exact=True).click();expect(page.locator('.timeline-block')).to_have_count(3);assert page.locator('.timeline-block').first.evaluate('(e)=>e.style.width')
     page.get_by_role('button',name='Academics',exact=True).click();page.get_by_role('button',name='New assignment / exam').click();page.locator('#task-dialog').get_by_label('Title',exact=True).fill('Java final');page.get_by_role('button',name='Save',exact=True).click();expect(page.get_by_role('heading',name='Java final')).to_be_visible();page.get_by_role('button',name='Plan study session').click();page.get_by_role('button',name='Save',exact=True).click();expect(page.get_by_role('heading',name='Study: Java final')).to_be_visible();session=page.locator('article').filter(has=page.get_by_role('heading',name='Study: Java final'));session.get_by_role('button',name='Complete',exact=True).click();expect(session.get_by_role('button',name='Reopen',exact=True)).to_be_visible()
-    page.get_by_role('button',name='Today',exact=True).click();expect(page.locator('.heatmap .heat-1')).to_have_count(1)
+    page.get_by_role('button',name='Home',exact=True).click();expect(page.locator('.heatmap .heat-1')).to_have_count(1)
     # Native Live Text clipboard workflow does not require the optional OCR engine.
     page.get_by_role('button',name='Inbox',exact=True).click();page.get_by_role('button',name='Import image / Live Text',exact=True).click()
     capture=page.locator('#capture-dialog');expect(capture).to_be_visible();expect(capture.get_by_role('button',name='Save to Inbox')).to_be_disabled()
@@ -126,10 +161,12 @@ with sync_playwright() as p:
     capture.get_by_role('button',name='Cancel',exact=True).click();expect(capture).to_be_hidden()
     # Daily plan is live; an older AI snapshot remains available only through its viewer.
     page.evaluate("""() => {const day=new Date(); const d=day.getFullYear()+'-'+String(day.getMonth()+1).padStart(2,'0')+'-'+String(day.getDate()).padStart(2,'0'); const tomorrow=new Date(day);tomorrow.setDate(day.getDate()+1);const end=tomorrow.getFullYear()+'-'+String(tomorrow.getMonth()+1).padStart(2,'0')+'-'+String(tomorrow.getDate()).padStart(2,'0');fixtureSave(fixtureRecord('all-day-fixture','event','All-day fixture',{allDay:true,start:d,end,source:'Calendar: Synthetic'}));fixtureSave(fixtureRecord('old-briefing','overview','Saved old analysis',{created:'2020-01-01T12:00:00Z',body:'Stale UTC paragraph'}));}""")
-    page.get_by_role('button',name='Today',exact=True).click();expect(page.get_by_role('heading',name='Your plan today')).to_be_visible();expect(page.get_by_text('Older snapshot — not today’s live plan.',exact=True)).to_be_visible();expect(page.locator('#items').get_by_text('Stale UTC paragraph',exact=True)).to_have_count(0)
+    page.get_by_role('button',name='Home',exact=True).click();expect(page.get_by_role('button',name=re.compile('Your plan today'))).to_be_visible();expect(page.get_by_text('Older snapshot — not today’s live plan.',exact=True)).to_be_visible();expect(page.locator('#items').get_by_text('Stale UTC paragraph',exact=True)).to_have_count(0)
     page.locator('#items').get_by_role('button',name='View overview').click();expect(page.locator('#task-dialog').get_by_text('Stale UTC paragraph',exact=True)).to_be_visible();page.locator('#task-dialog').get_by_role('button',name='Close').click()
     page.get_by_role('button',name='Calendar',exact=True).click();page.locator('.calendar-toolbar').get_by_role('button',name='Day',exact=True).click();expect(page.locator('.all-day-chip').filter(has_text='All-day fixture')).to_have_count(1);expect(page.locator('.timeline-block').filter(has_text='All-day fixture')).to_have_count(0)
     page.locator('.all-day-chip').filter(has_text='All-day fixture').click();event=page.locator('#task-dialog');expect(event.get_by_label('All day',exact=True)).to_be_checked();event.get_by_label('Title',exact=True).fill('Updated all-day event');event.get_by_role('button',name='Save',exact=True).click();expect(event).to_be_hidden();expect(page.locator('.all-day-chip').filter(has_text='Updated all-day event')).to_have_count(1);assert page.evaluate("fixtureRows.get('all-day-fixture').calendarOverride") is True
+    page.locator('.timeline-block').filter(has_text='Recurring Apple fixture').click();event=page.locator('#task-dialog');scope=event.get_by_label('This and future Apple occurrences',exact=True);expect(scope).not_to_be_checked();expect(event.get_by_text('Apple Calendar applies the edit from this occurrence forward.',exact=False)).to_be_visible();scope.check();event.get_by_role('button',name='Save',exact=True).click();expect(event).to_be_hidden();assert page.evaluate("fixtureRows.get('apple-recurring').appleFutureEvents") is True;apple_dates=page.evaluate("[fixtureRows.get('apple-recurring').start,fixtureRows.get('apple-recurring').end]");assert apple_dates[0].endswith(":32.000Z") and apple_dates[1].endswith(":47.000Z")
+    page.locator('.timeline-block').filter(has_text='Recurring Apple fixture').click();event=page.locator('#task-dialog');expect(event.get_by_label('This and future Apple occurrences',exact=True)).not_to_be_checked();event.get_by_role('button',name='Save',exact=True).click();assert page.evaluate("fixtureRows.get('apple-recurring').appleFutureEvents") is False;assert page.evaluate("[fixtureRows.get('apple-recurring').start,fixtureRows.get('apple-recurring').end]") == apple_dates
     page.locator('.timeline-block').filter(has_text='Meeting').click();expect(event.get_by_role('heading',name='Edit event')).to_be_visible();event.get_by_label('Title',exact=True).fill('Edited meeting');event.get_by_role('button',name='Save',exact=True).click();expect(event).to_be_hidden();expect(page.locator('.timeline-block').filter(has_text='Edited meeting')).to_have_count(1)
     page.get_by_role('button',name='New event',exact=True).click();event.get_by_label('Title',exact=True).fill('New calendar event');event.get_by_role('button',name='Save',exact=True).click();expect(event).to_be_hidden();expect(page.locator('.timeline-block').filter(has_text='New calendar event')).to_have_count(1)
     assert not errors, errors

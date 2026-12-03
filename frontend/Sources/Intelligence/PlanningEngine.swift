@@ -13,7 +13,7 @@ struct SuggestedAction {
 }
 @Generable
 struct GeneratedPlan {
-    @Guide(description: "At most 150 words; use short headings and bullet lines, focus on priorities, realistic next steps and actual conflicts; do not repeat the full calendar") var summary: String
+    @Guide(description: "At most 80 words; use short headings and bullet lines, focus on priorities, realistic next steps and actual conflicts; do not repeat the full calendar") var summary: String
     @Guide(description: "Zero to five genuinely missing tasks; don't repeat known tasks") var suggestions: [SuggestedAction]
 }
 @Generable

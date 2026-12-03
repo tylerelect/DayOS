@@ -4,10 +4,10 @@ Documentation baseline: DayOS 0.2.5 maintenance source archive, updated 2026-12-
 
 | Area | Current source status | Remaining acceptance / work |
 |---|---|---|
-| Calendar | Month, day, 3-day, week, agenda, responsive hourly lanes, separate all-day rows and event creation/editing | Extend EventKit history beyond seven days; reconcile deleted external events; verify native layouts; repeated DST hour uses one wall-clock lane |
+| Calendar | Month, day, 3-day, week, agenda, responsive hourly lanes, separate all-day rows and event creation/editing | Provider testing for linked originals and future-series edits. Original Calendar imports remain bounded to the last seven and next 90 days. |
 | Academics | Subjects, tasks, deadlines, estimates and independent study sessions | Native SDK/device testing and scheduling UX |
 | Tasks / progress | Completion timestamps, home progress, completed filters, 84-day adaptive heatmap | Device rendering, legacy completion dates not fabricated |
-| Recurrence | Review cards, dates/gaps/confidence, native pushed review with staged Save/discard, web whole-group removal, three-second Undo and trash restoration | Improve matching; confirmation records decision only, no actual repeating schedule creation |
+| Recurrence | Editable series, occurrence evidence, staged Save/discard, reversible Ignore, confirmed deletion, and approved Apple recurrence copies | Broader provider and device acceptance |
 | Task generation | Live daily plan plus separate saved AI viewer; local-time prompts, source-quote validation and actionable calendar keyword rules | Verify Apple Intelligence/MLX; explicit acceptance only; semantic hallucinations still possible |
 | Notifications | Native actionable Yes/Postpone/Delete, browser in-page prompts | Dismissed unchanged task follow-up, persistent browser alert deduplication; no ActivityKit/APNs/Web Push |
 | Apple Reminders | Linked two-way completion/reopening/date sync, primary writer, OS alerts | EventKit/iCloud/device tests; changes reach backend when bridge runs; temporary snooze not guaranteed to change due date |
@@ -16,8 +16,12 @@ Documentation baseline: DayOS 0.2.5 maintenance source archive, updated 2026-12-
 | Native UI | Current source has Home, Tasks, Academics/Projects and Calendar tabs, Settings from Home, toolbar sync status, and local School/Work/Personal mode | Verify current edits on device, including navigation, accessibility, layout, Dark Mode and sync status |
 | Capture/OCR | Vision/VisionKit reviewed native text, web paste and optional Tesseract.js adapter | Engine assets not bundled; install and test real OCR; never upload image for recognition |
 | ChatGPT | Exported conversation text import, chunked long chats | No official direct account-history API integration; no attachments/alternate branches |
-| TickTick | Read-only import, manual refresh and improved diagnostics | Verify live OAuth, provider data and user's reported failure |
+| TickTick | Read-only import, manual refresh and improved diagnostics | Verify live personal Bearer authentication, alternative OAuth, and provider data |
 | Backend security | Go minimum 1.27.4, checksum-based toolchain updater and source/binary vulnerability gates | Repeat scans at deploy; review compatibility defaults, Debian/cgo and optional OCR dependencies; no complete audit claim |
+
+## Apple reconciliation
+
+The current source adds original Calendar occurrence and Reminder mirroring, explicit Apple deletion intent, review of missing originals, and Apple conflict choices. The Apple device executes EventKit operations. Dedicated DayOS destinations are used for new approved copies. Real provider and account permission changes, recurring originals, identifier migration and two-device writes still need device acceptance. See [integrations](docs/INTEGRATIONS.md).
 
 ## Verification evidence
 

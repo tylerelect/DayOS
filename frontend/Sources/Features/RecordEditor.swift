@@ -13,10 +13,12 @@ struct RecordEditor: View {
         _workspaceVersion = State(initialValue: store.workspaceVersion)
     }
     @Environment(\.dismiss) private var dismiss
+    @State private var pendingDeletion: Record?
     @State private var hasDue = false
     @State private var date = Date()
     @State private var scheduled = false
     @State private var allDay = false
+    @State private var futureAppleEvents = false
     @State private var start = Date()
     @State private var end = Date().addingTimeInterval(3600)
     @State private var estimate = 60
@@ -63,7 +65,17 @@ struct RecordEditor: View {
                     DatePicker("Start", selection: $start, displayedComponents: allDay ? .date : [.date, .hourAndMinute])
                     DatePicker(allDay ? "End (exclusive)" : "End", selection: $end, displayedComponents: allDay ? .date : [.date, .hourAndMinute])
                     if allDay { Text("The end date is the first day not included.").font(.caption).foregroundStyle(.secondary) }
-                    if draft.source.hasPrefix("Calendar:") { Text("Edits apply only in DayOS. The original calendar remains unchanged; later imports preserve this override.").font(.caption).foregroundStyle(.secondary) }
+
+                    if draft.appleRecurringEvent == true && draft.appleBaseline != nil {
+                        Picker("Apple Calendar scope", selection: $futureAppleEvents) {
+                            Text("This occurrence").tag(false)
+                            Text("This and future occurrences").tag(true)
+                        }
+                        if futureAppleEvents {
+                            Text("An authorized Apple device will apply these changes to this occurrence and later occurrences in the original series.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                     if !validEventRange { Text("End must be after start.").foregroundStyle(.red) }
                 }
                 if draft.kind == "task" {
@@ -80,6 +92,27 @@ struct RecordEditor: View {
                     }
                 }
             }
+            .safeAreaInset(edge: .bottom) {
+                if onSave == nil, let current = store.records.first(where: { $0.id == draft.id }),
+                   ["task", "event"].contains(current.kind) {
+                    let presented = pendingDeletion ?? current
+                    Button("Delete…", role: .destructive) { pendingDeletion = current }
+                        .confirmationDialog(presented.appleDeletionTitle, isPresented: Binding(
+                            get: { pendingDeletion != nil },
+                            set: { if !$0 { pendingDeletion = nil } }
+                        ), titleVisibility: .visible, presenting: pendingDeletion) { selected in
+                            Button("Delete", role: .destructive) {
+                                guard workspaceVersion == store.workspaceVersion, store.records.contains(selected) else {
+                                    store.notice = "The item changed. Review it again before deleting."
+                                    return
+                                }
+                                if store.edit(selected.confirmedDeletion) { dismiss() }
+                            }
+                        } message: { selected in
+                            if selected.hasLinkedAppleItem { Text("The linked item is removed when an authorized Apple device syncs.") }
+                        }
+                }
+            }
             .navigationTitle("\(draft.kind.capitalized)")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -92,6 +125,7 @@ struct RecordEditor: View {
                         draft.estimatedMinutes = estimate
                     }
                     if draft.kind == "event" {
+                        draft.appleFutureEvents = futureAppleEvents ? true : nil
                         draft.allDay = allDay
                         draft.start = allDay ? PlannerDates.dayKey(start) : start.ISO8601Format()
                         draft.end = allDay ? PlannerDates.dayKey(end) : end.ISO8601Format()
@@ -111,5 +145,13 @@ struct RecordEditor: View {
         #if os(macOS)
         .frame(minWidth: 320, minHeight: 360)
         #endif
+    }
+}
+
+
+extension Record {
+    var appleDeletionTitle: String {
+        if appleRecurringReminder == true { return "Delete this entire Apple Reminders series?" }
+        return hasLinkedAppleItem ? "Delete from DayOS and Apple?" : "Delete from DayOS?"
     }
 }

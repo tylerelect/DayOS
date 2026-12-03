@@ -19,3 +19,6 @@ For deployment use `DEV.md` and `DEPLOYMENT.md`; use `STATUS.md` as the source/s
 For new icons, first search the existing project assets. Reuse matching assets; otherwise consult the official [Lucide icon library](https://lucide.dev/icons/) and add licensed template SVG assets. Use semantic foreground colors for light/dark mode, and accessibility labels for icon-only controls. Preserve native navigation disclosure indicators.
 
 For all native UI changes, follow [MAESTRO_TESTING.md](MAESTRO_TESTING.md): build the updated app for a dedicated synthetic iOS simulator and run focused local Maestro flows unless the user explicitly asks to skip testing. Use Playwright for the browser UI. No production credentials, workspace data, cloud test uploads, device resets, or deployments during verification. Report unrun checks accurately.
+
+
+Apple integration checks must use synthetic data and an isolated simulator or test account. Prefer one authorized writer. Verify missing or ambiguous EventKit items leave both stores intact until review. Exercise deletion intent, stale Apple content and recovery before enabling original-item writes on a personal workspace.

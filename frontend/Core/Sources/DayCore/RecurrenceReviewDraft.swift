@@ -178,11 +178,11 @@ public struct RecurrenceReviewDraft: Sendable {
         var changes = [record]
         if decision == .deleted {
             var series = records.first(where: { $0.id == seriesID }) ?? Record(id: seriesID, kind: "task", title: title, source: "DayOS recurring series")
-            series.deleted = true
+            series.deleted = true; series.appleDeleteRequested = true; series.appleFutureEvents = nil
             changes.append(series)
             let ids = Set(candidate.occurrences.map(\.id))
             for var item in records where item.id != seriesID && ["task", "event"].contains(item.kind) && (ids.contains(item.id) || item.parent == seriesID) {
-                item.deleted = true
+                item.deleted = true; item.appleDeleteRequested = true; item.appleFutureEvents = nil
                 changes.append(item)
             }
         } else if decision == .reviewed, let category {
@@ -213,7 +213,6 @@ public struct RecurrenceReviewDraft: Sendable {
                 guard occurrence.id != seriesID, var item = records.first(where: { $0.id == occurrence.id && !$0.deleted }) else { continue }
                 item.parent = seriesID
                 item.profile = profile.rawValue
-                if item.kind == "event" { item.calendarOverride = true }
                 changes.append(item)
             }
         }

@@ -59,6 +59,16 @@ with tempfile.TemporaryDirectory() as d:
         m={'id':'create','base':0,'record':task}; created=api(mutations,m)['record']; assert api(mutations,m)['record']==created
         backup(work/'data.db', work/'backup.db')
         baseline = api(changes+'?after=0')['history']
+        linked = task | {'id': 'linked', 'appleBaseline': 'baseline-fixture', 'appleContainer': 'container-fixture',
+                         'appleIdentity': 'original-event-fixture', 'appleObserved': 'observed-fixture',
+                         'appleIssue': 'Changed title', 'appleResolution': 'apple'}
+        saved = api(mutations, {'id': 'link', 'base': 0, 'record': linked})['record']
+        assert all(saved[field] == linked[field] for field in linked if field.startswith('apple'))
+        old_client = task | {'id': 'linked', 'deleted': True}
+        removed = api(mutations, {'id': 'legacy-delete', 'base': saved['revision'], 'record': old_client})['record']
+        assert removed['appleBaseline'] == linked['appleBaseline']
+        assert removed['appleIdentity'] == linked['appleIdentity']
+        assert not removed.get('appleDeleteRequested')
         expect_status(428, mutations, m)
         expect_status(428, changes+'?after=1')
         expect_status(428, '/api/mutations', m, baseline)

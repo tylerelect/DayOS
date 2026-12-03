@@ -11,6 +11,7 @@ final class AppStore {
         (state.recoveryRequired == true ? 1 : 0) + (state.recoveryItems?.values.filter { $0.choice == nil }.count ?? 0)
     }
     let appleReminders = AppleReminderBridge()
+    let calendarImport = CalendarImport()
     let appleCalendar = AppleCalendarExport()
     private let cache: LocalCache
     private(set) var state: SyncState
@@ -201,10 +202,120 @@ final class AppStore {
         }
     }
 
+    var originalReminderSyncEnabled = UserDefaults.standard.bool(forKey: "DayOS.originalReminders") {
+        didSet { UserDefaults.standard.set(originalReminderSyncEnabled, forKey: "DayOS.originalReminders") }
+    }
+    var originalCalendarWrites = UserDefaults.standard.bool(forKey: "DayOS.originalCalendarWrites") {
+        didSet { UserDefaults.standard.set(originalCalendarWrites, forKey: "DayOS.originalCalendarWrites") }
+    }
+
+    func reconcileApple(_ remote: Record, writer: Bool, apply: (Record) throws -> Record?, remove: (Record) throws -> Void) throws {
+        guard state.recoveryRequired != true, !syncing,
+              !unresolved.contains(where: { $0.local.id == remote.id || $0.server.id == remote.id }) else { return }
+        let pending = state.pending.last { $0.record.id == remote.id }
+        guard endpoint.isEmpty || pending == nil else { return }
+        func digest(_ record: Record) throws -> String {
+            Capture.stableID("baseline", String(decoding: try JSONEncoder().encode(record.originalAppleValues), as: UTF8.self))
+        }
+        let observed = try digest(remote)
+        guard var local = pending?.record ?? state.records[remote.id] else {
+            var imported = remote
+            imported.appleBaseline = observed
+            try persistEdit(imported)
+            return
+        }
+        let current = try digest(local)
+        let canWrite = writer && (endpoint.isEmpty || connected)
+        let before = local
+        local.appleRecurringReminder = remote.appleRecurringReminder
+        local.appleRecurringEvent = remote.appleRecurringEvent
+        var acknowledged = remote
+        var history: Record?
+        switch AppleReconciliation.decide(local, current: current, observed: observed, canWrite: canWrite) {
+        case .importApple:
+            if AppleReconciliation.shouldArchiveCompletion(before, next: remote, current: current) {
+                let id = Capture.stableID("reminder-completion", local.id + "|" + local.due)
+                if state.records[id] == nil && !state.pending.contains(where: { $0.record.id == id }) {
+                    var completed = Record(id: id, kind: "task", title: local.title, body: local.body,
+                                           project: local.project, due: local.due, done: true,
+                                           source: "Apple Reminder completion", created: local.completedAt ?? Date().ISO8601Format())
+                    completed.profile = local.profile
+                    completed.completedAt = local.completedAt
+                    completed.appleCompletionOf = local.id
+                    history = completed
+                }
+            }
+            acceptAppleValues(remote, into: &local)
+            local.deleted = false
+            local.appleDeleteRequested = nil
+            local.appleBaseline = observed
+        case .removeApple:
+            try remove(local)
+            local.appleOriginalRemoved = true
+            if local.appleLink == nil {
+                local.appleDeleteRequested = nil
+                local.appleDeleteSeries = nil
+            }
+        case .writeApple:
+            if let refreshed = try apply(local) {
+                acknowledged = refreshed
+                acceptAppleValues(refreshed, into: &local)
+                local.appleBaseline = try digest(refreshed)
+            } else {
+                local.appleBaseline = current
+            }
+        case .wait:
+            return
+        case .conflict:
+            local.appleObserved = observed
+            local.appleResolution = nil
+            // Keep the comparison short and the original values in their respective stores.
+            if local.deleted && local.appleRecurringReminder == true && local.appleDeleteSeries != true {
+                local.appleIssue = "Confirm removal of the entire Apple Reminders series."
+            } else {
+                local.appleIssue = local.deleted
+                    ? "Apple changed since the last sync. Review this item before removing it."
+                    : remote.differences(from: local).joined(separator: "\n").prefix(1800).description
+            }
+            if local != before { try persistEdit(local) }
+            return
+        }
+        local.source = acknowledged.source
+        local.appleIdentity = acknowledged.appleIdentity
+        local.appleContainer = acknowledged.appleContainer
+        local.appleRecurringEvent = acknowledged.appleRecurringEvent
+        local.appleFutureEvents = nil
+        local.appleObserved = nil
+        local.appleIssue = nil
+        local.appleResolution = nil
+        if local != before {
+            if let history { try persistEdits([history, local]) }
+            else { try persistEdit(local) }
+        }
+    }
+
+    private func acceptAppleValues(_ observed: Record, into local: inout Record) {
+        local.title = observed.title
+        local.body = observed.body
+        if local.kind == "event" {
+            local.start = observed.start
+            local.end = observed.end
+            local.allDay = observed.allDay
+            local.calendarOverride = nil
+        } else {
+            local.due = observed.due
+            local.done = observed.done
+        }
+    }
+
+    var appleConflicts: [Record] {
+        state.allRecords.filter { $0.appleIssue != nil }.sorted { $0.title < $1.title }
+    }
+
     func refreshSources() async {
         guard !sourceRefreshBusy, state.recoveryRequired != true else { return }; sourceRefreshBusy = true; defer { sourceRefreshBusy = false }
         var messages: [String] = []
-        if calendarAutoImport { do { let n = try importRecords(try await CalendarImport().read()); messages.append("Calendar: \(n) changes") } catch { messages.append("Calendar: \(error.localizedDescription)") } }
+        if calendarAutoImport || originalCalendarWrites { do { try await calendarImport.refresh(self); messages.append("Calendar checked") } catch { messages.append("Calendar: \(error.localizedDescription)") } }
         await appleCalendar.refresh(store: self)
         #if os(macOS)
         if mailAutoImport { do { let n = try importRecords(try await MailImport.read()); messages.append("Mail: \(n) changes") } catch { messages.append("Mail: \(error.localizedDescription)") } }

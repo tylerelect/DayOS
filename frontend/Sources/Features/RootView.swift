@@ -180,7 +180,7 @@ struct RootView: View {
         Button { showSettings = true } label: {
             navigationIcon("cog")
                 .overlay(alignment: .topTrailing) {
-                    let count = store.unresolved.count + store.recoveryBadgeCount
+                    let count = store.unresolved.count + store.appleConflicts.count + store.recoveryBadgeCount
                     if count > 0 {
                         Text(count > 99 ? "99+" : String(count)).font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.white).padding(3).background(.red, in: Capsule())
@@ -190,7 +190,7 @@ struct RootView: View {
         }
         .accessibilityLabel("Settings")
         .accessibilityIdentifier("settings-button")
-        .accessibilityValue("\(store.unresolved.count + store.recoveryBadgeCount) workspace issues")
+        .accessibilityValue("\(store.unresolved.count + store.appleConflicts.count + store.recoveryBadgeCount) workspace issues")
     }
 
     private func navigationIcon(_ name: String) -> some View {
@@ -255,7 +255,10 @@ struct SyncToolbar: ViewModifier {
     func body(content: Content) -> some View {
         content.toolbar {
             #if os(iOS)
-            if showOnLeading { ToolbarItem(placement: .topBarLeading) { indicator } }
+            if showOnLeading {
+                ToolbarItem(placement: .topBarLeading) { indicator }
+                    .sharedBackgroundVisibility(.hidden)
+            }
             #else
             ToolbarItem(placement: .navigation) { indicator }
             #endif
@@ -264,7 +267,7 @@ struct SyncToolbar: ViewModifier {
     private var indicator: some View {
         let status = SyncStatusBar(store: store)
         return Button { Task { await store.sync() } } label: {
-            SyncStatusBar(store: store)
+            status.fixedSize(horizontal: true, vertical: false)
         }
             .buttonStyle(.plain)
             .disabled(store.endpoint.isEmpty || store.state.recoveryRequired == true)

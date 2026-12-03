@@ -47,13 +47,13 @@ struct SettingsView: View {
                 if embedded {
                     NavigationLink(value: NativeNavigation.Route.section(.conflicts)) {
                         Label("Conflicts", image: "git-merge")
-                    }.badge(store.unresolved.count)
+                    }.badge(store.unresolved.count + store.appleConflicts.count)
                     NavigationLink(value: NativeNavigation.Route.section(.recovery)) {
                         Label("Recovery", image: "rotate-ccw")
                     }.badge(store.recoveryBadgeCount)
                     NavigationLink(value: NativeNavigation.Route.section(.trash)) { Label("Recently Deleted", image: "trash") }
                 } else {
-                    NavigationLink { ConflictView(store: store).navigationTitle("Conflicts") } label: { Label("Conflicts", image: "git-merge") }.badge(store.unresolved.count)
+                    NavigationLink { ConflictView(store: store).navigationTitle("Conflicts") } label: { Label("Conflicts", image: "git-merge") }.badge(store.unresolved.count + store.appleConflicts.count)
                     NavigationLink { RecoveryView(store: store).navigationTitle("Recovery") } label: { Label("Recovery", image: "rotate-ccw") }.badge(store.recoveryBadgeCount)
                     NavigationLink { RecentlyDeletedView(store: store).navigationTitle("Recently Deleted") } label: { Label("Recently Deleted", image: "trash") }
                 }
@@ -113,10 +113,14 @@ struct SettingsView: View {
                 }
             case .calendar:
                 Section {
-                    Button { Task { await run { let records = try await CalendarImport().read(); return "\(try store.importRecords(records)) changed calendar records queued." } } } label: { Label("Import Apple Calendar", image: "calendar-days") }.disabled(working)
+                    Button { Task { await run { try await store.calendarImport.refresh(store); return "Calendar checked." } } } label: { Label("Import Apple Calendar", image: "calendar-days") }.disabled(working)
                     Toggle("Auto-import calendar while app is active", isOn: Binding(get: { store.calendarAutoImport }, set: { store.setCalendarAuto($0) }))
+                    Toggle("Sync edits and confirmed deletions to original calendar events", isOn: Bindable(store).originalCalendarWrites)
                     Toggle("Allow approved DayOS events to sync to Apple Calendar", isOn: Binding(get: { store.calendarWritesEnabled }, set: { store.setCalendarWrites($0) }))
-                    Text("Import reads the previous 7 and next 90 days. Calendar writing stays off until enabled here and approved per series.").font(.caption).foregroundStyle(.secondary)
+                    Text("Import reads the previous 7 and next 90 days. Allow original changes on one Apple device. Approve each new copy separately.").font(.caption).foregroundStyle(.secondary)
+                    NavigationLink("Review missing calendar events") {
+                        MissingCalendarEventsView(store: store)
+                    }
                     Text(store.appleCalendar.status).font(.caption).foregroundStyle(.secondary)
                     Button("Sync approved events now") { Task { await store.refreshAppleCalendar() } }.disabled(!store.calendarWritesEnabled)
                 }
@@ -134,7 +138,11 @@ struct SettingsView: View {
                     })) {
                         ForEach(AppleReminderBridge.Mode.allCases) { mode in Text(mode.rawValue).tag(mode) }
                     }
-                    Text("Create a list named DayOS in Apple Reminders under iCloud. Enable Sync on one Apple device. Approve each task or series in its editor; only approved tasks are mirrored. Other lists are untouched.").font(.caption)
+                    Toggle("Sync original reminders across lists on this writer", isOn: Bindable(store).originalReminderSyncEnabled)
+                    Text("Create a list named DayOS in Apple Reminders under iCloud. Enable Sync on one Apple device. Approve each task or series in its editor to create a copy. Enable original reminder sync to import and update reminders in other lists.").font(.caption)
+                    if store.originalReminderSyncEnabled {
+                        NavigationLink("Review missing Apple reminders") { MissingAppleRemindersView(store: store) }
+                    }
                     Text(store.appleReminders.status).font(.caption).foregroundStyle(.secondary)
                     Button("Sync Apple Reminders now") { Task { await store.sync(); await store.refreshTaskNotifications(force: true) } }
                         .disabled(store.appleReminders.mode == .off)
@@ -211,5 +219,46 @@ struct SettingsView: View {
         guard workspace == store.workspaceVersion else { throw AppError(message: "Workspace changed during capture. Try again after recovery.") }
         captureDraft = CaptureDraft(data: data, text: text, workspace: workspace)
         return "Review the extracted text before importing."
+    }
+}
+
+private struct MissingCalendarEventsView: View {
+    let store: AppStore
+    @State private var deletion: Record?
+    @State private var error = ""
+
+    var body: some View {
+        List {
+            if !error.isEmpty { Text(error).foregroundStyle(.secondary) }
+            if store.calendarImport.missing.isEmpty {
+                ContentUnavailableView("No missing events to review", systemImage: "checkmark.circle")
+            }
+            ForEach(store.calendarImport.missing) { record in
+                VStack(alignment: .leading) {
+                    Text(record.title)
+                    Text(record.source).font(.caption).foregroundStyle(.secondary)
+                    Button("Remove from DayOS…", role: .destructive) { deletion = record }
+                        .confirmationDialog("Remove this event from DayOS?", isPresented: Binding(
+                            get: { deletion?.id == record.id },
+                            set: { if !$0 { deletion = nil } }
+                        )) {
+                            Button("Remove from DayOS", role: .destructive) {
+                                do { try store.calendarImport.confirmMissing(record, app: store); error = "" }
+                                catch { self.error = error.localizedDescription }
+                            }
+                        } message: {
+                            Text("Confirm only if you deleted this event in Apple Calendar.")
+                        }
+                }
+            }
+        }
+        .navigationTitle("Missing calendar events")
+        .task { await refresh() }
+        .refreshable { await refresh() }
+    }
+
+    private func refresh() async {
+        do { try await store.calendarImport.refresh(store); error = "" }
+        catch { self.error = error.localizedDescription }
     }
 }

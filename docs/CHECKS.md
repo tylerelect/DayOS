@@ -53,3 +53,8 @@ The operator reported successful Go 1.27.4 deployment, Go tests, two clean vulne
 
 
 For native UI changes follow [MAESTRO_TESTING.md](../MAESTRO_TESTING.md), including real simulator build/install, focused local Maestro flows and synthetic fixtures. No production data. User-requested test skips take precedence.
+
+
+## Original Apple item reconciliation
+
+Use synthetic Calendar events and Reminders on an authorized Apple test device. Edit one side, then change both sides and verify the conflict choice checks the latest Apple revision of the content. Try an individual occurrence, a moved all-day event, a read-only calendar and an unavailable list. Verify that a temporarily missing item stays in DayOS and can be removed only by confirming it individually. Confirm that an ordinary DayOS tombstone and an ignored suggestion do not cause Apple deletion.

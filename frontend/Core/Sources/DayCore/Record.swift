@@ -17,6 +17,39 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
     public var calendarOverride: Bool? = nil
     public var profile: String? = nil
     public var recurrence: String? = nil
+    public var appleCopyBaseline: String?
+    public var appleIdentity: String?
+    public var appleContainer: String?
+    public var appleObserved: String?
+    public var appleIssue: String?
+    public var appleResolution: String?
+    public var appleBaseline: String?
+    public var appleDeleteRequested: Bool?
+    public var appleRecurringReminder: Bool?
+    public var appleRecurringEvent: Bool?
+    public var appleFutureEvents: Bool?
+    public var appleCompletionOf: String?
+    public var appleDeleteSeries: Bool?
+    public var appleOriginalRemoved: Bool?
+
+    public var hasLinkedAppleItem: Bool { appleBaseline != nil || appleLink != nil }
+    public var confirmedDeletion: Record {
+        var record = self
+        record.deleted = true
+        record.appleFutureEvents = nil
+        record.appleDeleteRequested = hasLinkedAppleItem ? true : nil
+        record.appleDeleteSeries = appleRecurringReminder == true ? true : nil
+        return record
+    }
+    /// Only values that can be represented in the corresponding original Apple item.
+    public var originalAppleValues: [String] {
+        if kind == "event" { return [title, body, canonicalAppleDate(start), canonicalAppleDate(end), allDay == true ? "1" : "0"] }
+        return [title, body, due, done ? "1" : "0"]
+    }
+    private func canonicalAppleDate(_ value: String) -> String {
+        if allDay == true { return value }
+        return PlannerDates.instant(value)?.ISO8601Format() ?? value
+    }
     public var appleLink: String? = nil
     public var appleApproved: Bool? = nil
     public var appleTarget: String? = nil
@@ -60,7 +93,7 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
         if PlannerDates.isAllDay(self) != PlannerDates.isAllDay(other) {
             result.append("All-day: \(PlannerDates.isAllDay(other) ? "Yes" : "No") → \(PlannerDates.isAllDay(self) ? "Yes" : "No")")
         }
-        if calendarOverride != other.calendarOverride { result.append("Calendar override: \(other.calendarOverride == true ? "On" : "Off") → \(calendarOverride == true ? "On" : "Off")") }
+        if (calendarOverride == true) != (other.calendarOverride == true) { result.append("Calendar override: \(other.calendarOverride == true ? "On" : "Off") → \(calendarOverride == true ? "On" : "Off")") }
         if profile != other.profile || recurrence != other.recurrence || appleLink != other.appleLink || appleApproved != other.appleApproved || appleTarget != other.appleTarget { result.append("Series or Apple sync settings differ") }
         if done != other.done { result.append(done ? "Marked complete" : "Reopened") }
         if deleted != other.deleted { result.append(deleted ? "Deleted" : "Restored") }

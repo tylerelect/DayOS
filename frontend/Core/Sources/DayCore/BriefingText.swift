@@ -4,6 +4,8 @@ public enum BriefingText {
     public static func cleanForDisplay(_ text: String) -> String {
         var result = text
         let patterns = [
+            #"(?i)\b[a-z]+-[0-9a-f]{64}\b"#,
+            #"(?i)\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b"#,
             #"(?i)\s*\([^)]*(?:\bUTC\b|\bGMT\b|\d{4}-\d{2}-\d{2}[ T]\d{1,2}:\d{2})[^)]*\)"#,
             #"(?i)\b\d{4}-\d{2}-\d{2}[T ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*-\s*\d{1,2}:\d{2})?(?:\s*(?:Z|UTC|GMT|[+-]\d{2}:?\d{2}))?\b"#,
             #"(?i)\b(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*(?:-|–|to)\s*(?:[01]?\d|2[0-3]):[0-5]\d)?(?:\s*(?:AM|PM|UTC|GMT|Z|[+-]\d{2}:?\d{2}))?\b"#,

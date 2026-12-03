@@ -83,6 +83,23 @@ struct NativeNavigationTests {
         #expect(series.recurrence == c.rule && series.title == "Morning exercise")
         #expect(occurrences.allSatisfy { item in saved.first(where: { $0.id == item.id })?.parent == series.id })
     }
+    @Test func ignoreDoesNotDeleteButConfirmedDeletionQueuesAppleIntent() throws {
+        let nav = NativeNavigation(), c = try candidate()
+        let source = Record(id: c.occurrences[0].id, kind: "event", title: "Synthetic original")
+        open(nav, c, records: [source])
+        nav.choose(.dismissed)
+        var saved: [Record] = []
+        nav.saveReview(workspaceVersion: workspace, recoveryRequired: false) { saved = $0 }
+        #expect(saved.count == 1 && saved.first?.body == "dismissed")
+        #expect(saved.allSatisfy { !$0.deleted && $0.appleDeleteRequested != true })
+
+        open(nav, c, records: [source] + saved)
+        nav.choose(.deleted)
+        nav.saveReview(workspaceVersion: workspace, recoveryRequired: false) { saved = $0 }
+        let removed = try #require(saved.first { $0.id == source.id })
+        #expect(removed.deleted && removed.appleDeleteRequested == true)
+    }
+
     @Test func invalidSeriesDraftDoesNotQueueRecords() throws {
         let nav = NativeNavigation(), c = try candidate()
         open(nav, c); nav.chooseCategory(.task); nav.editSeries(title: String(repeating: "x", count: 1001))

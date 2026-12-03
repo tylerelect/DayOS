@@ -1,12 +1,12 @@
 'use strict';
 const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),{webcrypto}=require('node:crypto');
-const source=fs.readFileSync(require('node:path').join(__dirname,'../backend/web/app.js'),'utf8').split('async function loadRestoredWorkspace()')[0];
+const source=fs.readFileSync(require('node:path').join(__dirname,'../backend/web/app.js'),'utf8').split('async function loadRestoredWorkspace()')[0].replace(/function appearance\(value\) \{[\s\S]*?(?=let retryAfter)/, '');
 function fixture(storage=new Map()) {
   let failStorage=false, mode='offline', sends=[], locked=false, received=new Map();
   let renders=0;
   const changePages=[];
   const nodes=new Map();
-  const context=vm.createContext({console,crypto:webcrypto,TextEncoder,structuredClone,AbortSignal,Uint8Array,setTimeout,location:{protocol:'https:'},navigator:{locks:{request:async(_,options,callback)=>{if(locked)return callback(null);locked=true;try{await callback({});}finally{locked=false;}}}},localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>{if(failStorage)throw Error('quota');storage.set(k,v);}},document:{getElementById:id=>{if(!nodes.has(id))nodes.set(id,{children:[{}],textContent:'',hidden:false});return nodes.get(id);}},render:()=>{renders++; vm.runInContext("lastRenderDay = dayKey(new Date()); if (typeof lastRenderedCursor !== 'undefined') lastRenderedCursor = cursor;",context);},dayKey:()=> 'today',refreshPrompts:()=>{},fetch:async(url,options)=>{
+  const context=vm.createContext({console,crypto:webcrypto,TextEncoder,structuredClone,AbortSignal,Uint8Array,setTimeout,location:{protocol:'https:'},navigator:{locks:{request:async(_,options,callback)=>{if(locked)return callback(null);locked=true;try{await callback({});}finally{locked=false;}}}},localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>{if(failStorage)throw Error('quota');storage.set(k,v);}},document:{getElementById:id=>{if(!nodes.has(id))nodes.set(id,{dataset:{},children:[{}],textContent:'',hidden:false});return nodes.get(id);}},render:()=>{renders++; vm.runInContext("lastRenderDay = dayKey(new Date()); if (typeof lastRenderedCursor !== 'undefined') lastRenderedCursor = cursor;",context);},dayKey:()=> 'today',refreshPrompts:()=>{},fetch:async(url,options)=>{
     if(url.includes('changes?') && changePages.length) {
       const page=changePages.shift();
       if (page instanceof Error) throw page;

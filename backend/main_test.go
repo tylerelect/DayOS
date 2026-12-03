@@ -286,3 +286,42 @@ func TestHistoryMigrationPreservesExistingRecordsAndReceipts(t *testing.T) {
 		t.Fatal(ack, err)
 	}
 }
+
+func TestAppleCompletionHistoryKeepsOriginalTimestamp(t *testing.T) {
+	s := testService(t)
+	recurring := true
+	original := task("original-reminder", "Repeating reminder")
+	original.Done = true
+	original.Due = "2026-12-03"
+	original.AppleRecurringReminder = &recurring
+	saved := submit(t, s, Mutation{ID: "complete-original", Record: original}).Record
+	saved.CompletedAt = "2026-12-03T16:30:00Z"
+	if _, err := s.db.query("UPDATE records SET payload=? WHERE id=?", encode(*saved), saved.ID); err != nil {
+		t.Fatal(err)
+	}
+	history := task("apple-completion", saved.Title)
+	history.AppleCompletionOf = saved.ID
+	history.Due = saved.Due
+	history.Done = true
+	archived := submit(t, s, Mutation{ID: "archive-completion", Record: history}).Record
+	if archived.CompletedAt != saved.CompletedAt || archived.AppleCompletionOf != saved.ID {
+		t.Fatalf("expected saved completion time and source, got %+v", archived)
+	}
+}
+
+func TestFutureCalendarScopeRequiresLinkedRecurringEvent(t *testing.T) {
+	recurring := true
+	event := Record{ID: "original-event", Kind: "event", AppleFutureEvents: true}
+	if validRecord(event) {
+		t.Fatal("unlinked scope request accepted")
+	}
+	event.AppleBaseline = "test-baseline"
+	event.AppleRecurringEvent = &recurring
+	if !validRecord(event) {
+		t.Fatal("linked recurring event rejected")
+	}
+	event.Deleted = true
+	if validRecord(event) {
+		t.Fatal("edit scope accepted on tombstone")
+	}
+}

@@ -1,0 +1,24 @@
+appId: local.dayos.ios
+---
+- launchApp
+- tapOn: "Tasks"
+- runFlow:
+    when:
+      notVisible: "Synthetic deletion check"
+    commands:
+      - tapOn: "Add"
+      - tapOn: "Title"
+      - inputText: "Synthetic deletion check"
+      - tapOn: "Save"
+- assertVisible: "Synthetic deletion check"
+- tapOn: "Delete"
+- assertVisible: "Delete from DayOS?"
+- tapOn:
+    point: "50%,70%"
+- assertNotVisible: "Delete from DayOS?"
+- assertVisible: "Synthetic deletion check"
+- tapOn: "Delete"
+- tapOn:
+    text: "Delete"
+    index: 0
+- assertNotVisible: "Synthetic deletion check"

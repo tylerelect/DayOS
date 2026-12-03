@@ -16,9 +16,9 @@ settings:
     CURRENT_PROJECT_VERSION: 6
     MARKETING_VERSION: 0.2.4
     INFOPLIST_KEY_CFBundleDisplayName: DayOS
-    INFOPLIST_KEY_NSRemindersFullAccessUsageDescription: DayOS syncs task completion and scheduled follow-ups with your selected Apple Reminders list.
+    INFOPLIST_KEY_NSRemindersFullAccessUsageDescription: DayOS can sync approved copies and, when enabled, original reminders in accessible lists.
     INFOPLIST_KEY_NSRemindersUsageDescription: DayOS syncs task completion and scheduled follow-ups with Apple Reminders.
-    INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription: DayOS imports calendars and writes only events you explicitly approve to your DayOS calendar.
+    INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription: DayOS reads your calendars and can sync edits, confirmed deletions, and approved copies when you enable writing.
     INFOPLIST_KEY_NSLocalNetworkUsageDescription: DayOS synchronizes with your private home server.
 packages:
   DayCore:

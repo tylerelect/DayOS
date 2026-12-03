@@ -1,3 +1,15 @@
+# Apple synchronization and planner update
+
+Authorized Apple devices can reconcile supported fields on original Calendar events and Reminders, apply confirmed deletions and surface competing edits. Missing originals are reviewed individually. Original recurring reminders and EventKit identifier changes still have limits. The native and web planners share Apple conflict choices and deletion intent. See [integration settings and limits](docs/INTEGRATIONS.md).
+
+
+Deletion of a repeating original reminder now requires explicit whole-series confirmation. Linked copies wait for successful original removal when the same record has both links. Restoring a DayOS record cancels pending Apple deletion intent. Dates imported from Reminders must be valid civil dates.
+
+
+The Calendar editor can request updates to the selected original occurrence and later occurrences. Completing an unchanged recurring Reminder retains its acknowledged completion when EventKit reuses its identity for the next occurrence.
+
+---
+
 # Native theme contrast fix
 
 Text and icon tints now meet the 5.5:1 target on representative grouped light and dark surfaces, without altering the selected fill. See [theme color release](THEME_COLOR_RELEASE.md#native-grouped-surface-contrast-fix).

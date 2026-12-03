@@ -31,18 +31,34 @@ From the sanitized repository root, select a dedicated simulator UDID from `simc
 ```bash
 : "${SIM_UDID:?Select the dedicated test simulator UDID}"
 DD=$(mktemp -d /tmp/dayos-maestro.XXXXXX)
+# Simulator-only identity for Keychain. Keep these entitlements out of device builds.
+python3 - "$DD/Simulator.entitlements" <<'PYTHON'
+import plistlib
+import sys
+
+identity = 'DAYOSTEST0.local.dayos.ios'
+with open(sys.argv[1], 'wb') as output:
+    plistlib.dump({'application-identifier': identity, 'keychain-access-groups': [identity]}, output)
+PYTHON
 xcrun simctl boot "$SIM_UDID" || xcrun simctl list devices booted
 xcrun simctl bootstatus "$SIM_UDID" -b
 xcodebuild -project frontend/DayOS.xcodeproj \
   -scheme DayOS-iOS -configuration Release \
   -destination "platform=iOS Simulator,id=$SIM_UDID" \
-  -derivedDataPath "$DD" CODE_SIGNING_ALLOWED=NO build
+  -derivedDataPath "$DD" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
+  CODE_SIGN_ENTITLEMENTS="$DD/Simulator.entitlements" build
 APP="$DD/Build/Products/Release-iphonesimulator/DayOS-iOS.app"
+test ! -e "$APP/LocalPairing.plist" || exit 1
 test -d "$APP" || exit 1
 xcrun simctl install "$SIM_UDID" "$APP"
+export MAESTRO_CLI_NO_ANALYTICS=1
 maestro --device "$SIM_UDID" test tests/maestro/home-menu.yaml
 maestro --device "$SIM_UDID" test tests/maestro/settings.yaml
+# Run on an empty synthetic task list. The flow creates and removes its own task.
+maestro --device "$SIM_UDID" test tests/maestro/delete-task.yaml
 ```
+
+If the synthetic simulator shows a Calendar permission prompt, dismiss it for the Home and Settings flows. Exercise permissions separately for the Apple integration scenarios. If DayOS shows Keychain error -34018, confirm Xcode built the app with the simulator-only entitlements above.
 
 Stop after a failed build; do not run tests against an older installed app. Regenerate the Xcode project with `xcodegen generate` from `frontend/` when source files or project configuration change, if authorized. For Mac changes also build the `DayOS-macOS` scheme. The included smoke flows are starter flows, not a comprehensive tested suite; inspect and adjust them against the real accessibility hierarchy on first execution. Launch without `clearState` or `clearKeychain`. On a dedicated synthetic fixture, establish a known starting screen before each flow.
 
@@ -54,11 +70,51 @@ Stop after a failed build; do not run tests against an older installed app. Rege
 | Navigation | Open Settings, Theme, Conflicts, Recovery, Recently Deleted, import pages and back navigation; verify native badge changes and independent tab stacks. Pull to refresh and verify sync status. |
 | Recurrences | Seed historical recurring data. Verify a silently prefilled category and Needs review warning; save Reviewed, reopen, verify persistence. Test dirty back/Discard and failed save retention. Ignore then restore; confirm deletion separately; verify unaffected records and no automatic Apple writes. |
 | Apple copies | In a synthetic Apple integration environment verify event→Calendar and task/habit→Reminders defaults, destination override, date handling, explicit approval and named DayOS destination. Existing linked copies must not be duplicated. Simulator limitations require a separate authorized native integration check. |
+| Original Apple items | Use a dedicated test account or local simulator calendars and lists. Import a timed event, all-day event, recurring occurrence and dated original reminder. Edit Apple and DayOS separately, then both before refreshing. Try a stale conflict choice, a denied permission and a read-only calendar. Confirm a DayOS deletion only on synthetic linked items. Verify bulk review leaves recurring Apple Reminders series intact until the separate whole-series confirmation. Remove one item from Apple and verify DayOS lists it for individual review before applying a tombstone. Check that neighboring occurrences and unlinked items survive. Edit one Calendar occurrence, then separately edit this and future occurrences and verify the prior occurrence stays intact. Complete a repeating reminder through DayOS, then verify the prior completion remains when EventKit exposes the next occurrence. |
 | Mac analysis | Use a temporary server and simulated worker states; queued/offline/available/busy/processing/completed/failed/timed out/cancelled. Verify duplicate protection, retry and cancellation, request history, stale result rejection and explicit Mac approval. Never send real input to a model. |
 | Appearance | Check light/dark/custom colors, compact and large devices, portrait/landscape where applicable, Dynamic Type and scroll behavior. Use screenshots as supporting evidence. |
 | Planner | Verify conflict values, unscheduled reschedule without extend, delete confirmation at the intended row, and duplicate project title disambiguation. |
 
 Add or update focused YAML flows for the particular change in `tests/maestro/`. Use `assertVisible`, `assertNotVisible`, text/ID selectors, `scrollUntilVisible`, and screenshots where appropriate. Avoid arbitrary sleeps. If a flow needs fixtures, document how to create synthetic records and start the test server; don't hard-code secrets or depend on the user's data. Existing starter YAML is intentionally minimal until first Mac execution.
+
+## EventKit recurrence fixture
+
+Use the same dedicated simulator with local Calendar and Reminders storage and no Apple account. Run from the repository root. The fixture has a separate bundle identifier, requires a simulator, checks for local EventKit sources, and creates and removes its own named lists. Its app entry point replaces DayOS only in a temporary copy.
+
+```bash
+: "${SIM_UDID:?Select the dedicated test simulator UDID}"
+fixture=$(mktemp -d /tmp/dayos-eventkit.XXXXXX)
+mkdir -p "$fixture/frontend"
+rsync -a --exclude LocalPairing.plist --exclude .build \
+  frontend/Sources frontend/Core frontend/project.yml frontend/DayOS-macOS.entitlements "$fixture/frontend/"
+cp tests/fixtures/AppleRecurrenceFixture.swift "$fixture/frontend/Sources/DayOSApp.swift"
+python3 - "$fixture" <<'PYTHON'
+from pathlib import Path
+import plistlib
+import sys
+
+root = Path(sys.argv[1])
+project = root / "frontend" / "project.yml"
+project.write_text(project.read_text().replace(
+    "PRODUCT_BUNDLE_IDENTIFIER: local.dayos.ios",
+    "PRODUCT_BUNDLE_IDENTIFIER: local.dayos.eventkitfixture"
+))
+identity = "DAYOSTEST0.local.dayos.eventkitfixture"
+(root / "Fixture.entitlements").write_bytes(plistlib.dumps({
+    "application-identifier": identity, "keychain-access-groups": [identity]
+}))
+PYTHON
+(cd "$fixture/frontend" && xcodegen generate)
+xcodebuild -project "$fixture/frontend/DayOS.xcodeproj" \
+  -scheme DayOS-iOS -configuration Release \
+  -destination "platform=iOS Simulator,id=$SIM_UDID" \
+  -derivedDataPath "$fixture/build" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
+  CODE_SIGN_ENTITLEMENTS="$fixture/Fixture.entitlements" build
+APP="$fixture/build/Build/Products/Release-iphonesimulator/DayOS-iOS.app"
+test -d "$APP" && test ! -e "$APP/LocalPairing.plist" || exit 1
+xcrun simctl install "$SIM_UDID" "$APP"
+MAESTRO_CLI_NO_ANALYTICS=1 maestro --device "$SIM_UDID" test tests/maestro/apple-recurrence.yaml
+```
 
 ## Complementary checks
 

@@ -14,30 +14,44 @@ import (
 )
 
 type Record struct {
-	ID               string `json:"id"`
-	Kind             string `json:"kind"`
-	Title            string `json:"title"`
-	Body             string `json:"body"`
-	Project          string `json:"project"`
-	Due              string `json:"due"`
-	Start            string `json:"start"`
-	End              string `json:"end"`
-	Done             bool   `json:"done"`
-	CompletedAt      string `json:"completedAt,omitempty"`
-	Parent           string `json:"parent,omitempty"`
-	EstimatedMinutes int    `json:"estimatedMinutes,omitempty"`
-	AllDay           *bool  `json:"allDay,omitempty"`
-	CalendarOverride bool   `json:"calendarOverride,omitempty"`
-	Profile          string `json:"profile,omitempty"`
-	Recurrence       string `json:"recurrence,omitempty"`
-	AppleLink        string `json:"appleLink,omitempty"`
-	AppleApproved    bool   `json:"appleApproved,omitempty"`
-	AppleTarget      string `json:"appleTarget,omitempty"`
-	Deleted          bool   `json:"deleted"`
-	Source           string `json:"source"`
-	Model            string `json:"model"`
-	Created          string `json:"created"`
-	Revision         int64  `json:"revision"`
+	ID                     string `json:"id"`
+	Kind                   string `json:"kind"`
+	Title                  string `json:"title"`
+	Body                   string `json:"body"`
+	Project                string `json:"project"`
+	Due                    string `json:"due"`
+	Start                  string `json:"start"`
+	End                    string `json:"end"`
+	Done                   bool   `json:"done"`
+	CompletedAt            string `json:"completedAt,omitempty"`
+	Parent                 string `json:"parent,omitempty"`
+	EstimatedMinutes       int    `json:"estimatedMinutes,omitempty"`
+	AllDay                 *bool  `json:"allDay,omitempty"`
+	CalendarOverride       bool   `json:"calendarOverride,omitempty"`
+	Profile                string `json:"profile,omitempty"`
+	Recurrence             string `json:"recurrence,omitempty"`
+	AppleCopyBaseline      string `json:"appleCopyBaseline,omitempty"`
+	AppleIdentity          string `json:"appleIdentity,omitempty"`
+	AppleContainer         string `json:"appleContainer,omitempty"`
+	AppleObserved          string `json:"appleObserved,omitempty"`
+	AppleIssue             string `json:"appleIssue,omitempty"`
+	AppleResolution        string `json:"appleResolution,omitempty"`
+	AppleBaseline          string `json:"appleBaseline,omitempty"`
+	AppleRecurringEvent    *bool  `json:"appleRecurringEvent,omitempty"`
+	AppleFutureEvents      bool   `json:"appleFutureEvents,omitempty"`
+	AppleCompletionOf      string `json:"appleCompletionOf,omitempty"`
+	AppleRecurringReminder *bool  `json:"appleRecurringReminder,omitempty"`
+	AppleDeleteSeries      bool   `json:"appleDeleteSeries,omitempty"`
+	AppleOriginalRemoved   bool   `json:"appleOriginalRemoved,omitempty"`
+	AppleDeleteRequested   bool   `json:"appleDeleteRequested,omitempty"`
+	AppleLink              string `json:"appleLink,omitempty"`
+	AppleApproved          bool   `json:"appleApproved,omitempty"`
+	AppleTarget            string `json:"appleTarget,omitempty"`
+	Deleted                bool   `json:"deleted"`
+	Source                 string `json:"source"`
+	Model                  string `json:"model"`
+	Created                string `json:"created"`
+	Revision               int64  `json:"revision"`
 }
 type Mutation struct {
 	ID     string `json:"id"`
@@ -77,6 +91,16 @@ type service struct {
 var idPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
 func validRecord(r Record) bool {
+	if r.AppleCompletionOf != "" && (r.Kind != "task" || !idPattern.MatchString(r.AppleCompletionOf) || r.AppleCompletionOf == r.ID) {
+		return false
+	}
+	if r.AppleFutureEvents && (r.Kind != "event" || r.Deleted || r.AppleRecurringEvent == nil || !*r.AppleRecurringEvent || r.AppleBaseline == "") {
+		return false
+	}
+	if len(r.AppleCopyBaseline) > 100 || len(r.AppleIdentity) > 100 || len(r.AppleObserved) > 100 || len(r.AppleContainer) > 100 || len(r.AppleIssue) > 8000 ||
+		(r.AppleResolution != "" && r.AppleResolution != "apple" && r.AppleResolution != "dayos") {
+		return false
+	}
 	if r.AppleTarget != "" && r.AppleTarget != "calendar" && r.AppleTarget != "reminders" {
 		return false
 	}
@@ -95,7 +119,7 @@ func validRecord(r Record) bool {
 	default:
 		return false
 	}
-	return idPattern.MatchString(r.ID) && len(r.Title) <= 1000 && len(r.Body) <= 200000 && len(r.Project) <= 256 && len(r.Source) <= 1000 && len(r.Model) <= 256 && len(r.Due) <= 100 && len(r.Start) <= 100 && len(r.End) <= 100 && len(r.Created) <= 100 && len(r.CompletedAt) <= 100 && (r.Parent == "" || idPattern.MatchString(r.Parent)) && r.EstimatedMinutes >= 0 && r.EstimatedMinutes <= 525600 && (r.Profile == "" || r.Profile == "School" || r.Profile == "Work" || r.Profile == "Personal") && len(r.Recurrence) <= 256 && len(r.AppleLink) <= 256
+	return len(r.AppleBaseline) <= 100 && idPattern.MatchString(r.ID) && len(r.Title) <= 1000 && len(r.Body) <= 200000 && len(r.Project) <= 256 && len(r.Source) <= 1000 && len(r.Model) <= 256 && len(r.Due) <= 100 && len(r.Start) <= 100 && len(r.End) <= 100 && len(r.Created) <= 100 && len(r.CompletedAt) <= 100 && (r.Parent == "" || idPattern.MatchString(r.Parent)) && r.EstimatedMinutes >= 0 && r.EstimatedMinutes <= 525600 && (r.Profile == "" || r.Profile == "School" || r.Profile == "Work" || r.Profile == "Personal") && len(r.Recurrence) <= 256 && len(r.AppleLink) <= 256
 }
 func encode(v any) string {
 	b, e := json.Marshal(v)
@@ -165,6 +189,36 @@ func (s *service) saveRecord(r Record) (Record, error) {
 	if e != nil {
 		return r, e
 	}
+	// Legacy clients omit the original-item baseline while editing other fields.
+	if r.AppleBaseline == "" {
+		r.AppleBaseline = old.AppleBaseline
+	}
+	if r.AppleCopyBaseline == "" {
+		r.AppleCopyBaseline = old.AppleCopyBaseline
+	}
+	if r.AppleIdentity == "" {
+		r.AppleIdentity = old.AppleIdentity
+	}
+	if r.AppleContainer == "" {
+		r.AppleContainer = old.AppleContainer
+	}
+	if r.AppleRecurringEvent == nil {
+		r.AppleRecurringEvent = old.AppleRecurringEvent
+	}
+	if r.AppleCompletionOf == "" {
+		r.AppleCompletionOf = old.AppleCompletionOf
+	}
+	if r.Deleted {
+		r.AppleFutureEvents = false
+	}
+	if r.AppleRecurringReminder == nil {
+		r.AppleRecurringReminder = old.AppleRecurringReminder
+	}
+	if !r.Deleted {
+		r.AppleDeleteSeries = false
+		r.AppleOriginalRemoved = false
+		r.AppleDeleteRequested = false
+	}
 	// Completion time is server-owned; older clients can omit the field.
 	r.CompletedAt = ""
 	if r.Kind == "task" && r.Done {
@@ -172,6 +226,16 @@ func (s *service) saveRecord(r Record) (Record, error) {
 			r.CompletedAt = old.CompletedAt
 		} else {
 			r.CompletedAt = time.Now().UTC().Format(time.RFC3339)
+			if old.Kind == "" && r.AppleCompletionOf != "" {
+				original, err := s.record(r.AppleCompletionOf)
+				if err != nil {
+					return r, err
+				}
+				if original.Kind == "task" && original.Done && original.Due == r.Due && original.Due != "" &&
+					original.AppleRecurringReminder != nil && *original.AppleRecurringReminder && original.CompletedAt != "" {
+					r.CompletedAt = original.CompletedAt
+				}
+			}
 		}
 	}
 	n, e := s.next()

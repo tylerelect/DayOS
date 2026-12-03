@@ -8,6 +8,12 @@ struct BriefingTextTests {
         #expect(result == "No additional priorities or next steps. See Today for your schedule.")
     }
 
+    @Test func removesWireIdentifiers() {
+        let id = "event-" + String(repeating: "a", count: 64)
+        #expect(BriefingText.cleanForDisplay("Finish report (\(id)).") == "Finish report.")
+        #expect(BriefingText.cleanForDisplay("Draft (2d49162d-fefe-49c0-b4ba-1320267e5683).") == "Draft.")
+    }
+
     @Test func removesUnparenthesizedTimesAndKeepsDueDates() {
         let result = BriefingText.cleanForDisplay("Priorities: Finish the report. Due Dec 2, 2026. Meeting 5:30 PM–6:00 PM UTC.")
         #expect(result.contains("Due Dec 2, 2026"))

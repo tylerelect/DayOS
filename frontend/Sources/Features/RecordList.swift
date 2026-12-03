@@ -58,14 +58,16 @@ struct RecordList: View {
                     }
                 }
                 .padding(.vertical, 5)
-                .confirmationDialog("Delete record?", isPresented: Binding(
+                .confirmationDialog((deletion ?? r).appleDeletionTitle, isPresented: Binding(
                     get: { deletion?.id == r.id },
                     set: { if !$0 && deletion?.id == r.id { deletion = nil } }
-                ), titleVisibility: .visible) {
+                ), titleVisibility: .visible, presenting: deletion) { selected in
                     Button("Delete", role: .destructive) {
-                        var changed = r
-                        changed.deleted = true
-                        _ = store.edit(changed)
+                        guard store.records.contains(selected) else {
+                            store.notice = "The record changed. Review it again before deleting."
+                            return
+                        }
+                        _ = store.edit(selected.confirmedDeletion)
                         deletion = nil
                     }
                 }

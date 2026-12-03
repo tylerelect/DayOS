@@ -35,14 +35,14 @@ struct TodayView: View {
 
     let store: AppStore
     let edit: (Record) -> Void
-    var openPlan: ((String) -> Void)? = nil
+    let openPlan: (String) -> Void
     var phoneHome = false
     @State private var details: Record?
     @State private var showMacRequests = false
     @State private var now = Date()
     @State private var recurrenceCandidates: [RecurrenceAnalysis.Candidate] = []
     @State private var showDismissedRecurrences = false
-    @State private var expandedPlan: PlanCategory?
+    @State private var deletion: Record?
     private var profileRecords: [Record] { store.records.filter { store.profileIsVisible($0) } }
     private var plan: DailyPlan { DailyPlan(records: profileRecords, now: now) }
     private var tasks: [Record] { profileRecords.filter { $0.kind == "task" && !$0.done }.sorted { ($0.due.isEmpty ? "9999" : $0.due) < ($1.due.isEmpty ? "9999" : $1.due) } }
@@ -54,28 +54,6 @@ struct TodayView: View {
     var body: some View {
         List {
             Section { ProgressDashboard(store: store, records: profileRecords, showsHeatmap: true) }
-            if let category = expandedPlan {
-                Section {
-                    let records = category.records(in: plan)
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(category.title).font(.headline)
-                        if records.isEmpty { Text("None").foregroundStyle(.secondary) }
-                        ForEach(records) { record in
-                            Button { edit(record) } label: {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(record.title)
-                                    if PlannerDates.isAllDay(record) { Text("All day").font(.caption).foregroundStyle(.secondary) }
-                                    else if let date = PlannerDates.instant(record.start) { Text(date.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary) }
-                                    else if !record.due.isEmpty { Text("Due \(PlannerDates.display(record.due))").font(.caption).foregroundStyle(.secondary) }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.top, 8)
-                }
-            }
             let completionChecks = store.reminderRecords.filter { store.profileIsVisible($0) && (PlannerDates.followUp($0) ?? .distantFuture) <= now }
             if !completionChecks.isEmpty {
                 Section("Completion checks") {
@@ -85,7 +63,16 @@ struct TodayView: View {
                             AdaptiveActions {
                                 Button("Yes") { var t = r; t.done = true; _ = store.edit(t) }.buttonStyle(.borderless)
                                 Button("Postpone") { store.postponeID = r.id }.buttonStyle(.borderless)
-                                Button("Delete", role: .destructive) { var t = r; t.deleted = true; _ = store.edit(t) }.buttonStyle(.borderless)
+                                Button("Delete", role: .destructive) { deletion = r }.buttonStyle(.borderless)
+                                    .confirmationDialog((deletion ?? r).appleDeletionTitle, isPresented: Binding(get: { deletion?.id == r.id }, set: { if !$0 { deletion = nil } }), titleVisibility: .visible, presenting: deletion) { selected in
+                                        Button("Delete task", role: .destructive) {
+                                            guard store.records.contains(selected) else {
+                                                store.notice = "The task changed. Review it again before deleting."
+                                                return
+                                            }
+                                            _ = store.edit(selected.confirmedDeletion)
+                                        }
+                                    }
                             }
                         }
                     }
@@ -93,15 +80,16 @@ struct TodayView: View {
             }
             let visibleCandidates = recurrenceCandidates.filter { !["dismissed", "deleted"].contains(RecurrenceAnalysis.decision(for: $0, records: store.records) ?? "") }
             let dismissedCandidates = recurrenceCandidates.filter { RecurrenceAnalysis.decision(for: $0, records: store.records) == "dismissed" }
-            Section("Recurring activities") {
-                if visibleCandidates.isEmpty { Text("No repeating tasks detected.").foregroundStyle(.secondary) }
-                ForEach(visibleCandidates) { candidate in
-                    RecurrenceRow(candidate: candidate, decision: RecurrenceAnalysis.decision(for: candidate, records: store.records))
-                }
-                if !dismissedCandidates.isEmpty {
-                    DisclosureGroup("Ignored suggestions (\(dismissedCandidates.count))", isExpanded: $showDismissedRecurrences) {
-                        ForEach(dismissedCandidates) { candidate in
-                            RecurrenceRow(candidate: candidate, decision: "dismissed")
+            if !visibleCandidates.isEmpty || !dismissedCandidates.isEmpty {
+                Section("Recurring activities") {
+                    ForEach(visibleCandidates) { candidate in
+                        RecurrenceRow(candidate: candidate, decision: RecurrenceAnalysis.decision(for: candidate, records: store.records))
+                    }
+                    if !dismissedCandidates.isEmpty {
+                        DisclosureGroup("Ignored suggestions (\(dismissedCandidates.count))", isExpanded: $showDismissedRecurrences) {
+                            ForEach(dismissedCandidates) { candidate in
+                                RecurrenceRow(candidate: candidate, decision: "dismissed")
+                            }
                         }
                     }
                 }
@@ -200,21 +188,24 @@ struct TodayView: View {
             ToolbarItem(placement: .principal) {
                 Menu {
                     ForEach(PlanCategory.allCases.filter { $0 != .overdue || !$0.records(in: plan).isEmpty }, id: \.self) { category in
-                        Button { if let openPlan { openPlan(category.rawValue) } else { expandedPlan = category } } label: {
+                        Button { openPlan(category.rawValue) } label: {
                             Label("\(category.title) · \(category.records(in: plan).count)", systemImage: category.symbol)
                         }.accessibilityIdentifier("home-plan-\(category.rawValue)")
                     }
                 } label: {
-                    HStack(spacing: 7) {
-                        ForEach(PlanCategory.allCases.filter { $0 != .overdue || !$0.records(in: plan).isEmpty }, id: \.self) { category in
-                            HStack(spacing: 3) {
-                                Image(systemName: category.symbol)
-                                Text(category.records(in: plan).count, format: .number).monospacedDigit()
-                                if category == .overdue { Text("Overdue").font(.caption2) }
+                    VStack(spacing: 1) {
+                        Text("Your plan today").font(.caption2)
+                        HStack(spacing: 7) {
+                            ForEach(PlanCategory.allCases.filter { $0 != .overdue || !$0.records(in: plan).isEmpty }, id: \.self) { category in
+                                HStack(spacing: 3) {
+                                    Image(systemName: category.symbol)
+                                    Text(category.records(in: plan).count, format: .number).monospacedDigit()
+                                    if category == .overdue { Text("Overdue").font(.caption2) }
+                                }
+                                .foregroundStyle(category == .overdue ? Color.red : Color.primary)
                             }
-                            .foregroundStyle(category == .overdue ? Color.red : Color.primary)
+                            Image(systemName: "chevron.down").font(.caption2)
                         }
-                        Image(systemName: "chevron.down").font(.caption2)
                     }
                     .font(.subheadline.weight(.semibold))
                     .contentShape(Rectangle())

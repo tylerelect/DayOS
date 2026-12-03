@@ -54,6 +54,11 @@ struct PostponeView: View {
     @State private var end = Date().addingTimeInterval(3600)
     private var proposedStart: Date { extend ? (PlannerDates.instant(record.start) ?? start) : start }
     private var proposedEnd: Date { extend ? max(Date(), PlannerDates.instant(record.end) ?? Date()).addingTimeInterval(Double(minutes)*60) : end }
+    private func move(to date: Date) {
+        let duration = max(300, end.timeIntervalSince(start))
+        start = date
+        end = date.addingTimeInterval(duration)
+    }
     private var canExtend: Bool { PlannerDates.instant(record.start) != nil }
     var body: some View {
         NavigationStack {
@@ -66,7 +71,16 @@ struct PostponeView: View {
                     }
                 }
                 if extend { Stepper("Add \(minutes) minutes", value: $minutes, in: 5...1440, step: 5) }
-                else { DatePicker("Start", selection: $start); DatePicker("End", selection: $end) }
+                else {
+                    Menu("Quick times") {
+                        Button("In one hour") { move(to: Date().addingTimeInterval(3600)) }
+                        Button("Tomorrow") {
+                            if let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date()) { move(to: tomorrow) }
+                        }
+                    }
+                    DatePicker("Start", selection: $start)
+                    DatePicker("End", selection: $end)
+                }
                 Text(extend ? "New end: \(proposedEnd.formatted())" : "New time: \(proposedStart.formatted()) – \(proposedEnd.formatted())")
                 let conflicts = PlannerDates.overlaps(store.records, excluding: record.id, start: proposedStart, end: proposedEnd)
                 if !conflicts.isEmpty { Text("Overlaps: " + conflicts.map(\.title).joined(separator: ", ")).foregroundStyle(.orange) }

@@ -11,7 +11,7 @@ struct RecurrenceRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(candidate.title).font(.headline)
                 if needsReview { Label("Needs review", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange) }
-                Text(candidate.rule == nil ? "Evidence: \(candidate.pattern) · \(candidate.confidence) confidence" : candidate.pattern)
+                Text(candidate.pattern)
                     .font(.subheadline).foregroundStyle(.secondary)
                 Text("\(candidate.occurrences.count) occurrences" + (decision == "reviewed" ? " · Reviewed" : decision == "dismissed" ? " · Ignored" : ""))
                     .font(.caption).foregroundStyle(.secondary)
@@ -144,13 +144,12 @@ struct RecurrenceReview: View {
                 } else if decision == .dismissed {
                     Text("This suggestion will be hidden. Its original records stay in DayOS and Apple apps.").font(.footnote).foregroundStyle(.secondary)
                 } else if decision == .deleted {
-                    Text("Saving will delete the series and detected DayOS records, including linked approved DayOS Apple copies on the next integration sync.").font(.footnote).foregroundStyle(.red)
+                    Text("Saving will delete the series and detected DayOS records, including linked Apple originals and copies on the next integration sync.").font(.footnote).foregroundStyle(.red)
                 }
                 if let error = navigation.review?.validationError { Text(error).font(.footnote).foregroundStyle(.red) }
             }
             Section("Detected evidence") {
                 LabeledContent("Pattern", value: candidate.pattern)
-                LabeledContent("Confidence", value: candidate.confidence)
                 LabeledContent("Occurrences", value: String(candidate.occurrences.count))
                 if let time = candidate.approximateTime { LabeledContent("Approximate time", value: time) }
                 if let date = candidate.nextDate { LabeledContent("Next detected date", value: PlannerDates.display(date)) }
@@ -164,15 +163,15 @@ struct RecurrenceReview: View {
                     Button("Ignore suggestion") { navigation.choose(.dismissed) }
                 }
                 Button("Delete activity…", role: .destructive) { confirmDelete = true }
-            } footer: { Text("Ignoring is reversible. Deleting removes the detected DayOS records and only their linked, approved Apple copies.") }
+                .confirmationDialog("Delete recurring activity?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                    Button("Delete from DayOS and Apple apps", role: .destructive) { navigation.choose(.deleted) }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("This deletes the DayOS series and detected records. Linked items are removed on the next Apple sync. Original repeating reminders require separate series confirmation.")
+                }
+            } footer: { Text("Ignoring is reversible. Deleting removes the detected DayOS records and their linked Apple originals and copies.") }
         }
         .navigationTitle("Repeating activity")
-        .confirmationDialog("Delete recurring activity?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete from DayOS and Apple apps", role: .destructive) { navigation.choose(.deleted) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This deletes the DayOS series and detected records. Approved DayOS copies are removed from Apple Calendar or Reminders on their next sync.")
-        }
         .task(id: candidate.id) {
             do {
                 let result = try await PlanningEngine.classify(candidate)

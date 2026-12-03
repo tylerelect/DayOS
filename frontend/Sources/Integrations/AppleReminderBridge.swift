@@ -1,6 +1,7 @@
 import Foundation
 import EventKit
 import Observation
+import SwiftUI
 import DayCore
 
 /// One writer per workspace; other Apple devices can use the same iCloud list for alerts.
@@ -12,12 +13,13 @@ import DayCore
     private(set) var mode = Mode(rawValue: UserDefaults.standard.string(forKey: "DayOS.appleReminderMode") ?? "") ?? .off
     private(set) var status = "Not enabled"
     private(set) var covered: Set<String> = []
+    private(set) var missingOriginals: [Record] = []
     private let eventStore = EKEventStore()
     private var busy = false
     private var nextCheck = Date.distantPast
 
     func setMode(_ value: Mode) async {
-        mode = value; covered = []; nextCheck = .distantPast
+        mode = value; covered = []; missingOriginals = []; nextCheck = .distantPast
         UserDefaults.standard.set(value.rawValue, forKey: "DayOS.appleReminderMode")
         guard value != .off else { status = "Off; existing Apple reminders are retained."; return }
         do {
@@ -41,43 +43,147 @@ import DayCore
         reminder.addAlarm(EKAlarm(absoluteDate: date))
     }
     // Return only Sendable identifiers from EventKit's callback, not EKObjects across actors.
-    private func identifiers(in list: EKCalendar) async -> [String]? {
-        let predicate = eventStore.predicateForReminders(in: [list])
+    private func identifiers(in lists: [EKCalendar]) async -> [String]? {
+        let predicate = eventStore.predicateForReminders(in: lists)
         return await withCheckedContinuation { continuation in
             _ = eventStore.fetchReminders(matching: predicate) { @Sendable reminders in
                 continuation.resume(returning: reminders?.map(\.calendarItemIdentifier))
             }
         }
     }
+    private func originalID(_ item: EKReminder) -> String {
+        // External identifiers survive a local EventKit database rebuild. Collisions are ambiguous.
+        let external: String? = item.calendarItemExternalIdentifier
+        return Capture.stableID("reminder", external.flatMap { $0.isEmpty ? nil : $0 } ?? item.calendarItemIdentifier)
+    }
+
+    private func syncOriginals(_ reminders: [EKReminder], store: AppStore) -> [String] {
+        var issues: [String] = []
+        let groups = Dictionary(grouping: reminders) { originalID($0) }
+        for (id, items) in groups {
+            guard items.count == 1, let item = items.first else {
+                issues.append("Multiple Apple reminders share an identifier. Review the duplicate reminders.")
+                continue
+            }
+            do {
+                let recurring = item.recurrenceRules?.isEmpty == false
+                let source = "Reminders: " + item.calendar.source.title + "/" + item.calendar.title
+                var remote = Record(id: id, kind: "task", title: item.title ?? "", body: item.notes ?? "",
+                                    due: try ReminderDue.day(item.dueDateComponents), done: item.isCompleted, source: source)
+                remote.appleRecurringReminder = recurring
+                guard remote.title.utf8.count <= 1000, remote.body.utf8.count <= 200000 else {
+                    throw AppError(message: "Reminder exceeds DayOS text limits.")
+                }
+                remote.appleContainer = Capture.stableID("container", item.calendar.calendarIdentifier)
+                remote.fitImportedTextToWireLimits()
+                try store.reconcileApple(remote, writer: true) { local in
+                    guard item.calendar.allowsContentModifications else { throw AppError(message: "Read-only reminder list.") }
+                    if recurring, local.done != remote.done {
+                        guard local.done, !remote.done, !local.due.isEmpty,
+                              local.due == remote.due,
+                              try ReminderDue.day(item.dueDateComponents) == local.due,
+                              local.title == remote.title, local.body == remote.body,
+                              !item.isCompleted else {
+                            throw AppError(message: "Recurring completion requires the unchanged, currently visible Apple occurrence.")
+                        }
+                    }
+                    let due = try ReminderDue.moving(item.dueDateComponents, to: local.due)
+                    if local.title != remote.title { item.title = local.title }
+                    if local.body != remote.body { item.notes = local.body }
+                    if local.due != remote.due { item.dueDateComponents = due }
+                    if local.done != remote.done { item.isCompleted = local.done }
+                    try self.eventStore.save(item, commit: true)
+                    return nil
+                } remove: { local in
+                    guard item.calendar.allowsContentModifications else { throw AppError(message: "Read-only reminder list.") }
+                    guard !recurring || local.appleDeleteSeries == true else {
+                        throw AppError(message: "Removing a recurring reminder requires confirming deletion of the entire series.")
+                    }
+                    try self.eventStore.remove(item, commit: true)
+                }
+            } catch { issues.append(error.localizedDescription) }
+        }
+        return issues
+    }
+    private func missing(_ records: [Record], among reminders: [EKReminder], lists: [EKCalendar]) -> [Record] {
+        let observed = Set(reminders.map { originalID($0) })
+        let containers = Set(lists.map { Capture.stableID("container", $0.calendarIdentifier) })
+        return records.filter { record in
+            record.id.hasPrefix("reminder-") && record.appleBaseline != nil && !record.deleted
+                && record.appleContainer.map(containers.contains) == true && !observed.contains(record.id)
+        }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    func confirmMissing(_ record: Record, store: AppStore) async throws {
+        let workspace = store.workspaceVersion
+        guard mode == .writer, store.originalReminderSyncEnabled, EKEventStore.authorizationStatus(for: .reminder) == .fullAccess else {
+            throw AppError(message: "Enable original reminder sync and grant Reminders access.")
+        }
+        let lists = eventStore.calendars(for: .reminder)
+        guard !lists.isEmpty, let ids = await identifiers(in: lists) else {
+            throw AppError(message: "Could not verify the reminder lists.")
+        }
+        let reminders = ids.compactMap { eventStore.calendarItem(withIdentifier: $0) as? EKReminder }
+        guard mode == .writer, store.originalReminderSyncEnabled, workspace == store.workspaceVersion,
+              EKEventStore.authorizationStatus(for: .reminder) == .fullAccess, !Task.isCancelled,
+              reminders.count == ids.count, !store.syncing, store.state.recoveryRequired != true,
+              store.endpoint.isEmpty || (store.connected && !store.state.pending.contains { $0.record.id == record.id }),
+              store.records.contains(record), !store.unresolved.contains(where: { $0.local.id == record.id || $0.server.id == record.id }),
+              missing([record], among: reminders, lists: lists) == [record] else {
+            throw AppError(message: "The reminder, workspace, or list changed. Refresh and review it again.")
+        }
+        var deleted = record
+        deleted.deleted = true
+        deleted.appleDeleteRequested = nil
+        deleted.appleIssue = nil
+        deleted.appleObserved = nil
+        deleted.appleResolution = nil
+        try store.persistEdit(deleted)
+        missingOriginals.removeAll { $0.id == record.id }
+    }
     // Reconcile only linked reminders. Pending DayOS writes and competing schedule edits are not overwritten.
     func refresh(store: AppStore, force: Bool = false) async {
-        let hasPendingRemoval = store.state.allRecords.contains { $0.deleted && $0.appleLink != nil && ["task", "event"].contains($0.kind) }
-        guard (mode != .off || hasPendingRemoval), !busy, force || Date() >= nextCheck else { return }
+        guard mode != .off, !busy, force || Date() >= nextCheck else { return }
         guard store.state.recoveryRequired != true else { status = "Paused for workspace recovery"; return }
         busy = true; defer { busy = false; nextCheck = Date().addingTimeInterval(5) }
+        missingOriginals = []
         let currentMode = mode
+        let originals = currentMode == .writer && store.originalReminderSyncEnabled
         guard EKEventStore.authorizationStatus(for: .reminder) == .fullAccess else { covered = []; status = "Reminders access unavailable; using local alert fallback."; return }
         // Explicit named list only; never write to a default or unrelated list.
-        let lists = eventStore.calendars(for: .reminder).filter { $0.title == "DayOS" && $0.allowsContentModifications }
-        guard lists.count == 1, let list = lists.first else { covered = []; status = "Create exactly one writable DayOS list in Apple Reminders (prefer iCloud)."; return }
-        let fetched = await identifiers(in: list)
-        guard !Task.isCancelled, mode == currentMode else { return }
-        guard let ids = fetched else { covered = []; status = "Could not read DayOS list; using local alert fallback."; return }
+        let allLists = eventStore.calendars(for: .reminder)
+        let copyLists = allLists.filter { $0.title == "DayOS" && $0.allowsContentModifications }
+        let selected = originals ? allLists : copyLists
+        guard !selected.isEmpty else { covered = []; status = "No available reminder lists."; return }
+        let workspace = store.workspaceVersion
+        let fetched = await identifiers(in: selected)
+        guard !Task.isCancelled, mode == currentMode, workspace == store.workspaceVersion,
+              !originals || store.originalReminderSyncEnabled else { return }
+        guard let ids = fetched else { covered = []; status = "Could not read Apple reminder lists."; return }
         guard store.state.recoveryRequired != true else { return }
+        let reminders = Set(ids).compactMap { eventStore.calendarItem(withIdentifier: $0) as? EKReminder }
+        if originals, reminders.count == Set(ids).count {
+            missingOriginals = missing(store.records, among: reminders, lists: selected)
+        }
+        var issues = originals ? syncOriginals(reminders.filter { ReminderLink(url: $0.url) == nil }, store: store) : []
+        guard copyLists.count == 1, let list = copyLists.first else {
+            covered = []
+            status = issues.first ?? (originals ? "Original reminders checked. Create one writable DayOS list for approved copies." : "Create one writable DayOS list for approved copies.")
+            return
+        }
         let blocked = Set(store.unresolved.flatMap { [$0.local.id, $0.server.id] })
         let records = Dictionary(uniqueKeysWithValues: store.state.allRecords.filter {
             $0.deleted ? ["task", "event"].contains($0.kind) : ($0.kind == "task" ? ($0.appleTarget ?? "reminders") == "reminders" : $0.kind == "event" && $0.appleTarget == "reminders")
         }.map { ($0.id, $0) })
         var existing: [String: [EKReminder]] = [:]
-        for id in ids {
-            guard let item = eventStore.calendarItem(withIdentifier: id) as? EKReminder, item.calendar.calendarIdentifier == list.calendarIdentifier,
+        for item in reminders {
+            guard item.calendar.calendarIdentifier == list.calendarIdentifier,
                   let link = ReminderLink(url: item.url) else { continue }
             existing[link.id, default: []].append(item)
         }
-        var verified: Set<String> = []; var issues: [String] = []; var imported = 0
+        var verified: Set<String> = []; var imported = 0
         // Do not overwrite iCloud using a stale server view. Local-only workspaces are allowed.
         let canWrite = currentMode == .writer && (store.endpoint.isEmpty || store.connected) && !store.syncing
-        let canDelete = (store.endpoint.isEmpty || store.connected) && !store.syncing
         for (id, record) in records.sorted(by: { $0.key < $1.key }) {
             guard !blocked.contains(id) else { continue }
             let items = existing[id] ?? []
@@ -85,9 +191,19 @@ import DayCore
             let item = items.first
             if record.deleted {
                 let pending = !store.endpoint.isEmpty && store.state.pending.contains { $0.record.id == id }
-                if record.appleApproved == true, let item, ReminderLink(url: item.url)?.id == id, canDelete, !pending {
-                    do { try eventStore.remove(item, commit: true) }
-                    catch { issues.append("Could not remove \(record.title) from Apple Reminders: \(error.localizedDescription)") }
+                if record.appleDeleteRequested == true, record.appleIssue == nil,
+                   (record.appleBaseline == nil || record.appleOriginalRemoved == true),
+                   let item, let link = ReminderLink(url: item.url), link.id == id,
+                   link.baseline == ReminderProjection(done: item.isCompleted, date: date(item)), canWrite, !pending {
+                    do {
+                        try eventStore.remove(item, commit: true)
+                        var removed = record
+                        removed.appleDeleteRequested = nil
+                        removed.appleDeleteSeries = nil
+                        removed.appleApproved = nil
+                        removed.appleLink = nil
+                        try store.persistEdit(removed)
+                    } catch { issues.append("Could not remove \(record.title) from Apple Reminders: \(error.localizedDescription)") }
                 }
                 continue
             }
@@ -139,7 +255,7 @@ import DayCore
                         var linked = record; linked.appleLink = item.calendarItemIdentifier; _ = store.edit(linked)
                     }
                     verified.insert(id)
-                } else if canWrite, !pending, !record.done {
+                } else if canWrite, !pending, !record.done, record.appleLink == nil {
                     let reminder = EKReminder(eventStore: eventStore); reminder.calendar = list
                     reminder.title = record.title
                     reminder.url = ReminderLink(id: id, baseline: local).url
@@ -153,5 +269,44 @@ import DayCore
         }
         covered = verified
         status = issues.isEmpty ? "\(verified.count) linked · \(imported) changes imported" + (currentMode == .writer && !canWrite ? " · waiting for DayOS sync" : "") : "\(issues.count) issue(s) · " + issues[0]
+    }
+}
+
+
+struct MissingAppleRemindersView: View {
+    let store: AppStore
+    @State private var selected: Record?
+    @State private var message = ""
+
+    var body: some View {
+        List {
+            if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
+            if store.appleReminders.missingOriginals.isEmpty {
+                ContentUnavailableView("No missing reminders to review", systemImage: "checkmark.circle")
+            }
+            ForEach(store.appleReminders.missingOriginals) { record in
+                VStack(alignment: .leading) {
+                    Text(record.title)
+                    Text(record.source).font(.caption).foregroundStyle(.secondary)
+                    Button("Remove from DayOS…", role: .destructive) { selected = record }
+                        .confirmationDialog("Remove this missing reminder from DayOS?", isPresented: Binding(
+                            get: { selected?.id == record.id },
+                            set: { if !$0 && selected?.id == record.id { selected = nil } }
+                        ), titleVisibility: .visible) {
+                            Button("Remove from DayOS", role: .destructive) {
+                                Task {
+                                    do { try await store.appleReminders.confirmMissing(record, store: store); message = "" }
+                                    catch { message = error.localizedDescription }
+                                }
+                            }
+                        } message: {
+                            Text("DayOS could not find this reminder in your available lists. Confirm only if you deleted it in Reminders.")
+                        }
+                }
+            }
+        }
+        .navigationTitle("Missing Apple reminders")
+        .task { await store.appleReminders.refresh(store: store, force: true) }
+        .refreshable { await store.appleReminders.refresh(store: store, force: true) }
     }
 }

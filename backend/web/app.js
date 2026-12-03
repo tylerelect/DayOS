@@ -606,13 +606,49 @@ function card(r) {
             if (due !== null)
                 await mutate({ ...r, title: title.trim(), body, due });
         }));
-    a.append(action('Delete', () => { if (confirm('Delete this record?'))
-        mutate({ ...r, deleted: true }); }));
+    a.append(deleteControl(r));
     return a;
 }
+function deleteControl(record, close) {
+    const controls = el('span');
+    const remove = action('Delete', () => {
+        const linked = !!(record.appleBaseline || record.appleLink || record.appleApproved);
+        const confirmation = action(record.appleRecurringReminder ? 'Delete entire Apple Reminders series' : linked ? 'Delete from DayOS and Apple' : 'Delete from DayOS', async () => {
+            if (records.get(record.id)?.revision !== record.revision || [...conflicts.values()].some(c => !c.resolved && c.local.id === record.id)) {
+                syncStatus('Record changed. Review the current version before deleting.');
+                return;
+            }
+            if (await mutate({ ...record, deleted: true, appleFutureEvents: false, appleDeleteRequested: linked, appleDeleteSeries: record.appleRecurringReminder === true })) close?.();
+        });
+        controls.replaceChildren(el('span', 'Delete “' + record.title + '”? '), confirmation, action('Cancel', () => controls.replaceChildren(remove)));
+        confirmation.focus();
+    });
+    controls.append(remove);
+    return controls;
+}
 function diff(c) {
-    const fields = ['title', 'body', 'project', 'due', 'start', 'end', 'done', 'deleted', 'source', 'model', 'parent', 'estimatedMinutes', 'allDay', 'calendarOverride', 'profile', 'recurrence', 'appleLink', 'appleApproved', 'appleTarget'];
-    return fields.filter(k => c.local[k] !== c.server[k]).map(k => k === 'body' ? 'Details differ' : `${k}: ${c.server[k] || 'None'} → ${c.local[k] || 'None'}`);
+    const changes = [];
+    for (const [key, label] of Object.entries({kind:'Type',title:'Title',body:'Details',project:'Project',due:'Due',start:'Start',end:'End',done:'Completed',deleted:'Deleted',source:'Source',model:'Model',parent:'Parent',estimatedMinutes:'Planned minutes',allDay:'All day',calendarOverride:'Calendar override',profile:'Profile',recurrence:'Repeat',appleLink:'Apple copy',appleApproved:'Apple copy approved',appleTarget:'Apple destination',appleDeleteRequested:'Apple deletion requested'})) {
+        const values = [c.server, c.local].map(r => {
+            if (key === 'allDay') return isAllDay(r);
+            if (['calendarOverride','appleApproved','appleDeleteRequested'].includes(key)) return r[key] === true;
+            return r[key] ?? '';
+        });
+        if (values[0] === values[1]) continue;
+        const format = value => {
+            if (['start','end','due'].includes(key) && validDate(value)) {
+                if (value.length === 10) return validDate(value).toLocaleDateString();
+                return validDate(value).toLocaleString(undefined, {year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit',fractionalSecondDigits:3,timeZoneName:'short'});
+            }
+            if (key === 'project' || key === 'parent') return records.get(value)?.title || value || 'None';
+            if (key === 'recurrence' && value) return recurrenceScheduleLabel(value);
+            if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+            return String(value || 'None');
+        };
+        if (['start','end'].includes(key) && values.every(v => v.length > 10 && validDate(v)) && +validDate(values[0]) === +validDate(values[1])) continue;
+        changes.push(label + ' — server: ' + format(values[0]) + ' · submitted: ' + format(values[1]));
+    }
+    return changes;
 }
 function activeOverview(all) {
     const over = all.filter(r => r.kind === 'overview').sort((a, b) => b.created.localeCompare(a.created));
@@ -624,7 +660,9 @@ function render() {
     lastRenderedCursor = cursor;
     lastRenderDay = dayKey(new Date());
     const visible = visibleRecords(), all = visible.filter(r => !r.deleted && profileVisible(r)), items = $('items');
-    const badgeCount = [...conflicts.values()].filter(c => !c.resolved).length + (recoveryRequired ? 1 : 0) + recovery.filter(r => !r.choice).length;
+    const appleIssues = [...records.values()].filter(r => r.appleIssue);
+    const conflictCount = [...conflicts.values()].filter(c => !c.resolved).length + appleIssues.length;
+    const badgeCount = conflictCount + (recoveryRequired ? 1 : 0) + recovery.filter(r => !r.choice).length;
     const settingsButton = document.querySelector('#nav [data-kind=settings]');
     settingsButton.querySelector('.nav-badge')?.remove();
     if (badgeCount) { const badge = el('span', String(badgeCount)); badge.className = 'nav-badge'; settingsButton.append(badge); }
@@ -658,14 +696,14 @@ function render() {
     }
     if (kind === 'settings') {
         if (!keepSettings) renderSettings(items);
-        for(const [id,n] of [['settings-conflicts',[...conflicts.values()].filter(c=>!c.resolved).length],['settings-recovery',(recoveryRequired?1:0)+recovery.filter(r=>!r.choice).length]]){const b=$(id);if(b){b.querySelector('.nav-badge')?.remove();if(n){const badge=el('span',String(n));badge.className='nav-badge';b.append(badge);}}}
+        for(const [id,n] of [['settings-conflicts',conflictCount],['settings-recovery',(recoveryRequired?1:0)+recovery.filter(r=>!r.choice).length]]){const b=$(id);if(b){b.querySelector('.nav-badge')?.remove();if(n){const badge=el('span',String(n));badge.className='nav-badge';b.append(badge);}}}
         return;
     }
     if (kind === 'trash') {
         for (const r of visible)
             if (r.deleted) {
                 const a = el('article');
-                a.append(el('h2', r.title), action('Restore', () => mutate({ ...r, deleted: false })));
+                a.append(el('h2', r.title), action('Restore', () => mutate({ ...r, deleted: false, appleDeleteRequested: false })));
                 items.append(a);
             }
         const candidates = new Map(analyzeRecurrence(all).map(c => [c.id, c]));
@@ -692,14 +730,30 @@ function render() {
     }
     if (kind === 'conflict') {
         const unresolved = [...conflicts.values()].filter(c => !c.resolved);
-        if (!unresolved.length)
+        if (!unresolved.length && !appleIssues.length)
             items.append(el('p', 'No unresolved conflicts.'));
+        for (const r of appleIssues) {
+            const a = el('article');
+            a.append(el('h2', (r.deleted ? 'Deleted record: ' : '') + r.title), el('p', r.appleIssue));
+            for (const resolution of ['apple', 'dayos'])
+                a.append(action(resolution === 'apple' ? 'Keep Apple version' : 'Keep DayOS version', async () => {
+                    if (busy || writing || recoveryRequired) return;
+                    if (resolution === 'dayos' && r.deleted && !confirm(r.appleRecurringReminder ? 'Delete the entire Apple Reminders series?' : 'Delete this changed item from Apple?')) return;
+                    const current = records.get(r.id);
+                    if (!current || current.revision !== r.revision) {
+                        syncStatus('Record changed. Review the current Apple issue before choosing.');
+                        return;
+                    }
+                    if (await mutate({ ...current, appleResolution: resolution, ...(resolution === 'dayos' && current.deleted && current.appleRecurringReminder ? {appleDeleteSeries: true} : {}) })) render();
+                }));
+            items.append(a);
+        }
         for (const c of unresolved) {
             const a = el('article');
-            a.append(el('h2', c.local.title), el('p', diff(c).join('\n') || 'No visible content differences'));
-            const detail = el('details');
-            detail.append(el('summary', 'Compare both versions'), el('p', 'Submitted: ' + JSON.stringify(c.local, null, 2)), el('p', 'Server: ' + JSON.stringify(c.server, null, 2)));
-            a.append(detail);
+            a.append(el('h2', (c.local.deleted || c.server.deleted ? 'Deleted record: ' : '') + c.local.title));
+            const differences = diff(c);
+            for (const difference of differences) a.append(el('p', difference));
+            if (!differences.length) a.append(el('p', 'No visible content differences'));
             for (const choice of ['local', 'server'])
                 a.append(action(choice === 'local' ? 'Keep submitted version' : 'Keep server version', async () => {
                     if (busy || writing || recoveryRequired)
@@ -947,7 +1001,7 @@ function followUp(r) {
 }
 function dueTasks(all) { const blocked = new Set([...conflicts.values()].filter(c => !c.resolved).flatMap(c => [c.local.id, c.server.id])); return recoveryRequired ? [] : all.filter(r => { const d = followUp(r); return !queued(r.id) && !blocked.has(r.id) && d && +d <= Date.now(); }); }
 function taskActions(container, r) {
-    container.append(action('Yes', () => mutate({ ...r, done: true })), action('Postpone', () => taskDialog(r, true)), action('Delete', () => mutate({ ...r, deleted: true })));
+    container.append(action('Yes', () => mutate({ ...r, done: true })), action('Postpone', () => taskDialog(r, true)), deleteControl(r));
 }
 function detectedCalendarTasks(all) {
     const activeTasks = all.filter(r => r.kind === 'task');
@@ -1097,7 +1151,7 @@ function openRecurrenceReview(c) {
     const reviewStatus=el('p', decision==='reviewed'?'Reviewed':decision==='dismissed'?'Ignored · restore to review again':'Needs review · confirm to save activity settings.');reviewStatus.className='review-help';reviewSection.append(reviewStatus);
     const feedback=el('p');feedback.setAttribute('role','status');reviewSection.append(feedback);
     const closeReview=()=>{dirty=false;dialog.close();};
-    const save=async mode=>{if(saving)return;if(!title.value.trim() && mode==='reviewed'){feedback.textContent='Enter a title.';return;} if(mode==='deleted'&&!confirm('Delete this activity and its detected DayOS records? Linked, approved DayOS Apple copies are removed on the next device sync.'))return;
+    const save=async mode=>{if(saving)return;if(!title.value.trim() && mode==='reviewed'){feedback.textContent='Enter a title.';return;} if(mode==='deleted'&&!confirm('Delete this activity and its detected DayOS records? This requests removal of linked items on an authorized Apple device. Original repeating Apple reminders require separate series confirmation.'))return;
         const review={...previous,body:mode,model:category.value,deleted:false}; const changes=[];
         if(mode==='reviewed'){
             if(oldSeries?.appleLink && target.value !== (oldSeries.appleTarget || (oldSeries.kind==='event'?'calendar':'reminders'))){feedback.textContent='Keep the existing linked Apple destination to avoid duplicates.';return;}
@@ -1112,8 +1166,8 @@ function openRecurrenceReview(c) {
             if(series.kind==='event'){series.allDay=dayOnly;}else{delete series.allDay;delete series.calendarOverride;}
             for(const key of ['start','end']){const date=validDate(series[key]);if(date)series[key]=dayOnly?dayKey(date):date.toISOString();}
             if(dayOnly && (!validDate(series.start)||!validDate(series.end)||series.end<=series.start)){feedback.textContent='Choose an end date after the start date.';return;}
-            changes.push(series);for(const o of c.occurrences){const r=snapshot.get(o.id);if(r&&!r.deleted&&r.id!==seriesID)changes.push({...r,parent:seriesID,profile:profile.value,...(r.kind==='event'?{calendarOverride:true}:{})});}
-        }else if(mode==='deleted'){if(oldSeries&&!oldSeries.deleted)changes.push({...oldSeries,deleted:true});const ids=new Set(c.occurrences.map(o=>o.id));for(const r of snapshot.values())if(!r.deleted&&['task','event'].includes(r.kind)&&r.id!==seriesID&&(ids.has(r.id)||r.parent===seriesID))changes.push({...r,deleted:true});}
+            changes.push(series);for(const o of c.occurrences){const r=snapshot.get(o.id);if(r&&!r.deleted&&r.id!==seriesID)changes.push({...r,parent:seriesID,profile:profile.value});}
+        }else if(mode==='deleted'){if(oldSeries&&!oldSeries.deleted)changes.push({...oldSeries,deleted:true,appleFutureEvents:false,appleDeleteRequested:true});const ids=new Set(c.occurrences.map(o=>o.id));for(const r of snapshot.values())if(!r.deleted&&['task','event'].includes(r.kind)&&r.id!==seriesID&&(ids.has(r.id)||r.parent===seriesID))changes.push({...r,deleted:true,appleFutureEvents:false,appleDeleteRequested:true});}
         changes.push(review);
         saving=true;try {if(await queueReviewChanges(changes)){closeReview();}else feedback.textContent='Could not save the review. Check sync, conflicts or recovery before retrying.';}finally{saving=false;}
     };
@@ -1122,7 +1176,7 @@ function openRecurrenceReview(c) {
     if(decision==='dismissed')actions.append(action('Restore suggestion',async()=>{if(await setReviewDecision(c,'unreviewed'))closeReview();}));
     else actions.append(action('Ignore suggestion',()=>{closeReview();removeRecurringSuggestion(c);}));
     const del=action('Delete activity…',()=>save('deleted'));del.classList.add('review-delete');actions.append(del);reviewSection.append(actions);
-    reviewSection.append(el('p','Ignoring is reversible. Deleting removes detected DayOS records and only their linked, approved Apple copies.'));
+    reviewSection.append(el('p','Ignoring is reversible. Deleting removes detected DayOS records and requests removal of their linked Apple originals and copies.'));
     const details = el('details');
     details.append(el('summary', `All ${c.occurrences.length} dated records and gaps`), el('p', c.context), el('p', 'Titles: ' + c.variations.join(' • ')));
     const list = el('ol');
@@ -1253,6 +1307,11 @@ function renderSettings(items) {
         input.disabled = key !== 'all' && preference.all;
         input.onchange = () => {
             const next = profilePreferences(); next[key] = input.checked;
+            if (key === 'all') {
+                for (const control of profiles.querySelectorAll('input')) {
+                    if (control !== input) control.disabled = next.all;
+                }
+            }
             try { localStorage.setItem(PROFILE_FILTER_KEY, JSON.stringify(next)); } catch { $('status').textContent = 'Profile filter applies only until this page closes.'; }
             render();
         };
@@ -1517,9 +1576,26 @@ function eventDialog(r) {
     const local = d => dayKey(d) + 'T' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
     const start = field('Start', toggle.checked ? 'date' : 'datetime-local', toggle.checked ? dayKey(a) : local(a)), end = field('End (exclusive for all-day)', '' + start.type, toggle.checked ? dayKey(b) : local(b));
     start.required = end.required = true;
+    const initial = {start: start.value, end: end.value, allDay: toggle.checked};
+    const savedDate = (input, key, fallback) => {
+        const exact = r[key];
+        if (toggle.checked === initial.allDay && input.value === initial[key] && exact &&
+            (!toggle.checked || /^\d{4}-\d{2}-\d{2}$/.test(exact))) return exact;
+        return toggle.checked ? input.value : fallback?.toISOString() || '';
+    };
     toggle.onchange = () => { const x = validDate(start.value) || a, y = validDate(end.value) || b; start.type = end.type = toggle.checked ? 'date' : 'datetime-local'; start.value = toggle.checked ? dayKey(x) : local(x); end.value = toggle.checked ? dayKey(y > x && dayKey(y) !== dayKey(x) ? y : addDays(x, 1)) : local(y > x ? y : new Date(+x + 3600000)); };
-    if (isImportedEvent(r))
+    if (r.appleBaseline) form.append(el('p', 'An authorized Apple device reconciles edits with the original item.'));
+    else if (isImportedEvent(r))
         form.append(el('p', 'Edits apply to DayOS only. The original external calendar is unchanged. Future imports will preserve your local override.'));
+    let appleFutureEvents;
+    if (r.appleRecurringEvent === true) {
+        const scope = el('label', 'This and future Apple occurrences'), includeFuture = el('input');
+        includeFuture.type = 'checkbox';
+        includeFuture.checked = false;
+        scope.prepend(includeFuture);
+        form.append(scope, el('small', 'Apple Calendar applies the edit from this occurrence forward.'));
+        appleFutureEvents = () => includeFuture.checked;
+    }
     const appleFields = appleCopyFields(form,r);
     const error = el('p');
     error.setAttribute('role', 'status');
@@ -1527,11 +1603,17 @@ function eventDialog(r) {
     const save = el('button', 'Save');
     save.type = 'submit';
     form.append(save, action('Cancel', () => dialog.close()));
-    form.onsubmit = async (e) => { e.preventDefault(); const x = validDate(start.value), y = validDate(end.value); if (!title.value.trim() || !x || !y || y <= x) {
+    if (r.revision && r.kind === 'event') form.append(deleteControl(r, () => dialog.close()));
+    form.onsubmit = async (e) => {
+        e.preventDefault();
+        const startValue = savedDate(start, 'start', validDate(start.value));
+        const endValue = savedDate(end, 'end', validDate(end.value));
+        const x = validDate(startValue), y = validDate(endValue);
+        if (!title.value.trim() || !x || !y || y <= x) {
         error.textContent = 'Enter a title and an end after the start.';
         return;
     } save.disabled = true; try {
-        if (await mutate({ ...r, ...appleFields(), title: title.value.trim(), body: details.value, start: toggle.checked ? start.value : x.toISOString(), end: toggle.checked ? end.value : y.toISOString(), allDay: toggle.checked, ...(isImportedEvent(r) ? { calendarOverride: true } : {}) }))
+        if (await mutate({ ...r, ...appleFields(), ...(appleFutureEvents ? { appleFutureEvents: appleFutureEvents() } : {}), title: title.value.trim(), body: details.value, start: startValue, end: endValue, allDay: toggle.checked, ...(isImportedEvent(r) ? { calendarOverride: true } : {}) }))
             dialog.close();
         else
             error.textContent = 'Edit not saved. Check sync or recovery.';
@@ -1576,6 +1658,15 @@ function taskDialog(r, postpone = false) {
         estimate.readOnly = true;
         project.disabled = true;
         if (r.start) form.append(action('Extend +15 min', () => extend(15)), action('Extend +30 min', () => extend(30)), action('Extend +1 hour', () => extend(60)));
+        const later = (delay) => {
+            const next = new Date(Date.now() + delay);
+            start.value = local(next);
+            end.value = local(new Date(+next + Number(estimate.value || 60) * 60000));
+        };
+        form.append(action('In one hour', () => later(3600000)), action('Tomorrow', () => {
+            const next = addDays(new Date(), 1);
+            later(+next - Date.now());
+        }));
         form.append(action('Reschedule', () => { start.value = local(new Date()); end.value = local(new Date(Date.now() + Number(estimate.value || 60) * 60000)); }));
     }
     function extend(n) { if (!start.value)

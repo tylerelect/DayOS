@@ -1,0 +1,18 @@
+appId: local.dayos.eventkitfixture
+---
+- launchApp:
+    permissions:
+      all: allow
+- tapOn:
+    text: "Allow Full Access"
+    optional: true
+- tapOn:
+    text: "Allow"
+    optional: true
+- tapOn:
+    text: "Allow Full Access"
+    optional: true
+- tapOn:
+    text: "Allow"
+    optional: true
+- assertVisible: "Synthetic Calendar and Reminders passed"

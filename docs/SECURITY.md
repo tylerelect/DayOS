@@ -53,7 +53,7 @@ References consulted:
 
 ### Apple Reminders integration (0.2.1)
 
-Explicit native full Reminders permission is required. Writes are limited to valid DayOS-linked items in the single writable list named DayOS selected by the user through creation of that list. Task titles, task IDs, completion flags and follow-up dates are copied to the OS-configured Reminders account (potentially iCloud); no task bodies, credentials or source records are sent. User-supplied reminder text and unlinked items are not imported. No Linux/iCloud API or new server endpoint. An external link may be edited by users with access to the list; use a private, unshared list. Do not enable writer mode on more than one installation. EventKit and iCloud security/availability are outside the portable test scope.
+Explicit native full Reminders permission is required. Copy writes use the single writable list named DayOS. Original-item sync requires an additional local opt-in and full EventKit access. Existing originals may be edited in writable calendars and lists, and confirmed deletions use the matched item and a content baseline. Task titles, task IDs, completion flags and follow-up dates are copied to the OS-configured Reminders account (potentially iCloud); no task bodies, credentials or source records are sent. With original-item sync enabled, reminder titles and notes are imported into the paired private workspace. No Linux/iCloud API or new server endpoint. An external link may be edited by users with access to the list; use a private, unshared list. Do not enable writer mode on more than one installation. EventKit and iCloud security/availability are outside the portable test scope.
 
 ## Browser journal and optional OCR (0.2.3)
 
