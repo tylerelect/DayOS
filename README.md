@@ -21,9 +21,13 @@ Detailed guides cover [self-hosting](docs/SELF-HOSTING.md), [integrations](docs/
 
 Reliability and privacy first, then responsiveness and measured performance, then convenience. No cloud inference by default, no public exposure, no silent overwrite of a conflicting edit, no unapproved external task writes (opt-in linked Apple Reminders sync is supported). Keep the backend simple enough to run in the existing LXC without an AI runtime.
 
+## Native navigation update
+
+See [NATIVE_NAVIGATION_RELEASE.md](NATIVE_NAVIGATION_RELEASE.md) for the four iPhone tabs, staged recurring-activity review, icon policy and device acceptance checklist.
+
 ## 0.2.5 maintenance update
 
-Website Settings provides four locally remembered button palettes. Source files are formatted and documented; the supplied book-search, pencil and cog icons use foreground colors. See [maintenance notes](MAINTENANCE.md).
+Website and native Settings provide locally remembered rainbow and legacy button palettes, plus arbitrary RGB colors. See [theme color release](THEME_COLOR_RELEASE.md). Source files are formatted and documented; the supplied book-search, pencil and cog icons use foreground colors. See [maintenance notes](MAINTENANCE.md).
 
 ## 0.2.4 update
 

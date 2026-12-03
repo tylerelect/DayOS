@@ -3,7 +3,7 @@ import Foundation
 /// Read-only analysis of dated records. A calendar-to-task link is evidence of identity;
 /// equal-looking titles in unrelated calendars/projects are not.
 public enum RecurrenceAnalysis {
-    public struct Occurrence: Identifiable, Equatable, Sendable {
+    public struct Occurrence: Identifiable, Hashable, Sendable {
         public let id: String
         public let title: String
         public let date: String
@@ -12,7 +12,7 @@ public enum RecurrenceAnalysis {
         public let gapDays: Int?
         public let kind: String
     }
-    public struct Candidate: Identifiable, Equatable, Sendable {
+    public struct Candidate: Identifiable, Hashable, Sendable {
         public let id: String
         public let title: String
         public let variations: [String]

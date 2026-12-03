@@ -14,7 +14,8 @@ struct DayOSApp: App {
     }
     var body: some Scene {
         WindowGroup {
-            if let store { RootView(store: store) }
+            if let store { RootView(store: store)
+                .modifier(ThemeTint()) }
             else { ContentUnavailableView("Workspace unavailable", systemImage: "externaldrive.badge.exclamationmark", description: Text(startupError ?? "The local database could not be opened. No data has been erased.")) }
         }
         #if os(iOS)

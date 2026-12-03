@@ -1,45 +1,48 @@
 import SwiftUI
 import DayCore
+#if os(iOS)
+import UIKit
+#endif
 
 struct RootView: View {
     let store: AppStore
     @Environment(\.scenePhase) private var scenePhase
-    @State private var selection: SectionID? = .today
+    @State private var navigation = NativeNavigation()
     @State private var editing: Record?
     @State private var showSettings = false
     @State private var postponing: Record?
-    enum SectionID: String, CaseIterable, Identifiable {
-        case today = "Today", tasks = "Tasks", academics = "Academics", trash = "Recently Deleted", projects = "Projects", calendar = "Calendar", inbox = "Inbox", overviews = "Overviews", conflicts = "Conflicts", recovery = "Recovery"
-        var id: String { rawValue }
-        var icon: String { switch self { case .academics: "book-search"; case .trash: "trash"; case .today: "sun"; case .tasks: "list-todo"; case .projects: "folder"; case .calendar: "calendar-days"; case .inbox: "inbox"; case .overviews: "layout-dashboard"; case .conflicts: "git-merge"; case .recovery: "rotate-ccw" } }
-        var kind: String? { switch self { case .tasks: "task"; case .projects: "project"; case .calendar: "event"; case .inbox: "source"; case .overviews: "overview"; default: nil } }
+
+    typealias SectionID = NativeNavigation.Section
+
+    private var isPhone: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .phone
+        #else
+        false
+        #endif
     }
+
     var body: some View {
-        NavigationSplitView {
-            List(selection: $selection) {
-                ForEach(SectionID.allCases) { section in Label { Text(section.rawValue) } icon: { navigationIcon(section.icon) }.tag(section) }
-            }
-            .navigationTitle("DayOS")
-            .toolbar { settingsButton }
-        } detail: {
-            detail.id(store.workspaceVersion).navigationTitle((selection ?? .today).rawValue)
-                .toolbar {
-                    ToolbarItem { Button("Sync", systemImage: "arrow.clockwise") { Task { await store.sync() } }.disabled(store.state.recoveryRequired == true || store.endpoint.isEmpty) }
-                    ToolbarItem { settingsButton }
-                }
-                .safeAreaInset(edge: .bottom) {
-                    SyncStatusBar(store: store)
-                }
+        Group {
+            #if os(iOS)
+            if isPhone { phoneTabs } else { splitView }
+            #else
+            splitView
+            #endif
         }
         .onChange(of: store.state.recoveryRequired, initial: true) { _, required in
-            if required == true { selection = .recovery }
+            if required == true { navigation.requestRecovery(phone: isPhone) }
         }
+        .alert("Discard changes?", isPresented: Binding(get: { navigation.asksToDiscard }, set: { navigation.asksToDiscard = $0 })) {
+            Button("Keep Editing", role: .cancel) { navigation.keepEditing() }
+            Button("Discard Changes", role: .destructive) { navigation.discardChanges(records: store.state.allRecords, workspaceVersion: store.workspaceVersion) }
+        } message: { Text("Your unsaved recurrence review decision will be lost.") }
         .onChange(of: store.postponeID, initial: true) { _, id in
             if let id, let r = store.records.first(where: { $0.id == id && !$0.done }) { postponing = r; store.postponeID = nil }
         }
-        .sheet(item: $postponing) { PostponeView(store: store, record: $0) }
-        .sheet(item: $editing) { record in RecordEditor(store: store, draft: record) }
-        .sheet(isPresented: $showSettings) { SettingsView(store: store) }
+        .sheet(item: $postponing) { PostponeView(store: store, record: $0).modifier(ThemeTint()) }
+        .sheet(item: $editing) { record in RecordEditor(store: store, draft: record).modifier(ThemeTint()) }
+        .sheet(isPresented: $showSettings) { SettingsView(store: store).modifier(ThemeTint()) }
         .alert("DayOS", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) { Button("OK", role: .cancel) { store.notice = nil } } message: { Text(store.notice ?? "") }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
@@ -58,33 +61,153 @@ struct RootView: View {
             }
         }
     }
+
+    #if os(iOS)
+    /// Stable tags preserve each tab's independent NavigationStack, including
+    /// when the label and icon of the work tab change.
+    private var phoneTabs: some View {
+        TabView(selection: Binding(get: { navigation.tab }, set: { navigation.selectTab($0) })) {
+            Tab(value: NativeNavigation.Tab.home) {
+                stack(.home) {
+                    TodayView(store: store, edit: { editing = $0 }, phoneHome: true)
+                        .navigationTitle("Home")
+                        .toolbar { ToolbarItem(placement: .primaryAction) { syncButton } }
+                }
+            } label: { Label("Home", image: "house") }
+
+            Tab(value: NativeNavigation.Tab.work) {
+                stack(.work) {
+                    sectionView(navigation.work)
+                        .navigationTitle(navigation.work.rawValue)
+                        .toolbar {
+                            ToolbarItem(placement: .primaryAction) {
+                                Menu {
+                                    Picker("Section", selection: Binding(get: { navigation.work }, set: { navigation.work = $0 })) {
+                                        Label("Academics", image: "book-search").tag(SectionID.academics)
+                                        Label("Projects", image: "folder").tag(SectionID.projects)
+                                    }
+                                } label: {
+                                    Label(navigation.work.rawValue, image: navigation.work.icon)
+                                }
+                                .accessibilityLabel("Switch Academics or Projects")
+                                .accessibilityValue(navigation.work.rawValue)
+                                .accessibilityIdentifier("work-section-switcher")
+                            }
+                        }
+                }
+            } label: { Label(navigation.work.rawValue, image: navigation.work.icon) }
+
+            Tab(value: NativeNavigation.Tab.calendar) {
+                stack(.calendar) { sectionView(.calendar).navigationTitle("Calendar") }
+            } label: { Label("Calendar", image: "calendar-days") }
+
+            Tab(value: NativeNavigation.Tab.settings) {
+                stack(.settings) { SettingsView(store: store, embedded: true) }
+            } label: { Label("Settings", image: "cog") }
+        }
+        .tabBarMinimizeBehavior(.never)
+    }
+    #endif
+
+    private var splitView: some View {
+        NavigationSplitView {
+            List(selection: Binding(get: { navigation.section }, set: { navigation.selectSection($0) })) {
+                ForEach(SectionID.allCases) { section in
+                    Label { Text(section.rawValue) } icon: { navigationIcon(section.icon) }.tag(section)
+                }
+            }
+            .navigationTitle("DayOS")
+            .toolbar { settingsButton }
+        } detail: {
+            stack(.split) {
+                sectionView(navigation.section ?? .today)
+                    .navigationTitle((navigation.section ?? .today).rawValue)
+                    .toolbar {
+                        ToolbarItem { syncButton }
+                        ToolbarItem { settingsButton }
+                    }
+            }
+        }
+    }
+
+    private func stack<Content: View>(_ lane: NativeNavigation.Lane, @ViewBuilder content: () -> Content) -> some View {
+        NavigationStack(path: Binding(get: { navigation.path(lane) }, set: { navigation.setPath($0, lane: lane, records: store.state.allRecords, workspaceVersion: store.workspaceVersion) })) {
+            content()
+                .navigationDestination(for: NativeNavigation.Route.self) { route in
+                    destination(route)
+                }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { SyncStatusBar(store: store) }
+    }
+
+    @ViewBuilder private func destination(_ route: NativeNavigation.Route) -> some View {
+        switch route {
+        case .section(let section):
+            sectionView(section).navigationTitle(section.rawValue)
+        case .recurrence(let candidate):
+            RecurrenceReview(store: store, navigation: navigation, candidate: candidate)
+        case .evidence:
+            if let candidate = navigation.review?.candidate { RecurrenceEvidence(candidate: candidate) }
+        case .occurrences:
+            if let candidate = navigation.review?.candidate {
+                List { RecurrenceOccurrenceLinks(candidate: candidate) }.navigationTitle("Occurrences")
+            }
+        case .occurrence(let occurrence):
+            RecurrenceOccurrenceDetail(store: store, occurrence: occurrence, edit: { editing = $0 })
+        }
+    }
+
+    private var syncButton: some View {
+        Button("Sync", systemImage: "arrow.clockwise") { Task { await store.sync() } }
+            .disabled(store.state.recoveryRequired == true || store.endpoint.isEmpty)
+    }
+
     private var settingsButton: some View {
-        Button { showSettings = true } label: {
-            navigationIcon("cog")
-        }
-        .accessibilityLabel("Settings")
+        Button { showSettings = true } label: { navigationIcon("cog") }
+            .accessibilityLabel("Settings")
     }
+
     private func navigationIcon(_ name: String) -> some View {
-        Image(name)
-            .renderingMode(.template)
-            .resizable()
-            .scaledToFit()
-            .frame(width: 18, height: 18)
-            .accessibilityHidden(true)
+        Image(name).renderingMode(.template).resizable().scaledToFit()
+            .frame(width: 18, height: 18).accessibilityHidden(true)
     }
-    @ViewBuilder private var detail: some View {
-        switch selection ?? .today {
+
+    @ViewBuilder private func sectionView(_ section: SectionID) -> some View {
+        switch section {
         case .academics: AcademicsView(store: store, edit: { editing = $0 })
-        case .trash: List(store.state.allRecords.filter(\.deleted).sorted { $0.title < $1.title }) { record in
-            HStack { Text(record.title); Spacer(); Button("Restore") { var r = record; r.deleted = false; _ = store.edit(r) } }
-        }
+        case .trash:
+            List(store.state.allRecords.filter(\.deleted).sorted { $0.title < $1.title }) { record in
+                HStack {
+                    Text(record.title)
+                    Spacer()
+                    Button("Restore") { var r = record; r.deleted = false; _ = store.edit(r) }
+                }
+            }
         case .today: TodayView(store: store, edit: { editing = $0 })
         case .calendar: PlannerCalendar(store: store, edit: { editing = $0 })
         case .recovery: RecoveryView(store: store)
         case .conflicts: ConflictView(store: store)
+        case .tasks: RecordList(store: store, kind: "task", edit: { editing = $0 })
+        case .projects: RecordList(store: store, kind: "project", edit: { editing = $0 })
+        case .inbox: RecordList(store: store, kind: "source", edit: { editing = $0 })
         case .overviews: RecordList(store: store, kind: "overview", edit: { editing = $0 })
-        default:
-            if let kind = (selection ?? .today).kind { RecordList(store: store, kind: kind, edit: { editing = $0 }) }
+        }
+    }
+}
+
+private extension NativeNavigation.Section {
+    var icon: String {
+        switch self {
+        case .academics: "book-search"
+        case .trash: "trash"
+        case .today: "sun"
+        case .tasks: "list-todo"
+        case .projects: "folder"
+        case .calendar: "calendar-days"
+        case .inbox: "inbox"
+        case .overviews: "layout-dashboard"
+        case .conflicts: "git-merge"
+        case .recovery: "rotate-ccw"
         }
     }
 }

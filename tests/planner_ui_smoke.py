@@ -42,10 +42,10 @@ with sync_playwright() as p:
     page.get_by_role('button',name='Settings',exact=True).click()
     expect(page.locator('#heading')).to_have_text('Settings')
     expect(page.locator('#nav [data-kind="settings"] svg circle')).to_have_count(2)
-    expect(page.locator('.theme-card')).to_have_count(4)
+    expect(page.locator('.theme-card')).to_have_count(11)
     for scheme in ['light','dark']:
         page.emulate_media(color_scheme=scheme)
-        for name, background in [('frost','rgb(229, 238, 244)'),('slate','rgb(47, 54, 69)'),('midnight','rgb(15, 23, 42)'),('ocean','rgb(23, 126, 121)')]:
+        for name, background in [('red','rgb(220, 38, 38)'),('orange','rgb(234, 88, 12)'),('yellow','rgb(234, 179, 8)'),('green','rgb(22, 163, 74)'),('blue','rgb(37, 99, 235)'),('indigo','rgb(79, 70, 229)'),('violet','rgb(147, 51, 234)'),('frost','rgb(229, 238, 244)'),('slate','rgb(47, 54, 69)'),('midnight','rgb(15, 23, 42)'),('ocean','rgb(23, 126, 121)')]:
             choice=page.locator(f'.theme-card[data-theme-choice="{name}"]')
             choice.click()
             expect(choice).to_have_attribute('aria-pressed','true')
@@ -53,6 +53,23 @@ with sync_playwright() as p:
             assert page.locator('.theme-card[aria-pressed="true"]').count()==1
             expect(page.locator('#nav [data-kind="settings"]')).to_have_css('background-color',background)
             expect(page.locator('#logout')).to_have_css('background-color','rgb(180, 35, 45)')
+    for scheme in ['light','dark']:
+        page.emulate_media(color_scheme=scheme)
+        hexfield=page.locator('#custom-theme-hex')
+        hexfield.fill('#FFFFFF');page.get_by_role('button',name='Apply color').click()
+        expect(page.locator('html')).to_have_attribute('data-button-theme','#ffffff')
+        expect(page.locator('#nav [data-kind="settings"]')).to_have_css('background-color','rgb(255, 255, 255)')
+        expect(page.locator('#nav [data-kind="settings"]')).to_have_css('color','rgb(0, 0, 0)')
+        page.locator('#custom-theme-color').fill('#000000')
+        expect(page.locator('html')).to_have_attribute('data-button-theme','#000000')
+        expect(page.locator('#nav [data-kind="settings"]')).to_have_css('color','rgb(255, 255, 255)')
+        hexfield.fill('bad');page.get_by_role('button',name='Apply color').click()
+        expect(hexfield).to_have_attribute('aria-invalid','true')
+        expect(page.locator('html')).to_have_attribute('data-button-theme','#000000')
+        hexfield.fill('#ABC');page.evaluate("fixtureSave(fixtureRecord('theme-test-project','project','Sync while editing'))")
+        page.wait_for_timeout(1200);expect(hexfield).to_have_value('#ABC')
+        page.get_by_role('button',name='Reset to Ocean').click()
+        expect(page.locator('html')).to_have_attribute('data-button-theme','ocean')
     page.get_by_role('button',name='Academics',exact=True).click()
     expect(page.locator('#nav [data-kind="academics"] svg circle[cx="17"][cy="18"]')).to_have_count(1)
     pencil=page.get_by_role('button',name='New subject',exact=True).locator('svg')

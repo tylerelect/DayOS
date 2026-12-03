@@ -43,3 +43,11 @@ This archive is an updated source tree based on the supplied DayOS-main.zip. It 
 - No Apple SDK/Xcode, signed app, on-device tests, live TickTick/ChatGPT account, or vulnerability scanner available here. Run `govulncheck` and native tests on the appropriate machines before rollout. No live server was accessed or changed.
 
 The project retains its existing OS 26 minimum and no added third-party runtime dependencies. Consulted the repository's Swift guidance and upstream SwiftUI/Concurrency skills; portable checks do not prove native SDK compilation.
+
+## Native navigation update
+
+Implemented both native navigation skills on the latest user-supplied source. See [NATIVE_NAVIGATION_RELEASE.md](NATIVE_NAVIGATION_RELEASE.md) for features, tests and required device checks. Backend and web unchanged.
+
+## Custom theme colors
+
+Added rainbow and existing palettes, custom RGB picker, hex input and local appearance persistence to web and native Settings. See [theme color release](THEME_COLOR_RELEASE.md).

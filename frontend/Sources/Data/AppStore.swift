@@ -178,10 +178,16 @@ final class AppStore {
         guard !endpoint.isEmpty, !token.isEmpty else { throw AppError(message: "Not paired") }
         return APIClient(endpoint: try APIClient.validatedURL(endpoint), token: token)
     }
+    // The throwing path lets draft editors keep errors inline instead of presenting a global alert.
+    func persistEdit(_ record: Record) throws {
+        var next = state
+        next.edit(record)
+        try commit(next)
+        requestSync()
+    }
     @discardableResult func edit(_ record: Record) -> Bool {
-        do {
-            var next = state; next.edit(record); try commit(next); requestSync(); return true
-        } catch { notice = "Could not save: \(error.localizedDescription)"; return false }
+        do { try persistEdit(record); return true }
+        catch { notice = "Could not save: \(error.localizedDescription)"; return false }
     }
     // An editor opened before recovery must not overwrite the restored workspace.
     func saveDraft(_ record: Record, workspaceVersion: UUID) -> Bool {

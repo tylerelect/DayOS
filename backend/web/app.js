@@ -39,18 +39,48 @@ let lastRenderedCursor = -1;
 let history = null, recoveryRequired = false, recovery = [];
 // Appearance preferences are browser-local, independent of login and the edit journal.
 const BUTTON_THEME_KEY = 'dayos.buttonTheme';
-const BUTTON_THEMES = Object.freeze({ ocean: 'Ocean', slate: 'Slate', midnight: 'Midnight', frost: 'Frost' });
-function validButtonTheme(name) {
-    return Object.hasOwn(BUTTON_THEMES, name) ? name : 'ocean';
+// Keep legacy preset IDs so existing browser preferences continue to work.
+const BUTTON_THEMES = Object.freeze({
+    red: ['Red', '#dc2626'], orange: ['Orange', '#ea580c'], yellow: ['Yellow', '#eab308'],
+    green: ['Green', '#16a34a'], blue: ['Blue', '#2563eb'], indigo: ['Indigo', '#4f46e5'],
+    violet: ['Violet', '#9333ea'], ocean: ['Ocean', '#177e79'], slate: ['Slate', '#2f3645'],
+    midnight: ['Midnight', '#0f172a'], frost: ['Frost', '#e5eef4']
+});
+function validButtonTheme(value) {
+    if (typeof value !== 'string') return 'ocean';
+    if (Object.hasOwn(BUTTON_THEMES, value)) return value;
+    return value.length === 7 && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : 'ocean';
 }
-function applyButtonTheme(name) {
-    document.documentElement.dataset.buttonTheme = validButtonTheme(name);
+function buttonThemeColor(value) {
+    value = validButtonTheme(value);
+    return BUTTON_THEMES[value]?.[1] || value;
 }
-function saveButtonTheme(name) {
-    name = validButtonTheme(name);
-    applyButtonTheme(name);
+// WCAG relative luminance: choose the higher-contrast black or white label.
+// For any opaque sRGB fill this gives at least 4.5:1 contrast.
+function buttonTextColor(hex) {
+    const channels = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+        .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    const luminance = channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+    return (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? '#000000' : '#ffffff';
+}
+function paintButtonTheme(element, hex) {
+    // CSSOM property assignment works with style-src 'self'; never interpolate user CSS.
+    element.style.setProperty('--button-bg', hex);
+    const foreground = buttonTextColor(hex);
+    element.style.setProperty('--button-text', foreground);
+    element.style.setProperty('--button-hover-target', foreground === '#000000' ? '#ffffff' : '#000000');
+}
+function applyButtonTheme(value) {
+    value = validButtonTheme(value);
+    const root = document.documentElement;
+    root.dataset.buttonTheme = value;
+    paintButtonTheme(root, buttonThemeColor(value));
+}
+function saveButtonTheme(value) {
+    value = validButtonTheme(value);
+    applyButtonTheme(value);
     try {
-        localStorage.setItem(BUTTON_THEME_KEY, name);
+        localStorage.setItem(BUTTON_THEME_KEY, value);
         return true;
     }
     catch {
@@ -549,7 +579,8 @@ function render() {
     lastRenderedCursor = cursor;
     lastRenderDay = dayKey(new Date());
     const visible = visibleRecords(), all = visible.filter(r => !r.deleted), items = $('items');
-    items.replaceChildren();
+    const keepSettings = kind === 'settings' && items.dataset.view === 'settings' && items.children.length > 0;
+    if (!keepSettings) items.replaceChildren();
     const hasTrash = visible.some(r => r.deleted || (r.kind === 'setting' && r.id.startsWith('recurrence-review-') && r.body === 'dismissed' && !r.deleted));
     $('trash-nav').dataset.hasItems = String(hasTrash);
     items.dataset.view = kind;
@@ -575,7 +606,7 @@ function render() {
         return;
     }
     if (kind === 'settings') {
-        renderSettings(items);
+        if (!keepSettings) renderSettings(items);
         return;
     }
     if (kind === 'trash') {
@@ -976,36 +1007,75 @@ function renderProgress(all, items) {
     a.append(grid, el('small', 'Historical completions without a recorded date are not plotted.'));
     items.append(a);
 }
-// One theme attribute drives CSS for both real buttons and non-interactive samples.
+// One palette drives the actual buttons, swatches, and live custom color preview.
 function renderSettings(items) {
     const panel = el('article');
-    panel.append(el('h2', 'Website settings'), el('p', 'Customize button styling for this browser. This does not affect synchronized records.'));
+    panel.append(el('h2', 'Theme color'), el('p', 'Choose a preset or any custom button color. Changes apply immediately and stay on this browser.'));
     const group = el('div');
     group.className = 'theme-grid';
     group.setAttribute('role', 'group');
     group.setAttribute('aria-label', 'Button theme');
     const status = el('p');
     status.setAttribute('role', 'status');
-    for (const [id, name] of Object.entries(BUTTON_THEMES)) {
+    const picker = el('input');
+    picker.type = 'color';
+    picker.id = 'custom-theme-color';
+    const hex = el('input');
+    hex.type = 'text';
+    hex.id = 'custom-theme-hex';
+    hex.maxLength = 7;
+    hex.autocomplete = 'off';
+    hex.spellcheck = false;
+    const preview = el('span', 'Button preview');
+    preview.className = 'theme-swatch';
+    const current = () => validButtonTheme(document.documentElement.dataset.buttonTheme);
+    function refresh(value, saved) {
+        const color = buttonThemeColor(value);
+        picker.value = color;
+        hex.value = color.toUpperCase();
+        hex.removeAttribute('aria-invalid');
+        for (const choice of group.querySelectorAll('button')) {
+            choice.setAttribute('aria-pressed', String(choice.dataset.themeChoice === value));
+        }
+        if (saved !== undefined) status.textContent = saved ? 'Theme saved.' : 'Theme applied for this page. Browser storage is unavailable.';
+    }
+    function choose(value) {
+        const saved = saveButtonTheme(value);
+        refresh(current(), saved);
+    }
+    for (const [id, [name, color]] of Object.entries(BUTTON_THEMES)) {
         const card = el('button');
         card.type = 'button';
         card.className = 'theme-card';
         card.dataset.themeChoice = id;
-        card.setAttribute('aria-pressed', String(document.documentElement.dataset.buttonTheme === id));
         const sample = el('span', 'Button sample');
         sample.className = 'theme-swatch';
-        sample.dataset.buttonTheme = id;
+        paintButtonTheme(sample, color);
         card.append(el('strong', name), sample);
-        card.onclick = () => {
-            const saved = saveButtonTheme(id);
-            for (const choice of group.querySelectorAll('button')) {
-                choice.setAttribute('aria-pressed', String(choice.dataset.themeChoice === id));
-            }
-            status.textContent = saved ? 'Theme saved.' : 'Theme applied for this page. Browser storage is unavailable.';
-        };
+        card.onclick = () => choose(id);
         group.append(card);
     }
-    panel.append(group, status, el('small', 'Action buttons and selected navigation controls use the theme. Calendar categories and destructive warnings retain their meaning.'));
+    const custom = el('div');
+    custom.className = 'theme-custom';
+    const pickerLabel = el('label', 'Custom color');
+    pickerLabel.htmlFor = picker.id;
+    const hexLabel = el('label', 'Hex color (#RRGGBB)');
+    hexLabel.htmlFor = hex.id;
+    const applyHex = () => {
+        const value = hex.value.trim();
+        if (!/^#[0-9a-f]{6}$/i.test(value)) {
+            hex.setAttribute('aria-invalid', 'true');
+            status.textContent = 'Enter a six-digit hex color, for example #A855F7.';
+            return;
+        }
+        choose(value.toLowerCase());
+    };
+    picker.oninput = () => choose(picker.value);
+    hex.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); applyHex(); } };
+    custom.append(pickerLabel, picker, hexLabel, hex, action('Apply color', applyHex), action('Reset to Ocean', () => choose('ocean')));
+    panel.append(group, el('h3', 'Custom color'), custom, preview, status,
+        el('small', 'Labels automatically switch between black and white for readability. Calendar categories and destructive warnings retain their meaning.'));
+    refresh(current());
     items.append(panel);
 }
 // Parent assignments and study sessions are independent tasks linked by stable record IDs.

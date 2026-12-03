@@ -4,10 +4,10 @@ import DayCore
 struct TodayView: View {
     let store: AppStore
     let edit: (Record) -> Void
+    var phoneHome = false
     @State private var details: Record?
     @State private var now = Date()
     @State private var recurrenceCandidates: [RecurrenceAnalysis.Candidate] = []
-    @State private var reviewingRecurrence: RecurrenceAnalysis.Candidate?
     @State private var showDismissedRecurrences = false
     private var tasks: [Record] { store.records.filter { $0.kind == "task" && !$0.done }.sorted { ($0.due.isEmpty ? "9999" : $0.due) < ($1.due.isEmpty ? "9999" : $1.due) } }
     private var events: [Record] {
@@ -39,7 +39,10 @@ struct TodayView: View {
                 planGroup("Scheduled work", records: plan.scheduled)
                 planGroup("Remaining calendar", records: plan.remainingEvents)
             }
-            Section("Progress") { ProgressDashboard(store: store) }
+            Section("Progress") {
+                ProgressDashboard(store: store)
+                if phoneHome { NavigationLink(value: NativeNavigation.Route.section(.tasks)) { Label("All tasks", image: "list-todo") } }
+            }
             Section("Completion checks") {
                 ForEach(store.reminderRecords.filter { (PlannerDates.followUp($0) ?? .distantFuture) <= now }) { r in
                     VStack(alignment: .leading) {
@@ -57,19 +60,12 @@ struct TodayView: View {
             Section("Recurring activities") {
                 if visibleCandidates.isEmpty { Text("No repeating tasks detected.").foregroundStyle(.secondary) }
                 ForEach(visibleCandidates) { candidate in
-                    Button { reviewingRecurrence = candidate } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label("Repeating task detected", systemImage: "repeat")
-                                .font(.caption).foregroundStyle(.secondary)
-                            Text(candidate.title).font(.headline)
-                            Text("\(candidate.occurrences.count) occurrences · \(candidate.pattern)" + (RecurrenceAnalysis.decision(for: candidate, records: store.records) == "reviewed" ? " · Reviewed" : "")).font(.caption).foregroundStyle(.secondary)
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                    }.buttonStyle(.plain)
+                    RecurrenceRow(candidate: candidate, decision: RecurrenceAnalysis.decision(for: candidate, records: store.records))
                 }
                 if !dismissedCandidates.isEmpty {
                     DisclosureGroup("Dismissed repeating tasks (\(dismissedCandidates.count))", isExpanded: $showDismissedRecurrences) {
                         ForEach(dismissedCandidates) { candidate in
-                            Button(candidate.title) { reviewingRecurrence = candidate }
+                            RecurrenceRow(candidate: candidate, decision: "dismissed")
                         }
                     }
                 }
@@ -110,6 +106,7 @@ struct TodayView: View {
                 }
                 #endif
                 if store.generating { ProgressView("Generating locally…") }
+                if phoneHome { NavigationLink(value: NativeNavigation.Route.section(.overviews)) { Label("All overviews", image: "layout-dashboard") } }
             } header: { Text("Saved AI analysis") }
             if !store.macAnalysisRequests.isEmpty {
                 Section("Mac analysis requests") {
@@ -167,6 +164,11 @@ struct TodayView: View {
                 }
                 Button("New task", systemImage: "plus") { edit(Record(kind: "task", title: "")) }
             }
+            if phoneHome {
+                Section("Captured information") {
+                    NavigationLink(value: NativeNavigation.Route.section(.inbox)) { Label("Inbox", image: "inbox") }
+                }
+            }
             Section("Calendar today") {
                 if events.isEmpty { Text("No calendar items today.").foregroundStyle(.secondary) }
                 ForEach(events) { r in Button { edit(r) } label: { VStack(alignment: .leading) { Text(r.title); if PlannerDates.isAllDay(r) { Text("All day").font(.caption) } else if let d = PlannerDates.instant(r.start) { Text(d.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary) } } }.buttonStyle(.plain) }
@@ -183,9 +185,6 @@ struct TodayView: View {
             let result = await Task.detached(priority: .userInitiated) { RecurrenceAnalysis.analyze(snapshot, now: date, timeZone: zone) }.value
             guard !Task.isCancelled else { return }
             recurrenceCandidates = result
-        }
-        .sheet(item: $reviewingRecurrence) { candidate in
-            RecurrenceReview(store: store, candidate: candidate, edit: edit)
         }
         .sheet(item: $details) { GenerationDetailsView(store: store, overview: $0) }
     }

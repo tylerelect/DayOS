@@ -7,19 +7,21 @@ Documentation baseline: DayOS 0.2.5 maintenance source archive, updated 2026-12-
 | Calendar | Month, day, 3-day, week, agenda, responsive hourly lanes, separate all-day rows and event creation/editing | Extend EventKit history beyond seven days; reconcile deleted external events; verify native layouts; repeated DST hour uses one wall-clock lane |
 | Academics | Subjects, tasks, deadlines, estimates and independent study sessions | Native SDK/device testing and scheduling UX |
 | Tasks / progress | Completion timestamps, home progress, completed filters, 84-day adaptive heatmap | Device rendering, legacy completion dates not fabricated |
-| Recurrence | Review cards, dates/gaps/confidence, web whole-group removal, three-second Undo and trash restoration | Improve matching; confirmation records decision only, no actual repeating schedule creation |
+| Recurrence | Review cards, dates/gaps/confidence, native pushed review with staged Save/discard, web whole-group removal, three-second Undo and trash restoration | Improve matching; confirmation records decision only, no actual repeating schedule creation |
 | Task generation | Live daily plan plus separate saved AI viewer; local-time prompts, source-quote validation and actionable calendar keyword rules | Verify Apple Intelligence/MLX; explicit acceptance only; semantic hallucinations still possible |
 | Notifications | Native actionable Yes/Postpone/Delete, browser in-page prompts | Dismissed unchanged task follow-up, persistent browser alert deduplication; no ActivityKit/APNs/Web Push |
 | Apple Reminders | Linked two-way completion/reopening/date sync, primary writer, OS alerts | EventKit/iCloud/device tests; changes reach backend when bridge runs; temporary snooze not guaranteed to change due date |
 | Sync | One-second active polling, native durable outbox, same-record conflict review, browser durable remembered-session journal | Full offline browser startup not implemented; no guaranteed iOS background cadence |
 | Web | Responsive viewport layout, remembered token opt-in default, logout, automatic foreground/focus/network refresh, local button themes and custom web icons | Real browser HTTPS integration; security of local token storage; logout is not token revocation |
-| Native UI | Adaptive heatmap and actions, stable sync indicator using SF Symbols | Five custom SVGs not integrated; Xcode and physical-device validation of flicker, scaling, accessibility |
+| Native UI | Adaptive heatmap and actions, stable sync indicator, four iPhone tabs with separate paths and Academics/Projects switcher | Five custom SVGs not integrated; Xcode and physical-device validation of flicker, scaling, accessibility |
 | Capture/OCR | Vision/VisionKit reviewed native text, web paste and optional Tesseract.js adapter | Engine assets not bundled; install and test real OCR; never upload image for recognition |
 | ChatGPT | Exported conversation text import, chunked long chats | No official direct account-history API integration; no attachments/alternate branches |
 | TickTick | Read-only import, manual refresh and improved diagnostics | Verify live OAuth, provider data and user's reported failure |
 | Backend security | Go minimum 1.27.4, checksum-based toolchain updater and source/binary vulnerability gates | Repeat scans at deploy; review compatibility defaults, Debian/cgo and optional OCR dependencies; no complete audit claim |
 
 ## Verification evidence
+
+- Native navigation update: 47 Swift core tests passed, including six new navigation tests; portable Swift/JS/shell checks and Go unit tests in a compatibility checkout passed. New native builds, physical-device checks and the timed-out race/HTTPS run remain outstanding. See [native navigation release](NATIVE_NAVIGATION_RELEASE.md).
 
 - Follow-up audit: both unsigned Xcode 27.2 Release builds, 41 Swift core tests, SwiftData restart, Go 1.27.4 tests/race/vet, synthetic HTTPS and planner browser suites, and Go source and macOS binary vulnerability scans passed. See [maintenance notes](MAINTENANCE.md#follow-up-audit-and-verification) for the fixes, coverage and outstanding device checks.
 
@@ -33,3 +35,7 @@ Documentation baseline: DayOS 0.2.5 maintenance source archive, updated 2026-12-
 - Still unverified: real-device UI/notifications, iCloud, live TickTick, model quality, actual Tesseract engine, and login from a browser and phone using the live server CA. No dependency scan of all optional components or live penetration test has been demonstrated.
 
 No live tasks, credentials, calendar records or server configuration were changed. This maintenance pass changes web behavior and adds backend/native comments. Rebuild the backend for web changes; if upgrading from before 0.2.4, rebuild both native schemes too. See [calendar and overview release](CALENDAR_OVERVIEW_RELEASE.md).
+
+## Custom theme color update
+
+See [theme color release](THEME_COLOR_RELEASE.md) for implementation, 49 passing portable Swift tests, Node and synthetic Chromium results, and outstanding Apple SDK/device and CSP-origin verification.

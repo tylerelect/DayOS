@@ -5,30 +5,16 @@
   --border: color-mix(in srgb,currentColor 18%,transparent);
   font-size: clamp(15px,calc(14px + .13vw),20px);
 }
-/* Ocean is the default, including the sample shown while another theme is active. */
-:root, [data-button-theme="ocean"] {
+/* Safe default before JavaScript restores the user's saved color. */
+:root {
   --button-bg: #177e79;
-  --button-border: #22a39c;
   --button-text: #ffffff;
-  --button-hover-bg: #126d68;
+  --button-hover-target: #000000;
 }
-[data-button-theme="slate"] {
-  --button-bg: #2f3645;
-  --button-border: #4c5568;
-  --button-text: #ffffff;
-  --button-hover-bg: #3b4355;
-}
-[data-button-theme="midnight"] {
-  --button-bg: #0f172a;
-  --button-border: #64748b;
-  --button-text: #f8fafc;
-  --button-hover-bg: #1e293b;
-}
-[data-button-theme="frost"] {
-  --button-bg: #e5eef4;
-  --button-border: #bfd0db;
-  --button-text: #0f172a;
-  --button-hover-bg: #d8e4ec;
+/* Derived locally so every swatch and real control has the same contrast rules. */
+button, .theme-swatch {
+  --button-border: color-mix(in srgb, var(--button-bg) 65%, CanvasText);
+  --button-hover-bg: color-mix(in srgb, var(--button-bg) 90%, var(--button-hover-target) 10%);
 }
 * {
   box-sizing: border-box;
@@ -804,3 +790,19 @@ button:disabled {
     transform: none;
   }
 }
+
+.theme-custom {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: .6rem;
+  max-width: 32rem;
+  margin: 1rem 0;
+}
+.theme-custom input { margin: 0; min-width: 0; }
+.theme-custom input[type=color] { height: 2.8rem; padding: .2rem; cursor: pointer; }
+.theme-custom input[aria-invalid=true] { border-color: #dc2626; }
+/* Keep semantic remove/undo controls readable on arbitrary button palettes. */
+.recurrence-remove:hover, .recurrence-remove:focus-visible { background: Canvas; }
+.remove-notice button:hover, .remove-notice button:focus-visible { background: #ffffff22; color: #fff; }
+@media (max-width: 400px) { .theme-custom { grid-template-columns: 1fr; } }
