@@ -116,9 +116,13 @@ struct APIClient: Sendable {
     func resolve(_ resolution: Resolution, history: String) async throws -> SyncResult {
         try await syncWrite("/api/sync/conflicts/resolve", body: JSONEncoder().encode(resolution), history: history)
     }
-    func purge(id: String, expected: Int64, history: String) async throws -> SyncResult {
-        struct Purge: Encodable { let id: String; let expected: Int64 }
-        return try await syncWrite("/api/sync/purge", body: JSONEncoder().encode(Purge(id: id, expected: expected)), history: history)
+    func purge(id: String, expected: Int64, history: String, before: String? = nil, completed: Bool = false) async throws -> SyncResult {
+        struct Purge: Encodable { let id: String; let expected: Int64; let before: String?; let completed: Bool }
+        return try await syncWrite("/api/sync/purge", body: JSONEncoder().encode(Purge(id: id, expected: expected, before: before, completed: completed)), history: history)
+    }
+    func compact(history: String) async throws {
+        struct Reply: Decodable, Sendable { let history: String }
+        let _: Reply = try await request("/api/sync/compact", body: Data("{\"confirm\":true}".utf8), history: history)
     }
 
     private func syncWrite(_ path: String, body: Data, history: String) async throws -> SyncResult {

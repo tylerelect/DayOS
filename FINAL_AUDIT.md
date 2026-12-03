@@ -1,13 +1,13 @@
-# Feature audit — 2026-12-03
+# Feature audit — 2026-12-03 follow-up
 
 Status describes the inspected source, not a promise of production acceptance. Percentages are rough implementation-and-verification judgments, not measured coverage. **Partial** means some requested behavior exists but gaps or acceptance checks remain. **Unverified** means implementation or behavior has not been established by the checks listed below.
 
 | Requirement | Status | Evidence and remaining work |
 |---|---|---|
-| Apple Calendar | Partial (80%) | Original links, baselines, edits, confirmed deletion, recurrence scopes, permission checks and conflict review exist. Import covers 21 days back and two years forward. Enabled Calendar sync now also runs during eligible iOS background refresh when full access is already granted; its timing is controlled by iOS. Provider identifier changes, read-only/denied access and real-account synchronization need device testing; future-series edits can affect occurrences beyond the checked window. |
-| Apple Reminders | Partial (70%) | Original-list import, edit, completion, due dates and confirmed deletion are implemented. Real providers, failure recovery and recurring reminder behavior need device acceptance. |
+| Apple Calendar | Partial (80%) | Original links, baselines, edits, confirmed deletion, recurrence scopes, permission checks and conflict review exist. Import covers 21 days back and two years forward. Enabled Calendar sync now also runs during eligible iOS background refresh when full access is already granted; its timing is controlled by iOS. Provider identifier changes, read-only/denied access and real-account synchronization need device testing; future-series edits can affect occurrences beyond the checked window, now disclosed in the editor. Oversized event text is left unchanged; confirmed missing originals acknowledge removal. |
+| Apple Reminders | Partial (70%) | Original-list import, edit, completion, due dates and confirmed deletion are implemented. Confirmed missing originals and successful copy removal now acknowledge removal; real providers, failure recovery and recurring reminder behavior need device acceptance. |
 | Home | Partial (90%) | Heatmap, numbered shortcut menu, completion checks and suggestions exist. Full accessibility and device interaction matrix remains unverified. |
-| Calendar views | Partial (85%) | Month, day, multi-day, week and list views, all-day rows, overlaps and event editing exist. Dragging a timed event, scheduled task or all-day event opens its proposed change for review. Original Apple edits require an enabled writer and eligible writable source. Drag interaction needs simulator testing. |
+| Calendar views | Partial (85%) | Month, day, multi-day, week and list views, all-day rows, overlaps and event editing exist. Dragging a timed event, scheduled task or all-day event opens its proposed change for review in native and web hourly views; task deadlines remain unchanged. Original Apple edits require an enabled writer and eligible writable source. Drag interaction needs simulator testing. |
 | Tasks | Partial (85%) | Create, edit, complete, postpone, priority, scheduling and deletion controls exist. Tasks sharing a deadline are ordered by priority; full device and multi-client acceptance remains unverified. |
 | Academics and Projects | Partial (80%) | Subjects, assignments, study sessions, project choices and source labels exist. Full device and board acceptance remains unverified. |
 | Recurring activities | Partial (80%) | Suggested category, review, repeat controls, ignore/restore, Apple destination and deletion consent exist. Real provider series and deletion cases need device acceptance. |
@@ -18,15 +18,33 @@ Status describes the inspected source, not a promise of production acceptance. P
 | Synchronization | Partial (80%) | Durable queues, status, conflicts, recovery and authentication exist and have portable tests. Full multi-device and real-provider acceptance remains unverified. |
 | Settings | Partial (85%) | Integration and theme pages, workspace links and badges exist. Full native UI acceptance remains unverified. |
 | Appearance | Partial (90%) | Presets, custom RGB, theme modes and contrast checks exist. Full Dynamic Type, device and accessibility acceptance remains unverified. |
-| Trash | Partial (50%) | Tombstones can be restored. Permanent removal from the workspace is not implemented. |
+| Trash | Implemented; acceptance pending (90% judgment) | Revision-checked permanent removal, redacted tombstones, scrubbed resolved conflicts and receipts, stale-client protection and native/web controls are present. Linked Apple removal and referenced completion history can block removal. Real multi-device acceptance remains. |
 | Navigation | Partial (85%) | Independent iPhone navigation paths and adaptive layouts exist. Full iPad, Mac and device acceptance remains unverified. |
-| Website | Partial (80%) | Sync, planner, settings, recurrence, conflicts and responsive styling exist. Complete feature parity and all controls have not been established. |
+| Website | Partial (80%) | Sync, planner, settings, recurrence, conflicts and responsive styling exist. Web scheduled-task dragging and purge controls are present. Full feature parity and browser/device acceptance are not established. |
 | Go backend | Partial (85%) | Persistence, validation, authentication, synchronization and request processing have unit, race and process checks. A source vulnerability scan found no known vulnerabilities; production load remains unverified. |
-| Linux frontend | Partial (90%) | Rust source remains present; feature work is deferred. An isolated Cargo toolchain was installed, but Cargo check requires GTK development libraries and pkg-config. Rustfmt check reported existing formatting differences. |
+| Linux frontend | Partial; editing source implemented | Revisioned create/edit/complete/delete/restore, pending writes, conflict choices, recovery archive and retention controls exist. Cargo/GTK compilation and UI testing remain unavailable; advanced platform parity is outstanding. |
 | Documentation | Partial (80%) | Integration and testing instructions updated for this revision. Older release notes are historical and not a substitute for current device acceptance. |
-| Testing | Partial (65%) | Portable Go/Swift/security/process checks, selected Playwright flows, iOS/macOS builds and synthetic Maestro flows ran. Further testing is paused at the user's request. Real-provider, full-screen matrix and physical-device testing remain outstanding. |
-| Source and testing guide | Partial (90%) | The working tree is authoritative and the testing guide is available. No current source archive is maintained. |
+| Testing | Partial (65%) | Portable Go/Swift/security/process checks, selected Playwright flows, iOS/macOS builds and synthetic Maestro flows ran. This follow-up ran 65 Swift tests, JavaScript regression checks and Go compatibility tests/vet. Full `all_test` stopped at the Go version gate; Playwright fixture navigation was blocked. Real-provider, full-screen matrix and physical-device testing remain outstanding. |
+| Source and testing guide | Partial (90%) | A sanitized complete source archive and separate updated Maestro guide are supplied for this follow-up. |
 
 The original Apple calendars and lists are not accessed by the Go server. Apple operations require an authorized Apple device. No live server, real account or production data was used for these checks.
 
 The Source editor's project picker reads DayOS records whose kind is `project` or `subject`. TickTick imports each accessible project as a separate `project` record keyed by its TickTick ID. Two entries named “Reminders” can therefore be distinct records with the same title; the picker shows source and, when needed, an ID suffix to distinguish them. The names alone do not establish which provider created a particular entry.
+
+## Follow-up verification (current archive)
+
+- Swift 6.2.1: 65 tests passed in 10 suites; native Swift syntax parsing passed. Apple SDK/Xcode type checking is not available here.
+- JavaScript syntax and Node regression checks passed (including new scheduled-task drop test and purge replay protections); background-runner and Linux asset checks passed.
+- Go 1.23.2: backend unit tests and vet passed in an isolated compatibility copy with only the temporary `go.mod` requirement lowered. The shipped `go.mod` remains Go 1.27.4. `./all_test` stopped at this toolchain gate. No claim of current-toolchain/race/process/security-scan acceptance.
+- Playwright was attempted but Chromium blocked the synthetic `https://fixture.test/` navigation with ERR_BLOCKED_BY_ADMINISTRATOR. Actual drag interactions remain unverified.
+- Linux Cargo, Apple devices/SDK, real Apple providers, live TickTick, MLX and physical device checks were not available. No deployment or production data changes.
+
+
+## Retention and Linux editing revision
+
+- Recurrence removal preserves completed occurrences and elapsed calendar events by default. Only the series and unfinished/upcoming records are selected for removal.
+- Recently Deleted offers five-second Undo before a purge request. Closing the client before the delay expires cancels the local intent. Bulk cleanup has the same delay; stale revisions, unsynced edits and linked-item restrictions can block removal. The server retains minimal tombstones and history checkpoints. Backups and unsynchronized devices may still contain copies.
+- Settings → Storage cleanup: choose a cutoff (creation date for deleted records). Completed-task history is optional and off by default; it uses completion date, skips active repeating templates and linked Apple items. Explicit server compaction runs SQLite VACUUM/checkpoint, potentially requiring extra free space and temporarily blocking sync. Synced phone caches replace content with tombstones; physical SwiftData file shrinkage is not guaranteed.
+- Linux adds native GTK record editing, task completion, scheduling, project/priority controls, Apple destination fields, soft deletion/restoration, delayed purge, conflict choices, private durable journal, recovery archive and storage settings. Existing Luna appearance is retained. Full Linux feature parity and Cargo/GTK runtime verification remain outstanding. Apple actions still require an authorized Apple device.
+
+Verification for this revision: 66 portable Swift tests passed, Go tests and vet passed in a temporary Go 1.23 compatibility copy (delivery still requires Go 1.27.4), Node syntax/regressions and Linux asset checks passed. Xcode, Maestro, Rust/Cargo compilation, Playwright and real provider acceptance were not run. Do not treat source-level Linux implementation as verified full parity.

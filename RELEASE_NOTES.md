@@ -1,3 +1,12 @@
+# December 3 follow-up — calendar movement and deletion
+
+- Web hourly calendar supports scheduled-task drag proposals with unchanged deadlines and priority; timed and all-day events retain existing movement. Native hourly movement rejects completed/deleted items.
+- Permanent removal is connected to the Go purge endpoint and redacted tombstones. Native/web recovery cannot restore a purged ID; the Linux preview hides those IDs.
+- Apple Calendar and Reminders acknowledge original removal after explicit missing-item review. Successful linked-copy removal sends `appleCopyRemoved`, so the server can clear obsolete fingerprints. Calendar events with text exceeding wire limits are left untouched.
+- Verification: portable Swift tests (65), JavaScript regression checks, and Go test/vet in an isolated Go 1.23 compatibility copy passed. Full required-toolchain checks, native builds and real Apple providers remain unverified; browser interaction was blocked by environment policy. See FINAL_AUDIT.md.
+
+---
+
 # Working-tree audit update — 2026-12-03
 
 Calendar import now covers the previous 21 days and next two years. Future-series checks use the same endpoint and stop if an affected occurrence cannot be matched. Event editors expose Personal, Work and School categories; native saves request a sync. Academics applies the profile visibility filter. Tasks support low, medium and high priority on native and web, with legacy-client preservation. See [FINAL_AUDIT.md](FINAL_AUDIT.md) for remaining gaps and verification limits. This is source status, not a deployment or a claim of complete provider acceptance.
@@ -77,3 +86,11 @@ Implemented both native navigation skills on the latest user-supplied source. Se
 ## Custom theme colors
 
 Added rainbow and existing palettes, custom RGB picker, hex input and local appearance persistence to web and native Settings. See [theme color release](THEME_COLOR_RELEASE.md).
+
+
+## Retention and Linux editing revision
+
+- Recurrence removal preserves completed occurrences and elapsed calendar events by default. Only the series and unfinished/upcoming records are selected for removal.
+- Recently Deleted offers five-second Undo before a purge request. Closing the client before the delay expires cancels the local intent. Bulk cleanup has the same delay; stale revisions, unsynced edits and linked-item restrictions can block removal. The server retains minimal tombstones and history checkpoints. Backups and unsynchronized devices may still contain copies.
+- Settings → Storage cleanup: choose a cutoff (creation date for deleted records). Completed-task history is optional and off by default; it uses completion date, skips active repeating templates and linked Apple items. Explicit server compaction runs SQLite VACUUM/checkpoint, potentially requiring extra free space and temporarily blocking sync. Synced phone caches replace content with tombstones; physical SwiftData file shrinkage is not guaranteed.
+- Linux adds native GTK record editing, task completion, scheduling, project/priority controls, Apple destination fields, soft deletion/restoration, delayed purge, conflict choices, private durable journal, recovery archive and storage settings. Existing Luna appearance is retained. Full Linux feature parity and Cargo/GTK runtime verification remain outstanding. Apple actions still require an authorized Apple device.

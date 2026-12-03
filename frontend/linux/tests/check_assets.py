@@ -37,5 +37,6 @@ else:
 assert 'set_titlebar(' not in source and 'set_cursor(' not in source
 api = (ROOT / 'src/api.rs').read_text()
 assert 'Policy::none()' in api and '.no_proxy()' in api and 'DayOS-History' in api
-assert '.post(' not in api and 'danger_accept_invalid' not in api
+assert '.post(' in api and 'danger_accept_invalid' not in api
+assert 'save_journal(&j)?' in api and 'api/sync/mutations' in api
 print(f'Validated {len(refs)} SVG icons, frontend-only theme scope and API guardrail source checks.')

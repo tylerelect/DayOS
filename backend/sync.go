@@ -32,6 +32,7 @@ type Record struct {
 	Profile                string `json:"profile,omitempty"`
 	Recurrence             string `json:"recurrence,omitempty"`
 	AppleCopyBaseline      string `json:"appleCopyBaseline,omitempty"`
+	AppleCopyRemoved       bool   `json:"appleCopyRemoved,omitempty"`
 	AppleIdentity          string `json:"appleIdentity,omitempty"`
 	AppleContainer         string `json:"appleContainer,omitempty"`
 	AppleObserved          string `json:"appleObserved,omitempty"`
@@ -93,6 +94,9 @@ type service struct {
 var idPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
 func validRecord(r Record) bool {
+	if r.AppleCopyRemoved && (!r.Deleted || r.AppleLink != "" || r.AppleCopyBaseline != "" || r.AppleDeleteRequested || r.AppleApproved) {
+		return false
+	}
 	if r.Purged {
 		return false
 	}
@@ -215,7 +219,14 @@ func (s *service) saveRecord(r Record) (Record, error) {
 	if r.AppleBaseline == "" {
 		r.AppleBaseline = old.AppleBaseline
 	}
-	if r.AppleCopyBaseline == "" {
+	// The authorized Apple bridge explicitly acknowledges a successful copy removal.
+	// A missing field from an older client is not acknowledgement.
+	if r.Deleted && old.AppleCopyRemoved && r.AppleLink == "" && !r.AppleDeleteRequested && !r.AppleApproved {
+		r.AppleCopyRemoved = true
+	}
+	if r.AppleCopyRemoved {
+		r.AppleCopyBaseline = ""
+	} else if r.AppleCopyBaseline == "" {
 		r.AppleCopyBaseline = old.AppleCopyBaseline
 	}
 	if r.AppleIdentity == "" {
@@ -231,12 +242,16 @@ func (s *service) saveRecord(r Record) (Record, error) {
 		r.AppleCompletionOf = old.AppleCompletionOf
 	}
 	if r.Deleted {
+		if old.AppleOriginalRemoved {
+			r.AppleOriginalRemoved = true
+		}
 		r.AppleFutureEvents = false
 	}
 	if r.AppleRecurringReminder == nil {
 		r.AppleRecurringReminder = old.AppleRecurringReminder
 	}
 	if !r.Deleted {
+		r.AppleCopyRemoved = false
 		r.AppleDeleteSeries = false
 		r.AppleOriginalRemoved = false
 		r.AppleDeleteRequested = false

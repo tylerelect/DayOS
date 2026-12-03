@@ -159,8 +159,10 @@ func (s *service) handler() http.Handler {
 	})
 	mux.HandleFunc("POST /api/sync/purge", func(w http.ResponseWriter, r *http.Request) {
 		var v struct {
-			ID       string `json:"id"`
-			Expected int64  `json:"expected"`
+			ID        string `json:"id"`
+			Expected  int64  `json:"expected"`
+			Before    string `json:"before,omitempty"`
+			Completed bool   `json:"completed,omitempty"`
 		}
 		if !read(w, r, &v) {
 			return
@@ -174,7 +176,7 @@ func (s *service) handler() http.Handler {
 			write(w, http.StatusPreconditionRequired, map[string]string{"error": "workspace history required"})
 			return
 		}
-		res, err := s.purge(v.ID, v.Expected, history)
+		res, err := s.purgeBefore(v.ID, v.Expected, history, v.Before, v.Completed)
 		if writeHistoryMismatch(w, err) {
 			return
 		}
@@ -191,6 +193,39 @@ func (s *service) handler() http.Handler {
 			return
 		}
 		write(w, 200, res)
+	})
+	mux.HandleFunc("POST /api/sync/compact", func(w http.ResponseWriter, r *http.Request) {
+		var v struct {
+			Confirm bool `json:"confirm"`
+		}
+		if !read(w, r, &v) {
+			return
+		}
+		if !v.Confirm || r.Header.Get("DayOS-History") == "" {
+			write(w, 400, map[string]string{"error": "confirmation and workspace history required"})
+			return
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err := s.checkHistory(r.Header.Get("DayOS-History")); err != nil {
+			if !writeHistoryMismatch(w, err) {
+				write(w, 500, map[string]string{"error": "history check failed"})
+			}
+			return
+		}
+		// VACUUM preserves records and sync metadata; never prune tombstones or receipts.
+		for _, query := range []string{"VACUUM", "PRAGMA wal_checkpoint(TRUNCATE)"} {
+			if _, err := s.db.query(query); err != nil {
+				write(w, 500, map[string]string{"error": "compaction failed"})
+				return
+			}
+		}
+		_, history, err := s.history()
+		if err != nil {
+			write(w, 500, map[string]string{"error": "history check failed"})
+			return
+		}
+		write(w, 200, map[string]string{"history": history})
 	})
 	mux.HandleFunc("POST /api/sync/conflicts/resolve", func(w http.ResponseWriter, r *http.Request) {
 		var v struct {

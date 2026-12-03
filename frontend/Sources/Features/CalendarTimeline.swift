@@ -17,7 +17,7 @@ struct CalendarTimeline: View {
     private func allDay(_ day: Date) -> [Record] { records.filter { PlannerDates.isAllDay($0) && PlannerDates.onDay($0, day: day) } }
     private var allDayHeight: CGFloat { CGFloat(max(1, dates.map { allDay($0).count }.max() ?? 1)) * 30 + 8 }
     private func move(_ record: Record, by translation: CGSize) {
-        guard record.kind == "event" || record.kind == "task" else { return }
+        guard !record.deleted, record.purged != true, !record.done, record.kind == "event" || record.kind == "task" else { return }
         let dayOffset = Int((translation.width / columnWidth).rounded())
         if PlannerDates.isAllDay(record) {
             guard record.kind == "event", dayOffset != 0,

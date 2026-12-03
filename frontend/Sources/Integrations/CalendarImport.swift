@@ -34,6 +34,11 @@ final class CalendarImport {
                 firstError = AppError(message: "Ambiguous Calendar identifiers. Matching events were skipped.")
                 continue
             }
+            // Do not use a truncated provider value as a reconciliation baseline.
+            guard (event.title ?? "").utf8.count <= 1000, (event.notes ?? "").utf8.count <= 200000 else {
+                firstError = firstError ?? AppError(message: "An Apple event exceeds DayOS text limits; it was left unchanged.")
+                continue
+            }
             do {
                 try app.reconcileApple(remote, writer: app.originalCalendarWrites) { local in
                     guard event.calendar.allowsContentModifications else { throw AppError(message: "Read-only calendar: " + event.calendar.title) }
@@ -116,7 +121,7 @@ final class CalendarImport {
         // Keep the original optional representation so existing import IDs stay stable.
         let stableIdentifier = String(describing: identifier)
         let recurrence = event.occurrenceDate.map { "|" + $0.ISO8601Format() } ?? (event.hasRecurrenceRules ? "|" + event.startDate.ISO8601Format() : "")
-        var record = Record(id: Capture.stableID("event", "\(source)|\(stableIdentifier)\(recurrence)"), kind: "event", title: String((event.title ?? "Untitled event").prefix(240)), body: String((event.notes ?? "").prefix(8000)), start: event.startDate.ISO8601Format(), end: event.endDate.ISO8601Format(), source: String(source.prefix(240)))
+        var record = Record(id: Capture.stableID("event", "\(source)|\(stableIdentifier)\(recurrence)"), kind: "event", title: event.title ?? "Untitled event", body: event.notes ?? "", start: event.startDate.ISO8601Format(), end: event.endDate.ISO8601Format(), source: String(source.prefix(240)))
         record.allDay = event.isAllDay
         if event.isAllDay {
             var calendar = Calendar.current
@@ -148,6 +153,9 @@ final class CalendarImport {
         let records = app.state.allRecords.filter { $0.kind == "event" }
         let indexed = Dictionary(grouping: records, by: { $0.appleIdentity })
         for occurrence in occurrences {
+            guard (occurrence.title ?? "").utf8.count <= 1000, (occurrence.notes ?? "").utf8.count <= 200000 else {
+                throw AppError(message: "A future occurrence exceeds DayOS text limits. It was left unchanged.")
+            }
             let observed = project(occurrence)
             let matches = (indexed[observed.appleIdentity] ?? []).filter { $0.appleContainer == observed.appleContainer }
             guard matches.count == 1 else {
@@ -170,7 +178,9 @@ final class CalendarImport {
               scan(app).1.contains(record) else { throw AppError(message: "The event or workspace changed. Refresh before trying again.") }
         var removed = record
         removed.deleted = true
-        removed.appleDeleteRequested = nil
+        removed.appleOriginalRemoved = true
+        // A separately linked copy still needs its own removal confirmation.
+        removed.appleDeleteRequested = removed.appleLink == nil ? nil : true
         removed.appleIssue = nil
         removed.appleObserved = nil
         removed.appleResolution = nil

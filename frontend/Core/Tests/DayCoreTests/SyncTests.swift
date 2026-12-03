@@ -17,6 +17,12 @@ struct SyncTests {
         let scrubbed = Conflict(id: prior.id, local: redacted, server: redacted, resolved: true)
         state.apply(Page(cursor: 4, changes: [Change(conflict: scrubbed)]))
         #expect(state.conflicts[prior.id]?.local.title == "")
+        state.apply(Page(cursor: 5, changes: [Change(conflict: prior)]))
+        #expect(state.conflicts[prior.id]?.local.title == "")
+        state.applyRecord(deleted)
+        state.edit(deleted)
+        #expect(state.pending.isEmpty)
+        #expect(state.records[deleted.id] == redacted)
     }
     @Test func offlineEditsCoalesce() throws {
         var state = SyncState()

@@ -144,7 +144,7 @@ struct RecurrenceReview: View {
                 } else if decision == .dismissed {
                     Text("This suggestion will be hidden. Its original records stay in DayOS and Apple apps.").font(.footnote).foregroundStyle(.secondary)
                 } else if decision == .deleted {
-                    Text("Saving will delete the series and detected DayOS records, including linked Apple originals and copies on the next integration sync.").font(.footnote).foregroundStyle(.red)
+                    Text("Saving stops the series and removes unfinished tasks and upcoming events. Completed tasks and past events remain. Linked Apple items are removed on the next integration sync.").font(.footnote).foregroundStyle(.red)
                 }
                 if let error = navigation.review?.validationError { Text(error).font(.footnote).foregroundStyle(.red) }
             }
@@ -167,7 +167,7 @@ struct RecurrenceReview: View {
                     Button("Delete from DayOS and Apple apps", role: .destructive) { navigation.choose(.deleted) }
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text("This deletes the DayOS series and detected records. Linked items are removed on the next Apple sync. Original repeating reminders require separate series confirmation.")
+                    Text("This stops the series and removes unfinished tasks and upcoming events, preserving historical records. Linked items are removed on the next Apple sync. Original repeating reminders require separate series confirmation.")
                 }
             } footer: { Text("Ignoring is reversible. Deleting removes the detected DayOS records and their linked Apple originals and copies.") }
         }

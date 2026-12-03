@@ -55,3 +55,15 @@ The native and web Today plans prioritize overdue and due-today tasks before sch
 ## Reliability and performance
 
 SQLite WAL + FULL synchronous, indexed sequence lookups, one serialized transaction boundary, paged sync, per-row local saves, no external services to run. Browser and native foreground poll rather than maintain WebSockets. iPhone and iPad can also opt in to opportunistic background sync; one second is a target foreground polling delay, not guaranteed update latency. No server AI is necessary. Initial sync currently copies all imported text; no selective retention, FTS index, vector search or server-side AI yet. Benchmark before optimizing; avoid adding services for speculative scale. Restores can reuse numeric revisions, so the server also checks the client’s opaque history checkpoint on reads and writes. On a mismatch, the native app retains the old cache and outbox and loads a separate comparison snapshot on request. Recovered versions and review choices remain on that device. See [operations](OPERATIONS.md).
+
+### Permanent removal
+
+`backend/purge.go` handles revision-checked redaction after soft deletion. The `purged_ids` ledger prevents offline resurrection; resolved conflict payloads and receipts are scrubbed. Swift and web replicas keep purged tombstones authoritative even if stale payloads arrive. Linux now has a revisioned mutation outbox and hides purged records. Unacknowledged Apple operations and linked recurring completion history block purge.
+
+
+## Retention and Linux editing revision
+
+- Recurrence removal preserves completed occurrences and elapsed calendar events by default. Only the series and unfinished/upcoming records are selected for removal.
+- Recently Deleted offers five-second Undo before a purge request. Closing the client before the delay expires cancels the local intent. Bulk cleanup has the same delay; stale revisions, unsynced edits and linked-item restrictions can block removal. The server retains minimal tombstones and history checkpoints. Backups and unsynchronized devices may still contain copies.
+- Settings → Storage cleanup: choose a cutoff (creation date for deleted records). Completed-task history is optional and off by default; it uses completion date, skips active repeating templates and linked Apple items. Explicit server compaction runs SQLite VACUUM/checkpoint, potentially requiring extra free space and temporarily blocking sync. Synced phone caches replace content with tombstones; physical SwiftData file shrinkage is not guaranteed.
+- Linux adds native GTK record editing, task completion, scheduling, project/priority controls, Apple destination fields, soft deletion/restoration, delayed purge, conflict choices, private durable journal, recovery archive and storage settings. Existing Luna appearance is retained. Full Linux feature parity and Cargo/GTK runtime verification remain outstanding. Apple actions still require an authorized Apple device.

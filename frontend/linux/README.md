@@ -1,6 +1,6 @@
-# DayOS for Ubuntu / Linux — native Luna reference-style preview
+# DayOS for Ubuntu / Linux — native Luna desktop client
 
-This is an **additive frontend-only source drop** for the existing DayOS repository. Extract the ZIP into the DayOS root; it adds `frontend/linux/`. This revision replaces the earlier Linux preview if already installed. It does not replace the Apple frontend, edit the Go server, alter the database, or change deployment. No Electron, Tauri, WebView, HTML, JavaScript, browser engine, or Node runtime is used. GTK CSS is native toolkit styling, not a web page.
+This is a native Linux frontend for the existing DayOS repository. Extract the ZIP into the DayOS root; it adds `frontend/linux/`. This revision replaces the earlier Linux preview if already installed. It does not replace the Apple frontend, edit the Go server, alter the database, or change deployment. No Electron, Tauri, WebView, HTML, JavaScript, browser engine, or Node runtime is used. GTK CSS is native toolkit styling, not a web page.
 
 ## Build and run on Ubuntu
 
@@ -33,11 +33,9 @@ This installs the binary and icon to `~/.local` (or appropriate XDG data directo
 
 ## Demo mode versus real server
 
-Starts with **synthetic example data**. Local sample create/edit/complete/delete/restore actions work in memory and are not persisted or sent to any server. The Settings → Reset sample data control resets the demo. Loading a real workspace replaces the sample workspace, including any temporary demo changes.
+Settings → Server connection connects to the DayOS HTTPS server. Install the public DayOS CA in the Linux trust store; never disable certificate checks. Enter the device token each session. Real workspace creation, editing, completion, project assignment, scheduling, priority, soft deletion, restore, conflict choice and permanent removal now have native controls and revision-checked API writes. Apple copy approval/destination is stored for an authorized Apple device to process. The private XDG data directory contains `dayos-linux/workspace.json` (mode 0600) with the snapshot and durable mutation outbox; tokens are not saved. Queued changes survive restart, retry with the same mutation ID, and are not replayed onto a different server or restored history. One outstanding edit per record is allowed until sync confirms it. Recovery can archive the prior journal before reconnecting; archived edits must be reviewed/reapplied manually. Sync is manual or triggered by edits; no automatic background polling. Purged records cannot be resurrected. Settings offers age-based retention and server compaction.
 
-Settings → Server connection loads a read-only snapshot using the existing `GET /api/sync/changes?after=0` endpoint and its `DayOS-History` pagination contract. Supply the server's HTTPS origin and device token. Install the *public* DayOS CA into Ubuntu's trusted certificate store first, using the repository's self-hosting guidance. Never disable certificate validation. Only explicit connect/refresh sends requests, and tokens stay in process memory. HTTPS certificate validation uses native TLS; redirects and proxy environment variables are disabled. Invalid pages, HTTP failures and mid-pagination history resets do not replace the currently displayed snapshot. Snapshot sizes and page counts are bounded. No live account was accessed during development.
-
-**This is not yet a feature-complete Linux port.** Live data cannot be modified, deleted, restored, or resolved in this client. There is no offline cache/outbox, mutation sender, conflict resolution, recurrence expansion, notification scheduling, OCR, Apple integration, or AI generation. The calendar and daily-plan filters are simplified display logic (date-prefix matching rather than full time-zone-aware recurrence handling). Conflicts display incoming and server versions for review only. Use the existing DayOS clients for production editing, synchronization and recovery. No private pairing configuration is included.
+**Verification boundary:** native Rust/GTK compilation and interactive testing were not available in the packaging environment. This is a substantial write-capable revision, not verified complete feature parity. Local AI, OCR, advanced recurrence review/expansion, and full time-zone-aware calendar layouts are not ported. Apple provider actions still require an authorized Apple device.
 
 ## Checks
 
@@ -52,6 +50,10 @@ python3 tests/check_assets.py
 cargo run --release
 ```
 
-Manual acceptance: launch under GNOME Wayland and Xorg; verify window decorations and cursor follow Ubuntu; switch Luna palettes and Light/Dark/System; change Ubuntu's desktop color scheme; restart and verify appearance persistence; navigate every section; try search/profile/date filtering; create/complete/edit/delete/restore a sample task; load a disposable DayOS HTTPS workspace; confirm an invalid token and untrusted CA fail; confirm a real workspace is read-only; confirm failed refresh preserves its snapshot. Check high-DPI and keyboard navigation. Use only synthetic data for server tests.
+Manual acceptance: launch under GNOME Wayland and Xorg; verify window decorations and cursor follow Ubuntu; switch Luna palettes and Light/Dark/System; change Ubuntu's desktop color scheme; restart and verify appearance persistence; navigate every section; try search/profile/date filtering; create/complete/edit/delete/restore a sample task; load a disposable DayOS HTTPS workspace; confirm an invalid token and untrusted CA fail; confirm live edits, offline queue replay, stale conflicts, recovery, deletion Undo and cleanup against a disposable workspace; confirm failed refresh preserves its snapshot. Check high-DPI and keyboard navigation. Use only synthetic data for server tests.
 
 Delivery environment: asset XML/render checks and generic CSS syntax checks performed, shell syntax checked, and ZIP integrity verified. Cargo/rustc and GTK4 development libraries were unavailable and external dependency downloads were blocked, so Rust compilation, unit tests, Clippy, vulnerability scanning, GTK rendering, and process-level API integration were **not run**. Treat this as an uncompiled source preview, not a verified release binary. No backend or Apple checks were run because those files are untouched.
+
+### Shared protocol compatibility
+
+The client recognizes `purged: true` and hides permanently removed tombstones. Editing is enabled; Apple operations are mediated by an authorized Apple device.

@@ -91,3 +91,63 @@ func TestPurgeRequiresDeletedAndRejectsAppleCopyOrHistory(t *testing.T) {
 		t.Fatalf("record with completion history purged: %v", err)
 	}
 }
+
+func TestAppleCopyRemovalAcknowledgementAllowsPurge(t *testing.T) {
+	s := testService(t)
+	r := task("apple-copy", "Linked copy")
+	r.AppleCopyBaseline = "copy-fingerprint"
+	r.AppleLink = "copy-id"
+	r.AppleApproved = true
+	r = *submit(t, s, Mutation{ID: "copy-create", Record: r}).Record
+	r.Deleted = true
+	r.AppleDeleteRequested = true
+	r = *submit(t, s, Mutation{ID: "copy-delete", Base: r.Revision, Record: r}).Record
+	r.AppleLink = ""
+	r.AppleCopyBaseline = ""
+	r.AppleApproved = false
+	r.AppleDeleteRequested = false
+	r.AppleCopyRemoved = true
+	if !validRecord(r) {
+		t.Fatal("valid removal acknowledgement rejected")
+	}
+	r = *submit(t, s, Mutation{ID: "copy-ack", Base: r.Revision, Record: r}).Record
+	if r.AppleCopyBaseline != "" || !r.AppleCopyRemoved {
+		t.Fatal("stale copy baseline retained")
+	}
+	_, history, _ := s.history()
+	if _, err := s.purge(r.ID, r.Revision, history); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRetentionCleanupPreservesHistoryByDefault(t *testing.T) {
+	s := testService(t)
+	old := task("retention-old", "Old deleted")
+	old.Created = "2000-01-01T00:00:00Z"
+	old.Deleted = true
+	old = *submit(t, s, Mutation{ID: "retention-create", Record: old}).Record
+	done := task("retention-completed", "Historical accomplishment")
+	done.Done = true
+	done = *submit(t, s, Mutation{ID: "retention-done", Record: done}).Record
+	// Set a synthetic historic completion without using a client-supplied completion timestamp.
+	done.CompletedAt = "2000-01-01T00:00:00Z"
+	if _, err := s.db.query("UPDATE records SET payload=? WHERE id=?", encode(done), done.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, proof, _ := s.history()
+	if _, err := s.purgeBefore(done.ID, done.Revision, proof, "2001-01-01", false); !errors.Is(err, errPurgeBlocked) {
+		t.Fatalf("history removed without opt-in: %v", err)
+	}
+	if _, err := s.purgeBefore(old.ID, old.Revision, proof, "1999-01-01", false); !errors.Is(err, errPurgeBlocked) {
+		t.Fatalf("newer record removed: %v", err)
+	}
+	if _, err := s.purgeBefore(old.ID, old.Revision, proof, "2001-01-01", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.purgeBefore(done.ID, done.Revision, proof, "2001-01-01", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.mutate(Mutation{ID: "retention-stale", Base: done.Revision, Record: done}, proof); !errors.Is(err, errPurged) {
+		t.Fatalf("purged record resurrected: %v", err)
+	}
+}

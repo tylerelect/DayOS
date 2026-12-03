@@ -43,6 +43,7 @@ struct SettingsView: View {
                 link(.pairing, icon: "rotate-ccw")
             }
             Section("Appearance") { link(.theme, icon: "cog") }
+            Section("Storage") { NavigationLink { StorageCleanupView(store: store) } label: { Label("Storage cleanup", image: "trash") } }
             Section("Workspace") {
                 if embedded {
                     NavigationLink(value: NativeNavigation.Route.section(.conflicts)) {
@@ -247,7 +248,7 @@ private struct MissingCalendarEventsView: View {
                                 catch { self.error = error.localizedDescription }
                             }
                         } message: {
-                            Text("Confirm only if you deleted this event in Apple Calendar.")
+                            Text("Confirm only if you deleted this event in Apple Calendar. Any separately linked DayOS copy will also be removed when its integration syncs.")
                         }
                 }
             }
@@ -260,5 +261,46 @@ private struct MissingCalendarEventsView: View {
     private func refresh() async {
         do { try await store.calendarImport.refresh(store); error = "" }
         catch { self.error = error.localizedDescription }
+    }
+}
+
+private struct StorageCleanupView: View {
+    let store: AppStore
+    @State private var cutoff = Calendar.current.date(byAdding: .year, value: -1, to: Date()) ?? Date()
+    @State private var completed = false
+    @State private var confirm = false
+    @State private var reviewed: [Record] = []
+    @State private var reviewedBefore = ""
+    @State private var reviewedCompleted = false
+    private var before: String { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"; return f.string(from: cutoff) }
+    private var candidates: [Record] {
+        store.state.allRecords.filter { r in
+            guard r.purged != true, r.id != "active-overview", r.kind != "setting", !store.pendingPurges.contains(r.id) else { return false }
+            let date = r.deleted ? r.created : (r.kind == "task" && r.done && completed && (r.recurrence ?? "").isEmpty ? (r.completedAt ?? "") : "")
+            return date.count >= 10 && String(date.prefix(10)) < before
+        }
+    }
+    var body: some View {
+        Form {
+            Section("Retention") {
+                DatePicker("Records older than", selection: $cutoff, in: ...Date(), displayedComponents: .date)
+                Toggle("Include completed task history", isOn: $completed)
+                Text("By default only already-deleted records are eligible, using their creation date. Completed task cleanup uses the completion date. Linked items and conflicts may be skipped. Backups are not erased.").font(.footnote)
+                Button("Review cleanup (\(candidates.count))", role: .destructive) { reviewed = candidates; reviewedBefore = before; reviewedCompleted = completed; confirm = true }.disabled(store.syncing || candidates.isEmpty)
+                if !store.pendingPurges.isEmpty {
+                    Button("Undo pending removal (\(store.pendingPurges.count))") { for id in store.pendingPurges { store.undoPurge(id) } }
+                }
+            }
+            Section("Server database") {
+                Button("Compact server storage") { Task { await store.compactStorage() } }.disabled(store.syncing || !store.pendingPurges.isEmpty)
+                Text("Synced devices replace removed content with minimal deletion markers; the local database may reuse space without shrinking immediately.").font(.footnote)
+            }
+        }.navigationTitle("Storage cleanup")
+        .confirmationDialog("Permanently remove selected old records?", isPresented: $confirm, titleVisibility: .visible) {
+            Button("Remove \(reviewed.count) records", role: .destructive) {
+                store.scheduleCleanup(reviewed, before: reviewedBefore, completed: reviewedCompleted)
+            }
+        } message: { Text("Undo is available for five seconds in Storage cleanup and Recently Deleted.")
+        }
     }
 }

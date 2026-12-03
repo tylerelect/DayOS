@@ -204,7 +204,7 @@ function syncStatus(message) {
         retry.hidden = hideRetry;
 }
 function visibleRecords() { const result = new Map(records); for (const m of outbox)
-    result.set(m.record.id, m.record); return [...result.values()]; }
+    if (!result.get(m.record.id)?.purged) result.set(m.record.id, m.record); return [...result.values()]; }
 const PROFILE_FILTER_KEY = 'dayos.profileFilter';
 function profilePreferences() {
     try {
@@ -257,7 +257,10 @@ function applyRecord(r) { const current = records.get(r?.id); if (current?.purge
     records.set(r.id, r); }
 function applyConflict(c) {
     const known = conflicts.get(c.id);
-    if (!known || (!known.resolved && known.server.revision <= c.server.revision) || (known.resolved && c.resolved && c.server.revision > known.server.revision))
+    const redacted = c.local.purged === true || c.server.purged === true;
+    const knownRedacted = known?.local.purged === true || known?.server.purged === true;
+    if (knownRedacted && !redacted) return;
+    if (!known || (redacted && c.resolved && known.server.revision <= c.server.revision) || (!known.resolved && known.server.revision <= c.server.revision) || (known.resolved && c.resolved && c.server.revision > known.server.revision))
         conflicts.set(c.id, c);
 }
 function applyResult(r) { history = r.history; if (r.record)
@@ -338,7 +341,7 @@ async function sendPending() {
         if (e instanceof HistoryChanged)
             pauseForRecovery();
         else if (e.status === 400 || e.status === 409) {
-            const item = { record: operation.record, mutation: operation, origin: 'Rejected edit', rejection: e.status === 400 ? 'The server rejected the record. Review the fields before retrying.' : 'The server already used this operation ID for different content.' };
+            const item = { record: operation.record, mutation: operation, origin: 'Rejected edit', rejection: e.status === 400 ? 'The server rejected the record. Review the fields before retrying.' : 'The server rejected a duplicate operation or a permanently removed record.' };
             recovery.push(item);
             outbox.shift();
             if (!persistJournal()) {
@@ -365,6 +368,7 @@ async function mutate(r) {
         syncStatus(recoveryRequired ? 'Review workspace recovery before writing.' : 'Sync is in progress. Try again shortly.');
         return false;
     }
+    if (records.get(r.id)?.purged || r.purged) { syncStatus('This item was permanently removed.'); return false; }
     if (queued(r.id)) {
         syncStatus('This record already has an outstanding edit. Wait for sync before editing it again.');
         return false;
@@ -493,7 +497,7 @@ function renderRecovery(items) {
         if (item.rejection)
             card.append(el('p', item.rejection));
         card.append(details);
-        for (const choice of ['local', 'server']) {
+        for (const choice of (server?.purged ? ['server'] : ['local', 'server'])) {
             card.append(action(choice === 'local' ? (item.rejection ? 'Edit and resubmit' : 'Submit this tab’s version') : 'Keep current server version', async () => {
                 if (recoveryRequired || records.get(item.record.id) !== server || item.choice) {
                     $('status').textContent = 'The server version changed. Review the current comparison.';
@@ -630,23 +634,45 @@ function deleteControl(record, close) {
     controls.append(remove);
     return controls;
 }
+const pendingPurges = new Map();
+function undoPurge(id) { pendingPurges.delete(id); render(); }
+function schedulePurges(selected, before, completed = false) {
+    const proof = history, secret = token, ticket = {};
+    for (const r of selected) if (!pendingPurges.has(r.id)) pendingPurges.set(r.id, ticket);
+    setTimeout(async () => {
+        for (const r of selected) {
+            if (pendingPurges.get(r.id) !== ticket) continue;
+            pendingPurges.delete(r.id); render();
+            if (token !== secret || recoveryRequired) continue;
+            // The original checkpoint remains valid through normal sync, but fails closed after a restore.
+            await purgeNow(r, before, completed, proof);
+        }
+        if (token === secret) void sync();
+    }, 5000);
+    render();
+}
 function purgeControl(record) {
-    return action('Purge permanently', async () => {
-        if (!confirm(`Permanently remove “${record.title}” from the active workspace history? Backups and other copies may remain; this is not secure erasure.`)) return;
+    if (pendingPurges.has(record.id)) return action('Undo (5 seconds)', () => undoPurge(record.id));
+    return action('Purge permanently', () => {
+        if (!confirm(`Permanently remove “${record.title}” after a five-second Undo window? Backups may remain.`)) return;
+        schedulePurges([record]);
+    });
+}
+async function purgeNow(record, before, completed = false, proof = history) {
         const blocked = busy || writing || outbox.length || recoveryRequired || recovery.some(item => !item.choice) || [...conflicts.values()].some(c => !c.resolved) || [...records.values()].some(r => !r.purged && r.appleIssue);
         if (blocked) {
             syncStatus('Sync pending edits and review recovery or conflicts before purging.');
             return;
         }
         const current = records.get(record.id);
-        if (!current || !current.deleted || current.purged || current.revision !== record.revision || queued(record.id)) {
+        if (!current || (!current.deleted && !(completed && current.kind === "task" && current.done)) || current.purged || current.revision !== record.revision || queued(record.id)) {
             syncStatus('Record changed. Sync and review Recently Deleted before purging.');
             return;
         }
         writing = true;
         let stale = false;
         try {
-            const result = await api('purge', {id: record.id, expected: record.revision});
+            const result = await api('purge', {id: record.id, expected: record.revision, before, completed}, proof);
             history = result.history;
             if (result.record?.purged !== true)
                 throw Error('The server did not confirm the purge. Refresh Recently Deleted before retrying.');
@@ -664,7 +690,6 @@ function purgeControl(record) {
             writing = false;
         }
         if (stale) void sync();
-    });
 }
 function diff(c) {
     const changes = [];
@@ -710,7 +735,7 @@ function render() {
     $('refresh-sync').hidden = !token;
     const keepSettings = kind === 'settings' && items.dataset.view === 'settings' && items.children.length > 0;
     if (!keepSettings) items.replaceChildren();
-    const hasTrash = visible.some(r => !r.purged && (r.deleted || (r.kind === 'setting' && r.id.startsWith('recurrence-review-') && r.body === 'dismissed' && !r.deleted)));
+    const hasTrash = visible.some(r => !r.purged && (pendingPurges.has(r.id) || r.deleted || (r.kind === 'setting' && r.id.startsWith('recurrence-review-') && r.body === 'dismissed' && !r.deleted)));
     $('trash-nav').dataset.hasItems = String(hasTrash);
     items.dataset.view = kind;
     $('heading').textContent = ({ today: 'Home', task: 'Tasks', project: 'Projects', event: 'Calendar', source: 'Inbox', overview: 'Overviews', conflict: 'Conflicts', recovery: 'Recovery', academics: 'Academics', settings: 'Settings', trash: 'Recently Deleted' })[kind];
@@ -741,9 +766,9 @@ function render() {
     }
     if (kind === 'trash') {
         for (const r of visible)
-            if (r.deleted && !r.purged) {
+            if ((r.deleted || pendingPurges.has(r.id)) && !r.purged) {
                 const a = el('article');
-                a.append(el('h2', r.title), action('Restore', () => mutate({ ...r, deleted: false, appleDeleteRequested: false })), purgeControl(r));
+                a.append(el('h2', r.title)); if (!pendingPurges.has(r.id) && r.deleted) a.append(action('Restore', () => mutate({ ...r, deleted: false, appleDeleteRequested: false }))); a.append(purgeControl(r));
                 items.append(a);
             }
         const candidates = new Map(analyzeRecurrence(all).map(c => [c.id, c]));
@@ -1192,7 +1217,7 @@ function openRecurrenceReview(c) {
     const reviewStatus=el('p', decision==='reviewed'?'Reviewed':decision==='dismissed'?'Ignored · restore to review again':'Needs review · confirm to save activity settings.');reviewStatus.className='review-help';reviewSection.append(reviewStatus);
     const feedback=el('p');feedback.setAttribute('role','status');reviewSection.append(feedback);
     const closeReview=()=>{dirty=false;dialog.close();};
-    const save=async mode=>{if(saving)return;if(!title.value.trim() && mode==='reviewed'){feedback.textContent='Enter a title.';return;} if(mode==='deleted'&&!confirm('Delete this activity and its detected DayOS records? This requests removal of linked items on an authorized Apple device. Original repeating Apple reminders require separate series confirmation.'))return;
+    const save=async mode=>{if(saving)return;if(!title.value.trim() && mode==='reviewed'){feedback.textContent='Enter a title.';return;} if(mode==='deleted'&&!confirm('Stop this activity and remove its unfinished tasks and upcoming events? Historical completions and past events remain. This requests removal of linked items on an authorized Apple device. Original repeating Apple reminders require separate series confirmation.'))return;
         const review={...previous,body:mode,model:category.value,deleted:false}; const changes=[];
         if(mode==='reviewed'){
             if(oldSeries?.appleLink && target.value !== (oldSeries.appleTarget || (oldSeries.kind==='event'?'calendar':'reminders'))){feedback.textContent='Keep the existing linked Apple destination to avoid duplicates.';return;}
@@ -1208,7 +1233,7 @@ function openRecurrenceReview(c) {
             for(const key of ['start','end']){const date=validDate(series[key]);if(date)series[key]=dayOnly?dayKey(date):date.toISOString();}
             if(dayOnly && (!validDate(series.start)||!validDate(series.end)||series.end<=series.start)){feedback.textContent='Choose an end date after the start date.';return;}
             changes.push(series);for(const o of c.occurrences){const r=snapshot.get(o.id);if(r&&!r.deleted&&r.id!==seriesID)changes.push({...r,parent:seriesID,profile:profile.value});}
-        }else if(mode==='deleted'){if(oldSeries&&!oldSeries.deleted)changes.push({...oldSeries,deleted:true,appleFutureEvents:false,appleDeleteRequested:true});const ids=new Set(c.occurrences.map(o=>o.id));for(const r of snapshot.values())if(!r.deleted&&['task','event'].includes(r.kind)&&r.id!==seriesID&&(ids.has(r.id)||r.parent===seriesID))changes.push({...r,deleted:true,appleFutureEvents:false,appleDeleteRequested:true});}
+        }else if(mode==='deleted'){if(oldSeries&&!oldSeries.deleted)changes.push({...oldSeries,deleted:true,appleFutureEvents:false,appleDeleteRequested:true});const ids=new Set(c.occurrences.map(o=>o.id));for(const r of snapshot.values())if(!r.deleted&&!r.done&&['task','event'].includes(r.kind)&&!(r.kind==='event'&&validDate(r.end||r.start)&&validDate(r.end||r.start)<=new Date())&&r.id!==seriesID&&(ids.has(r.id)||r.parent===seriesID))changes.push({...r,deleted:true,appleFutureEvents:false,appleDeleteRequested:true});}
         changes.push(review);
         saving=true;try {if(await queueReviewChanges(changes)){closeReview();}else feedback.textContent='Could not save the review. Check sync, conflicts or recovery before retrying.';}finally{saving=false;}
     };
@@ -1334,6 +1359,15 @@ function renderProgress(all, items) {
 // One palette drives the actual buttons, swatches, and live custom color preview.
 function appleSourceInfo(name) { const d=$('task-dialog'); d.replaceChildren(el('h2',name),el('p','Open DayOS Settings on a paired Apple device to grant permissions and enable this integration. The browser displays the synchronized records but cannot access EventKit directly.'),action('Close',()=>d.close())); d.showModal(); }
 function renderSettings(items) {
+    const storage = el('article'), cutoff = el('input'), include = el('input'); cutoff.type='date'; cutoff.value = new Date(Date.now()-365*86400000).toISOString().slice(0,10); include.type='checkbox';
+    const opt=el('label','Include completed task history'); opt.prepend(include);
+    storage.append(el('h2','Storage cleanup'),el('p','Remove already-deleted records created before the selected date. Completed history is optional; linked records and conflicts are protected.'),cutoff,opt,action('Review cleanup',async()=>{
+        const before=cutoff.value, completed=include.checked;
+        if(!before || before>new Date().toISOString().slice(0,10)) return;
+        const selected=[...records.values()].filter(r=>!r.purged&&r.kind!=='setting'&&((r.deleted&&r.created?.slice(0,10)<before)||(completed&&r.kind==='task'&&r.done&&!r.recurrence&&r.completedAt?.slice(0,10)<before)));
+        if(!selected.length || !confirm(`Permanently remove up to ${selected.length} old records? Backups may remain.`)) return;
+        schedulePurges(selected,before,completed);
+    }),action('Compact server database',async()=>{if(!confirm('Compact the server database? Sync markers are preserved.'))return; if(busy||writing||outbox.length||recoveryRequired)return;writing=true;try{const result=await api('compact',{confirm:true});history=result.history;persistJournal();syncStatus('Server database compacted.');}catch(e){if(e instanceof HistoryChanged)pauseForRecovery();else syncStatus(e.message);}finally{writing=false;}})); if(pendingPurges.size)storage.append(action('Undo pending removal',()=>{pendingPurges.clear();render();})); items.append(storage);
     const workspace = el('article'); workspace.append(el('h2','Workspace'), action('Conflicts',()=>{kind='conflict';render();},'git-merge'),action('Recovery',()=>{kind='recovery';render();},'rotate-ccw'),action('Recently Deleted',()=>{kind='trash';render();},'trash')); workspace.children[1].id='settings-conflicts'; workspace.children[2].id='settings-recovery'; items.append(workspace);
     const imports = el('article'); imports.append(el('h2','Import & pairing'),action('TickTick',tickDialog,'list-todo'),action('ChatGPT',importChats,'inbox'),action('Image / Live Text',captureDialog,'inbox'),action('Apple Calendar',()=>appleSourceInfo('Apple Calendar'),'calendar-days'),action('Apple Reminders',()=>appleSourceInfo('Apple Reminders'),'list-todo')); items.append(imports);
     const mac = el('article');
@@ -1539,7 +1573,7 @@ function timelineBlocks(all, d) {
 function makeTimeline(all, dates) {
     const scroll = el('div');
     scroll.className = 'timeline-scroll';
-    const instructions = el('p', 'Drag event blocks to propose a move, then review it in the event editor before saving. Month and List views do not support dragging; use Edit and the date fields with a keyboard or assistive technology.');
+    const instructions = el('p', 'Drag event or scheduled task blocks to propose a move, then review the dates before saving. Task deadlines stay unchanged. Month and List views do not support dragging; use Edit and the date fields with a keyboard or assistive technology.');
     instructions.className = 'calendar-drag-help';
     const grid = el('div');
     grid.className = 'timeline-grid';
@@ -1584,7 +1618,7 @@ function makeTimeline(all, dates) {
             box.className = 'timeline-block ' + (b.r.kind === 'task' ? 'timeline-task' : 'timeline-event') + (b.r.done ? ' done' : '');
             box.title = label;
             box.setAttribute('aria-label', `${label}. Open the editor to change date or time, or drag to propose a move.`);
-            if (b.r.kind === 'event') makeEventDraggable(box, b.r, date);
+            makeEventDraggable(box, b.r, date);
             box.append(el('small', timeLabel(b.r)));
             box.style.top = (b.a / 14.4) + '%';
             box.style.height = ((b.b - b.a) / 14.4) + '%';
@@ -1599,7 +1633,7 @@ function makeTimeline(all, dates) {
     return scroll;
 }
 function makeEventDraggable(button, record, sourceDay) {
-    if (record.kind !== 'event' || !validDate(record.start) || !validDate(record.end) || validDate(record.end) <= validDate(record.start)) return;
+    if (record.deleted || record.purged || record.done || !['event', 'task'].includes(record.kind) || (record.kind === 'task' && isAllDay(record)) || !validDate(record.start) || !validDate(record.end) || validDate(record.end) <= validDate(record.start)) return;
     button.draggable = true;
     button.addEventListener('dragstart', e => {
         e.dataTransfer.setData('application/x-dayos-event', JSON.stringify({id: record.id, revision: record.revision, start: record.start, end: record.end, allDay: isAllDay(record), sourceDay: dayKey(sourceDay)}));
@@ -1623,8 +1657,8 @@ function dropCalendarEvent(e, targetDay, target) {
     let drag;
     try { drag = JSON.parse(raw); } catch { return; }
     const record = records.get(drag.id), start = validDate(record?.start), end = validDate(record?.end);
-    if (!record || queued(record.id) || record.revision !== drag.revision || record.start !== drag.start || record.end !== drag.end || record.kind !== 'event' || !start || !end || end <= start || drag.allDay !== isAllDay(record) || drag.allDay !== (target.classList.contains('all-day-row'))) {
-        if (record && (record.revision !== drag.revision || record.start !== drag.start || record.end !== drag.end || queued(record.id))) syncStatus('Event changed during the drag. Sync and review it before moving.');
+    if (!record || record.deleted || record.purged || record.done || queued(record.id) || record.revision !== drag.revision || record.start !== drag.start || record.end !== drag.end || !['event', 'task'].includes(record.kind) || (record.kind === 'task' && drag.allDay) || !start || !end || end <= start || drag.allDay !== isAllDay(record) || drag.allDay !== (target.classList.contains('all-day-row'))) {
+        if (record && (record.revision !== drag.revision || record.start !== drag.start || record.end !== drag.end || queued(record.id))) syncStatus('Item changed during the drag. Sync and review it before moving.');
         return;
     }
     let movedStart, movedEnd;
@@ -1643,7 +1677,9 @@ function dropCalendarEvent(e, targetDay, target) {
         movedStart = movedStart.toISOString();
         movedEnd = movedEnd.toISOString();
     }
-    eventDialog({...record, start: movedStart, end: movedEnd}, true);
+    const proposed = {...record, start: movedStart, end: movedEnd};
+    if (record.kind === 'task') taskDialog(proposed, false, true);
+    else eventDialog(proposed, true);
 }
 function newEvent(d) { const a = new Date(d); a.setHours(9, 0, 0, 0); return { ...newRecord('event', '', '', ''), start: a.toISOString(), end: new Date(+a + 3600000).toISOString(), allDay: false }; }
 // Imported events can be overridden in DayOS without writing back to external calendars.
@@ -1704,7 +1740,7 @@ function eventDialog(r, proposedMove = false) {
         includeFuture.type = 'checkbox';
         includeFuture.checked = false;
         scope.prepend(includeFuture);
-        form.append(scope, el('small', 'Apple Calendar applies the edit from this occurrence forward.'));
+        form.append(scope, el('small', 'Apple Calendar applies the edit from this occurrence forward, including dates beyond the two-year import window.'));
         appleFutureEvents = () => includeFuture.checked;
     }
     const appleFields = appleCopyFields(form,r);
@@ -1736,7 +1772,7 @@ function eventDialog(r, proposedMove = false) {
     dialog.showModal();
 }
 // Postponement changes scheduled work times, not the assignment deadline.
-function taskDialog(r, postpone = false) {
+function taskDialog(r, postpone = false, proposedMove = false) {
     const dialog = $('task-dialog');
     dialog.replaceChildren();
     const form = el('form');
@@ -1744,6 +1780,7 @@ function taskDialog(r, postpone = false) {
     const field = (label, type, value) => { const l = el('label', label), input = el('input'); input.type = type; input.value = value ?? ''; l.append(input); form.append(l); return input; };
     const title = field('Title', 'text', r.title);
     title.required = true;
+    if (proposedMove) form.append(el('p', 'Proposed move. Review the scheduled times and Save. Your deadline will stay unchanged.'));
     const body = field('Details', 'text', r.body);
     const due = field('Deadline', 'date', r.due);
     const estimate = field('Estimated minutes', 'number', r.estimatedMinutes || 60);
@@ -1772,7 +1809,8 @@ function taskDialog(r, postpone = false) {
     form.append(pl);
     const local = d => d ? dayKey(d) + 'T' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') : '';
     const start = field('Start', 'datetime-local', local(validDate(r.start))), end = field('End', 'datetime-local', local(validDate(r.end)));
-    const appleFields = postpone ? ()=>({}) : appleCopyFields(form,r);
+    const appleFields = (postpone || proposedMove) ? ()=>({}) : appleCopyFields(form,r);
+    if (proposedMove) { title.readOnly = body.readOnly = due.readOnly = estimate.readOnly = true; priority.disabled = project.disabled = true; }
     if (postpone) {
         title.readOnly = true;
         body.readOnly = true;
@@ -1812,7 +1850,7 @@ function taskDialog(r, postpone = false) {
             return;
         save.disabled = true;
         try {
-            if (await mutate({ ...r, ...appleFields(), title: title.value.trim(), body: body.value, due: due.value, project: project.value, estimatedMinutes: Number(estimate.value), priority: priority.value, start: a ? a.toISOString() : '', end: b ? b.toISOString() : '' }))
+            if (await mutate({ ...r, ...appleFields(), ...(proposedMove ? {} : {title: title.value.trim(), body: body.value, due: due.value, project: project.value, estimatedMinutes: Number(estimate.value), priority: priority.value}), start: a ? a.toISOString() : '', end: b ? b.toISOString() : '' }))
                 dialog.close();
             else
                 error.textContent = 'Edit not confirmed. Check sync or recovery.';

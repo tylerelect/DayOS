@@ -99,6 +99,8 @@ final class AppleCalendarExport {
                 record.appleDeleteSeries = nil
                 record.appleApproved = nil
                 record.appleLink = nil
+                record.appleCopyBaseline = nil
+                record.appleCopyRemoved = true
                 try store.persistEdit(record)
             }
             status = issue ?? "Synced \(count) approved event(s) to the DayOS calendar"
@@ -133,14 +135,14 @@ final class AppleCalendarExport {
 
     private func importedCopy(_ event: EKEvent, into record: Record) -> Record? {
         guard record.kind == "event", !event.isDetached, event.occurrenceDate == nil else { return nil }
-        if let zone = event.timeZone ?? event.calendar.timeZone, zone != .current { return nil }
+        if let zone = event.timeZone, zone != TimeZone.current { return nil }
         let recurrence = Self.recurrenceValue(event.recurrenceRules)
         guard recurrence.supported else { return nil }
         let start: String
         let end: String
         if event.isAllDay {
             var calendar = Calendar.current
-            if let zone = event.timeZone ?? event.calendar.timeZone { calendar.timeZone = zone }
+            if let zone = event.timeZone { calendar.timeZone = zone }
             start = PlannerDates.dayKey(event.startDate, calendar: calendar)
             end = PlannerDates.dayKey(event.endDate, calendar: calendar)
             guard end > start else { return nil }

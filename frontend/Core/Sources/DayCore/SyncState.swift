@@ -43,12 +43,13 @@ public struct SyncState: Codable, Equatable, Sendable {
     /// Overlay queued edits on the server replica so offline changes remain visible.
     public var allRecords: [Record] {
         var result = records
-        for m in pending { result[m.record.id] = m.record }
+        for m in pending where result[m.record.id]?.purged != true { result[m.record.id] = m.record }
         return Array(result.values)
     }
     public var visible: [Record] { allRecords.filter { !$0.deleted } }
     /// Coalesce only unsent edits with the same base revision. Attempted mutations are immutable.
     public mutating func edit(_ updated: Record) {
+        guard records[updated.id]?.purged != true, updated.purged != true else { return }
         var record = updated
         if record.deleted {
             record.appleFutureEvents = nil
@@ -56,6 +57,7 @@ public struct SyncState: Codable, Equatable, Sendable {
             record.appleDeleteRequested = nil
             record.appleDeleteSeries = nil
             record.appleOriginalRemoved = nil
+            record.appleCopyRemoved = nil
         }
         if let last = pending.lastIndex(where: { $0.record.id == record.id }), !attempted.contains(pending[last].id),
            pending[last].base == record.revision {
@@ -80,10 +82,14 @@ public struct SyncState: Codable, Equatable, Sendable {
         if let conflict = result.conflict { applyConflict(conflict); applyRecord(conflict.server) }
     }
     public mutating func applyRecord(_ record: Record) {
+        guard records[record.id]?.purged != true else { return }
         if !record.kind.isEmpty && (records[record.id]?.revision ?? -1) <= record.revision { records[record.id] = record }
     }
     private mutating func applyConflict(_ conflict: Conflict) {
         // A retried mutation can return the original receipt after a newer feed entry arrived.
+        if let known = conflicts[conflict.id],
+           (known.local.purged == true || known.server.purged == true) &&
+           conflict.local.purged != true && conflict.server.purged != true { return }
         if let known = conflicts[conflict.id],
            (known.resolved && conflict.local.purged != true && conflict.server.purged != true) ||
             known.server.revision > conflict.server.revision { return }

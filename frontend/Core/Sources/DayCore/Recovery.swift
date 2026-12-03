@@ -106,7 +106,7 @@ extension SyncState {
               !pending.contains(where: { $0.record.id == item.local.id }) else { return false }
         if choice == .local {
             var record = replacement ?? item.local
-            guard record.id == item.local.id, record.kind == item.local.kind else { return false }
+            guard shown?.purged != true, record.purged != true, record.id == item.local.id, record.kind == item.local.kind else { return false }
             record.revision = shown?.revision ?? 0
             edit(record)
         }

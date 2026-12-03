@@ -20,6 +20,7 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
     public var profile: String? = nil
     public var recurrence: String? = nil
     public var appleCopyBaseline: String?
+    public var appleCopyRemoved: Bool?
     public var appleIdentity: String?
     public var appleContainer: String?
     public var appleObserved: String?

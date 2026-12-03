@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"strconv"
+	"time"
 )
 
 var (
@@ -132,7 +133,11 @@ func (s *service) scrubPurgePayloads(id string) error {
 }
 
 // purge requires a prior soft deletion and writes a redacted, sequenced tombstone.
-func (s *service) purge(id string, expected int64, history string) (res Result, err error) {
+func (s *service) purge(id string, expected int64, history string) (Result, error) {
+	return s.purgeBefore(id, expected, history, "", false)
+}
+
+func (s *service) purgeBefore(id string, expected int64, history, before string, completed bool) (res Result, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	err = s.transaction(func() error {
@@ -164,10 +169,29 @@ func (s *service) purge(id string, expected int64, history string) (res Result, 
 		if old.Revision != expected {
 			return errPurgeStale
 		}
-		if !old.Deleted {
+		if before != "" {
+			cutoff, e := time.Parse("2006-01-02", before)
+			if e != nil || cutoff.After(time.Now()) {
+				return errPurgeBlocked
+			}
+			stamp := old.Created
+			if !old.Deleted {
+				if !completed || old.Kind != "task" || !old.Done || old.Recurrence != "" || old.AppleIdentity != "" || old.AppleLink != "" || old.AppleBaseline != "" || old.AppleCopyBaseline != "" || old.AppleApproved || old.AppleIssue != "" {
+					return errPurgeBlocked
+				}
+				stamp = old.CompletedAt
+			}
+			if len(stamp) < 10 {
+				return errPurgeBlocked
+			}
+			date, e := time.Parse("2006-01-02", stamp[:10])
+			if e != nil || !date.Before(cutoff) {
+				return errPurgeBlocked
+			}
+		} else if !old.Deleted || completed {
 			return errPurgeBlocked
 		}
-		if id == "active-overview" {
+		if id == "active-overview" || (before != "" && old.Kind == "setting") {
 			return errPurgeBlocked
 		}
 		if referenced, err := s.hasCompletionHistory(id); err != nil {

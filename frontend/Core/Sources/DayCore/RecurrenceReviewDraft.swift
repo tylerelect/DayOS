@@ -182,6 +182,10 @@ public struct RecurrenceReviewDraft: Sendable {
             changes.append(series)
             let ids = Set(candidate.occurrences.map(\.id))
             for var item in records where item.id != seriesID && ["task", "event"].contains(item.kind) && (ids.contains(item.id) || item.parent == seriesID) {
+                // Historical completions and elapsed events remain part of progress history.
+                guard !item.deleted, !item.done else { continue }
+                if item.kind == "event", let end = PlannerDates.calendarInstant(item.end), end <= Date() { continue }
+                if item.kind == "event", item.end.isEmpty, let start = PlannerDates.calendarInstant(item.start), start < Date() { continue }
                 item.deleted = true; item.appleDeleteRequested = true; item.appleFutureEvents = nil
                 changes.append(item)
             }

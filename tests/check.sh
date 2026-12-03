@@ -17,6 +17,7 @@ node "$root/tests/recurrence_web_test.cjs"
 node "$root/tests/token_storage_test.cjs"
 node "$root/tests/theme_web_test.cjs"
 node "$root/tests/outbox_web_test.cjs"
+node "$root/tests/calendar_move_web_test.cjs"
 node "$root/tests/ocr_web_test.cjs"
 for f in "$root"/deploy/*.sh; do bash -n "$f"; done
 find "$root/frontend/Sources" -name '*.swift' -print0 | xargs -0 swiftc -frontend -parse

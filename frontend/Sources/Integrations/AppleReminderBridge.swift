@@ -158,7 +158,9 @@ import DayCore
         }
         var deleted = record
         deleted.deleted = true
-        deleted.appleDeleteRequested = nil
+        deleted.appleOriginalRemoved = true
+        // A separately linked copy still needs its own removal confirmation.
+        deleted.appleDeleteRequested = deleted.appleLink == nil ? nil : true
         deleted.appleIssue = nil
         deleted.appleObserved = nil
         deleted.appleResolution = nil
@@ -236,6 +238,7 @@ import DayCore
                         removed.appleApproved = nil
                         removed.appleLink = nil
                         removed.appleCopyBaseline = nil
+                        removed.appleCopyRemoved = true
                         try store.persistEdit(removed)
                     } catch { issues.append("Could not remove \(record.title) from Apple Reminders: \(error.localizedDescription)") }
                 }
@@ -356,7 +359,7 @@ struct MissingAppleRemindersView: View {
                                 }
                             }
                         } message: {
-                            Text("DayOS could not find this reminder in your available lists. Confirm only if you deleted it in Reminders.")
+                            Text("DayOS could not find this reminder in your available lists. Confirm only if you deleted it in Reminders. Any separately linked DayOS copy will also be removed when its integration syncs.")
                         }
                 }
             }

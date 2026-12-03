@@ -396,6 +396,9 @@ final class AppStore {
         try persistEdits([record])
     }
     func persistEdits(_ records: [Record]) throws {
+        guard !records.contains(where: { state.records[$0.id]?.purged == true || $0.purged == true }) else {
+            throw AppError(message: "This item was permanently removed.")
+        }
         var next = state
         for record in records { next.edit(record) }
         try commit(next)
@@ -506,9 +509,30 @@ final class AppStore {
             more = page.more
         }
     }
-    func purge(_ record: Record) async {
+    private(set) var pendingPurges: Set<String> = []
+    @ObservationIgnored private var purgeTickets: [String: UUID] = [:]
+    func schedulePurge(_ record: Record) { scheduleCleanup([record]) }
+    func scheduleCleanup(_ records: [Record], before: String? = nil, completed: Bool = false) {
+        let selected = records.filter { $0.purged != true && !pendingPurges.contains($0.id) && ($0.deleted || (completed && $0.kind == "task" && $0.done)) }
+        guard !selected.isEmpty else { return }
+        let ticket = UUID(), version = workspaceVersion
+        for record in selected { pendingPurges.insert(record.id); purgeTickets[record.id] = ticket }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard let self else { return }
+            for record in selected where self.purgeTickets[record.id] == ticket {
+                self.pendingPurges.remove(record.id); self.purgeTickets.removeValue(forKey: record.id)
+                guard self.workspaceVersion == version else { continue }
+                await self.purge(record, before: before, completed: completed)
+            }
+        }
+    }
+    func undoPurge(_ id: String) {
+        pendingPurges.remove(id); purgeTickets.removeValue(forKey: id)
+    }
+    func purge(_ record: Record, before: String? = nil, completed: Bool = false) async {
         guard !syncing, connected, state.recoveryRequired != true, let history = state.history,
-              state.records[record.id] == record, record.deleted, record.purged != true,
+              state.records[record.id] == record, (record.deleted || (completed && record.kind == "task" && record.done)), record.purged != true,
               !state.pending.contains(where: { $0.record.id == record.id }),
               !unresolved.contains(where: { $0.local.id == record.id || $0.server.id == record.id }),
               !state.recoveryQueue.contains(where: { $0.local.id == record.id }) else {
@@ -519,7 +543,7 @@ final class AppStore {
         syncing = true
         defer { syncing = false }
         do {
-            let result = try await client().purge(id: record.id, expected: record.revision, history: history)
+            let result = try await client().purge(id: record.id, expected: record.revision, history: history, before: before, completed: completed)
             guard workspace == workspaceVersion, let removed = result.record, removed.id == record.id,
                   removed.deleted, removed.purged == true else {
                 notice = "The workspace changed. Refresh before reviewing this item again."
@@ -536,6 +560,13 @@ final class AppStore {
         }
     }
 
+    func compactStorage() async {
+        guard !syncing, connected, state.pending.isEmpty, state.recoveryRequired != true, let history = state.history else { notice = "Sync before compacting storage."; return }
+        syncing = true; defer { syncing = false }
+        do { try await client().compact(history: history); notice = "Server database compacted. Local storage reuses freed space after sync." }
+        catch SyncTransportError.historyChanged { pauseAfterHistoryChange() }
+        catch { notice = "Could not compact server storage. Retry later." }
+    }
     func resolve(_ c: Conflict, choice: String) async {
         guard !syncing, state.recoveryRequired != true, let history = state.history else {
             notice = "Sync is unavailable. Check the connection or review workspace recovery."

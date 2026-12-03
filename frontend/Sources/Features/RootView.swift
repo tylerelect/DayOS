@@ -222,20 +222,24 @@ struct RecentlyDeletedView: View {
     let store: AppStore
     @State private var removing: Record?
     var body: some View {
-        List(store.state.allRecords.filter { $0.deleted && $0.purged != true }.sorted { $0.title < $1.title }) { record in
+        List(store.state.allRecords.filter { $0.purged != true && ($0.deleted || store.pendingPurges.contains($0.id)) }.sorted { $0.title < $1.title }) { record in
             HStack {
                 Text(record.title)
                 Spacer()
+                if store.pendingPurges.contains(record.id) {
+                    Button("Undo (5 seconds)") { store.undoPurge(record.id) }
+                } else {
                 Button("Restore") { var r = record; r.deleted = false; _ = store.edit(r) }
                 Button("Remove permanently…", role: .destructive) { removing = record }
                     .confirmationDialog("Permanently remove this item?", isPresented: Binding(
                         get: { removing?.id == record.id },
                         set: { if !$0 && removing?.id == record.id { removing = nil } }
                     ), titleVisibility: .visible, presenting: removing) { selected in
-                        Button("Remove permanently", role: .destructive) { Task { await store.purge(selected); removing = nil } }
+                        Button("Remove permanently", role: .destructive) { store.schedulePurge(selected); removing = nil }
                     } message: { _ in
-                        Text("Removes its content from the active workspace. Offline devices, Recovery, and backups may retain copies. Linked Apple items must be resolved first.")
+                        Text("Removes its content from the active workspace after a five-second Undo window. Offline devices, Recovery, and backups may retain copies. Linked Apple items must be resolved first.")
                     }
+                }
             }
         }
     }

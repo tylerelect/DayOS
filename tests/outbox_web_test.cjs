@@ -46,5 +46,15 @@ function fixture(storage=new Map()) {
  assert.equal(paged.journal().history,'h2','persist the checkpoint even if a later page fails');
  await paged.run('sync()');
  assert.equal(paged.renders(),2,'retry must display changes from the earlier page');
+ const purge=fixture();await purge.init();
+ purge.run(`const original={...newRecord('task','Private title','',''),revision:3};
+ const oldConflict={id:'old',local:original,server:original,resolved:true};
+ const tombstone={id:original.id,kind:'task',title:'',deleted:true,purged:true,revision:4};
+ applyRecord(original);applyConflict(oldConflict);applyRecord(tombstone);
+ applyConflict({...oldConflict,local:{...tombstone,revision:3},server:{...tombstone,revision:3}});
+ applyConflict(oldConflict);applyRecord(original);`);
+ assert.equal(purge.run("conflicts.get('old').local.title"),'');
+ assert.equal(purge.run('records.get(original.id).purged'),true);
+ assert.equal(await purge.run('mutate(original)'),false);
  console.log('PASS: journal before send, competing tab, reload, lost response, stable replay, stale history, rejection, storage failures, interrupted paging');
 })().catch(e=>{console.error(e);process.exit(1);});

@@ -1,26 +1,13 @@
-# DayOS 3 — implementation handoff
+# Current implementation status
 
-Source update: native Home counted plan menu, recurrence review and deletion, Apple destination selection, settings and sync indicators, Mac analysis server lifecycle and client UI, web UI refresh, and Codex Maestro instructions. The embedded website ships in `backend/web/` and requires rebuilding the Go service to update. Native apps must be rebuilt separately.
+See [FINAL_AUDIT.md](FINAL_AUDIT.md) for the requirement-by-requirement source and test audit, [CURRENT_HANDOFF.md](CURRENT_HANDOFF.md) for outstanding decisions, and [MAESTRO_TESTING.md](MAESTRO_TESTING.md) for native acceptance. Historical UI and Apple-sync handoff notes have been superseded by the current source.
 
-## Verification status
 
-- JavaScript syntax checked with `node --check` on `backend/web/app.js` and `backend/web/recurrence.js`.
-- Swift sources parsed with `swiftc -frontend -parse`; this is not an Xcode build or type check.
-- Changed Go files parsed/formatted by `gofmt`.
-- No automated tests or native builds executed, following the user's earlier instructions. No production changes or Git operations.
-- Maestro flows are starter templates, not validated against an actual simulator. Browser interaction, Go compilation/tests, Xcode builds and Apple integration verification remain outstanding.
+## Retention and Linux editing revision
 
-## Behavior and boundaries
+- Recurrence removal preserves completed occurrences and elapsed calendar events by default. Only the series and unfinished/upcoming records are selected for removal.
+- Recently Deleted offers five-second Undo before a purge request. Closing the client before the delay expires cancels the local intent. Bulk cleanup has the same delay; stale revisions, unsynced edits and linked-item restrictions can block removal. The server retains minimal tombstones and history checkpoints. Backups and unsynchronized devices may still contain copies.
+- Settings → Storage cleanup: choose a cutoff (creation date for deleted records). Completed-task history is optional and off by default; it uses completion date, skips active repeating templates and linked Apple items. Explicit server compaction runs SQLite VACUUM/checkpoint, potentially requiring extra free space and temporarily blocking sync. Synced phone caches replace content with tombstones; physical SwiftData file shrinkage is not guaranteed.
+- Linux adds native GTK record editing, task completion, scheduling, project/priority controls, Apple destination fields, soft deletion/restoration, delayed purge, conflict choices, private durable journal, recovery archive and storage settings. Existing Luna appearance is retained. Full Linux feature parity and Cargo/GTK runtime verification remain outstanding. Apple actions still require an authorized Apple device.
 
-- Remote Mac analysis uses the existing local MLX path with explicit Mac approval. No paid AI service is introduced. Cancellation prevents stale publication, but does not terminate underlying MLX computation. A lease lapse becomes a failed request; retry is explicit. Expiration is evaluated by status/analysis commands rather than an independent daemon.
-- Deletion removes DayOS records and approved, linked DayOS-owned Apple copies when the authorized integration syncs; original unrelated/imported Apple items are not deleted. Existing linked copies keep their destination to avoid duplicates.
-- Browser multi-record recurrence changes are saved together in a remembered browser's durable journal; individual server mutations are revision-checked, not one server-wide transaction. A remembered session is required for that operation. Browser Apple controls do not grant device EventKit permissions.
-- Private pairing plist, local env, generated builds and personal metadata are excluded. Preserve your existing private files when applying the source. If you use the local pairing plist, regenerate the Xcode project in your own checkout to include it as appropriate.
-
-See `MAESTRO_TESTING.md`, `docs/API.md` and `docs/INTEGRATIONS.md`.
-
-## Follow-up UI consistency revision
-
-- Native and browser recurrence review now use labeled repeat choices and separate activity, schedule, Apple integration, decision and evidence controls. Unknown/low-confidence schedules remain unconfirmed rather than displaying a blank raw rule field. Existing custom rules are preserved.
-- Existing series dates are retained and can be explicitly edited; native screens also use localized timestamps, clearer navigation labels and fewer empty Home sections.
-- Follow-up static checks: JavaScript syntax and Swift source parsing passed. Shared core compilation was reported during the revision; Xcode type checking, simulator/device UI checks and automated test suites remain outstanding. This is a targeted consistency pass, not a verified audit of every screen.
+Verification for this revision: 66 portable Swift tests passed, Go tests and vet passed in a temporary Go 1.23 compatibility copy (delivery still requires Go 1.27.4), Node syntax/regressions and Linux asset checks passed. Xcode, Maestro, Rust/Cargo compilation, Playwright and real provider acceptance were not run. Do not treat source-level Linux implementation as verified full parity.

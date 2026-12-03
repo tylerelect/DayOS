@@ -76,7 +76,7 @@ struct RecordEditor: View {
                             Text("This and future occurrences").tag(true)
                         }
                         if futureAppleEvents {
-                            Text("An authorized Apple device will apply these changes to this occurrence and later occurrences in the original series.")
+                            Text("An authorized Apple device will apply these changes to this occurrence and later occurrences in the original series, including dates beyond DayOS’s two-year import window.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }

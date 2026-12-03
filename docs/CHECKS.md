@@ -58,3 +58,17 @@ For native UI changes follow [MAESTRO_TESTING.md](../MAESTRO_TESTING.md), includ
 ## Original Apple item reconciliation
 
 Use synthetic Calendar events and Reminders on an authorized Apple test device. Edit one side, then change both sides and verify the conflict choice checks the latest Apple revision of the content. Try an individual occurrence, a moved all-day event, a read-only calendar and an unavailable list. Verify that a temporarily missing item stays in DayOS and can be removed only by confirming it individually. Confirm that an ordinary DayOS tombstone and an ignored suggestion do not cause Apple deletion.
+
+### Calendar movement and permanent removal regression checks
+
+`tests/calendar_move_web_test.cjs` exercises scheduled-task drop proposals, deadline preservation, duration and stale/queued/purged rejection without a browser. `tests/planner_ui_smoke.py` exercises actual browser drag and cancel when Playwright is available. `backend/purge_test.go` verifies tombstone redaction, rejection of stale mutations and copy-removal acknowledgments. `SyncTests` and `outbox_web_test.cjs` cover stale conflict/record replay. Run `./all_test` on a supported development host and use synthetic Apple items for provider acceptance.
+
+
+## Retention and Linux editing revision
+
+- Recurrence removal preserves completed occurrences and elapsed calendar events by default. Only the series and unfinished/upcoming records are selected for removal.
+- Recently Deleted offers five-second Undo before a purge request. Closing the client before the delay expires cancels the local intent. Bulk cleanup has the same delay; stale revisions, unsynced edits and linked-item restrictions can block removal. The server retains minimal tombstones and history checkpoints. Backups and unsynchronized devices may still contain copies.
+- Settings → Storage cleanup: choose a cutoff (creation date for deleted records). Completed-task history is optional and off by default; it uses completion date, skips active repeating templates and linked Apple items. Explicit server compaction runs SQLite VACUUM/checkpoint, potentially requiring extra free space and temporarily blocking sync. Synced phone caches replace content with tombstones; physical SwiftData file shrinkage is not guaranteed.
+- Linux adds native GTK record editing, task completion, scheduling, project/priority controls, Apple destination fields, soft deletion/restoration, delayed purge, conflict choices, private durable journal, recovery archive and storage settings. Existing Luna appearance is retained. Full Linux feature parity and Cargo/GTK runtime verification remain outstanding. Apple actions still require an authorized Apple device.
+
+Synthetic acceptance: confirm a trash purge then tap Undo within five seconds, confirm a second purge and wait, verify stale revisions and linked items are rejected, test cutoff selection and opt-in completion retention, test offline/restart/retry and conflict/recovery in Linux with Cargo on Ubuntu. Do not use real Apple records.

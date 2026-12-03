@@ -5,7 +5,7 @@ See [self-hosting](SELF-HOSTING.md) for deployment and pairing. Commands assume 
 
 ### Google/Outlook calendars
 
-Add the accounts to Apple Calendar and grant DayOS full Calendar access. Calendar import is on by default and reads the last 21 days and next two years. Enable **Sync edits and confirmed deletions to original calendar events** on one Apple device to write to accessible, writable calendars. DayOS syncs the title, notes, dates and all-day status of the matched occurrence. The editor defaults to **This occurrence**. For a linked repeat event, choose **This and future occurrences** to apply the edit from that occurrence forward. DayOS checks future imported occurrences for known changes or conflicts before writing. Changes made from the website reach Apple when the authorized device receives them through DayOS sync.
+Add the accounts to Apple Calendar and grant DayOS full Calendar access. Calendar import is on by default and reads the last 21 days and next two years. Enable **Sync edits and confirmed deletions to original calendar events** on one Apple device to write to accessible, writable calendars. DayOS syncs the title, notes, dates and all-day status of the matched occurrence. The editor defaults to **This occurrence**. For a linked repeat event, choose **This and future occurrences** to apply the edit from that occurrence forward. DayOS checks future imported occurrences for known changes or conflicts before writing. The editor warns that Apple can modify future occurrences beyond the two-year import window. Oversized original event text is left unchanged rather than reconciled against truncated data. Changes made from the website reach Apple when the authorized device receives them through DayOS sync.
 
 To create a separate copy, enable Calendar copy writing, create exactly one writable calendar named **DayOS**, and approve the copy in the record or series editor. Existing copies with a divergent Apple edit stop and report an issue. Calendar refresh runs about every five minutes while the app is active.
 
@@ -123,3 +123,13 @@ The writer checks approximately every five seconds while active, and during perm
 ## Optional browser image recognition
 
 See [UI_OCR_RELEASE.md](../UI_OCR_RELEASE.md). Native Vision/VisionKit capture stays local until the user approves the transcript. Browser OCR requires a separately prepared, pinned same-origin Tesseract.js asset bundle; paste Live Text works without it.
+
+**Removal and Trash:** Explicitly confirming a missing original acknowledges the user-reported Apple removal. The confirmation also discloses removal of any separately linked DayOS copy. Successful copy removal clears its link and fingerprint through the explicit `appleCopyRemoved` acknowledgment. Permanent removal remains blocked while linked Apple removal is unacknowledged; absence alone never authorizes deletion. Real EventKit/provider verification is still required.
+
+
+## Retention and Linux editing revision
+
+- Recurrence removal preserves completed occurrences and elapsed calendar events by default. Only the series and unfinished/upcoming records are selected for removal.
+- Recently Deleted offers five-second Undo before a purge request. Closing the client before the delay expires cancels the local intent. Bulk cleanup has the same delay; stale revisions, unsynced edits and linked-item restrictions can block removal. The server retains minimal tombstones and history checkpoints. Backups and unsynchronized devices may still contain copies.
+- Settings → Storage cleanup: choose a cutoff (creation date for deleted records). Completed-task history is optional and off by default; it uses completion date, skips active repeating templates and linked Apple items. Explicit server compaction runs SQLite VACUUM/checkpoint, potentially requiring extra free space and temporarily blocking sync. Synced phone caches replace content with tombstones; physical SwiftData file shrinkage is not guaranteed.
+- Linux adds native GTK record editing, task completion, scheduling, project/priority controls, Apple destination fields, soft deletion/restoration, delayed purge, conflict choices, private durable journal, recovery archive and storage settings. Existing Luna appearance is retained. Full Linux feature parity and Cargo/GTK runtime verification remain outstanding. Apple actions still require an authorized Apple device.

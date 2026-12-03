@@ -29,6 +29,9 @@ struct RecoveryView: View {
                         let server = store.state.records[item.local.id]
                         VStack(alignment: .leading, spacing: 8) {
                             comparison(item, server: server)
+                            if server?.purged == true {
+                                Text("Permanently removed on the server. This version cannot be restored.").foregroundStyle(.secondary)
+                            } else {
                             Button(item.rejection == nil ? "Submit this device’s version" : "Edit and resubmit") {
                                 if item.rejection == nil {
                                     store.chooseRecovery(item, choice: .local, shown: server)
@@ -37,6 +40,7 @@ struct RecoveryView: View {
                                 }
                             }
                             .buttonStyle(.borderless)
+                            }
                             Button("Keep current server version") {
                                 store.chooseRecovery(item, choice: .server, shown: server)
                             }

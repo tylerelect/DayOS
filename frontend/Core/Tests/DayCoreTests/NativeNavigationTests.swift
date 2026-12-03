@@ -100,6 +100,18 @@ struct NativeNavigationTests {
         #expect(removed.deleted && removed.appleDeleteRequested == true)
     }
 
+    @Test func deletingSeriesPreservesCompletedAndPastOccurrences() throws {
+        let nav = NativeNavigation(), c = try candidate()
+        let past = Record(id: c.occurrences[0].id, kind: "event", title: "Past", start: "2000-01-01T09:00:00Z", end: "2000-01-01T10:00:00Z")
+        let completed = Record(id: c.occurrences[1].id, kind: "task", title: "Completed", done: true)
+        let future = Record(id: c.occurrences[2].id, kind: "event", title: "Future", start: Date().addingTimeInterval(86400).ISO8601Format(), end: Date().addingTimeInterval(90000).ISO8601Format())
+        open(nav, c, records: [past, completed, future]); nav.choose(.deleted)
+        var saved: [Record] = []
+        nav.saveReview(workspaceVersion: workspace, recoveryRequired: false) { saved = $0 }
+        #expect(!saved.contains { $0.id == past.id || $0.id == completed.id })
+        #expect(saved.contains { $0.id == future.id && $0.deleted })
+    }
+
     @Test func invalidSeriesDraftDoesNotQueueRecords() throws {
         let nav = NativeNavigation(), c = try candidate()
         open(nav, c); nav.chooseCategory(.task); nav.editSeries(title: String(repeating: "x", count: 1001))

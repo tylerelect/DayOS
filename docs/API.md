@@ -11,6 +11,7 @@ Use HTTPS, validate the server certificate, reject redirects and send `Authoriza
 | GET `/health` | none | `{"status":"ok"}` |
 | GET `/api/sync/changes?after=0` | nonnegative cursor | Page: `history`, `cursor`, `changes`, `more`, optional `reset` |
 | POST `/api/sync/mutations` | `id`, `base`, `record` | `history` and either `record` or `conflict` (HTTP 200 also for domain conflict) |
+| POST `/api/sync/purge` | `id`, `expected` (deleted record revision), history header | Redacted tombstone and current `history`; repeated matching requests are idempotent |
 | POST `/api/sync/conflicts/resolve` | `id`, `choice`, `expected` | `history` and optional `record` and `conflict` |
 | POST `/api/ticktick/refresh` | none | Current status; queues a bounded, rate-limited refresh if configured |
 | GET `/api/ticktick/status` | none | `enabled`, `running`, `lastSuccess`, `message`, `publishEnabled` |
@@ -18,7 +19,7 @@ Use HTTPS, validate the server certificate, reject redirects and send `Authoriza
 | POST `/api/ticktick/publish` | `id`, `revision`, `project`; header `DayOS-History` | `status` is `published`, `denied`, or `uncertain` |
 | GET `/`, `/app.js`, `/style.css` | none | Embedded web assets |
 
-HTTP 401 = authentication failure; 400 = malformed or invalid request; 409 = reused mutation ID with a different payload; 404 = missing conflict or route; 412 = checkpoint is outside the current database history; 428 = missing write checkpoint or legacy sync route; 500 = server/database error. A stale revision is a domain conflict returned in the successful response, not an HTTP 409. Read the response body.
+HTTP 401 = authentication failure; 400 = malformed or invalid request; 409 = reused mutation ID with a different payload, permanently removed record, or blocked/stale purge; 404 = missing conflict or route; 412 = checkpoint is outside the current database history; 428 = missing write checkpoint or legacy sync route; 500 = server/database error. A stale revision is a domain conflict returned in the successful response, not an HTTP 409. Read the response body.
 
 ## Record and mutation example
 
@@ -28,7 +29,7 @@ Original Calendar scope uses optional `appleRecurringEvent` and a one-shot `appl
 
 Tasks may carry `priority`: `none`, `low`, `medium`, or `high`. Older clients can omit it; the server preserves the existing value. Updated clients send `none` explicitly to clear a priority.
 
-Original Apple record metadata uses optional `appleIdentity`, `appleContainer` and `appleBaseline` fields. `appleCopyBaseline` tracks an acknowledged Calendar copy. `appleObserved` pins the Apple side of a reconciliation conflict and `appleIssue` describes it. A client can submit `appleResolution` as `apple` or `dayos` with the same observed digest. The native writer checks current Apple content again. A tombstone requests Apple removal only when `appleDeleteRequested` is true. `appleRecurringReminder` reports whether Apple classified an original reminder as repeating. When it repeats, `appleDeleteSeries` records separate whole-series authorization. `appleOriginalRemoved` records confirmed removal so retry can proceed to a linked copy without resubmitting the original removal. Restoring a record clears deletion authorization and acknowledgment. The Go service stores metadata and never accesses EventKit.
+Original Apple record metadata uses optional `appleIdentity`, `appleContainer` and `appleBaseline` fields. `appleCopyBaseline` tracks an acknowledged Apple copy. `appleCopyRemoved: true` is the explicit successful-removal acknowledgment; it must accompany a deleted record with no Apple link, copy baseline, copy approval or outstanding removal request. The server clears the old copy baseline only on this acknowledgment. `appleObserved` pins the Apple side of a reconciliation conflict and `appleIssue` describes it. A client can submit `appleResolution` as `apple` or `dayos` with the same observed digest. The native writer checks current Apple content again. A tombstone requests Apple removal only when `appleDeleteRequested` is true. `appleRecurringReminder` reports whether Apple classified an original reminder as repeating. When it repeats, `appleDeleteSeries` records separate whole-series authorization. `appleOriginalRemoved` records confirmed removal so retry can proceed to a linked copy without resubmitting the original removal. Restoring a record clears deletion authorization and acknowledgment. The Go service stores metadata and never accesses EventKit.
 
 ```json
 {
@@ -55,13 +56,27 @@ On HTTP 412 or `reset:true`, stop syncing. Preserve the cache, conflicts and pen
 
 Native and browser clients place mutations that receive HTTP 400 or 409 in Recovery and continue syncing unrelated records. They preserve the original request and submit corrections with fresh operation IDs after review. Timeouts, authentication failures, and temporary server errors leave pending writes intact.
 
-The API serves the latest records and conflicts, with no historical record feed. Mutation receipts and history checkpoints are append-only. There is no batch upload endpoint.
+The API serves the latest records and conflicts, with no historical record feed. Mutation receipts and history checkpoints are retained; permanent removal redacts affected receipt payloads and resolved conflicts without erasing their sequence history. There is no batch upload endpoint.
 
 ## Storage
 
-`/var/lib/dayos/dayos.db` contains tables `records`, `conflicts`, `receipts`, `sequence`, `sync_history`, and `tick_shadow`, and `tick_publish`. Schema creation happens in `openDB`. Server sequence numbers power `changes`. SQLite operations use parameter binding; WAL and FULL synchronous commits protect acknowledged writes. Preserve this protocol when introducing migrations; don't drop or reinitialize existing user data. Device cache is private SwiftData with no CloudKit; the browser holds its replica in memory and can persist queued edits and recovery evidence for a remembered HTTPS session. See [architecture](ARCHITECTURE.md) for client functions and [operations](OPERATIONS.md) for safe restore.
+`/var/lib/dayos/dayos.db` contains tables `records`, `conflicts`, `receipts`, `sequence`, `sync_history`, and `tick_shadow`, `tick_publish`, and `purged_ids`. Schema creation happens in `openDB`. Server sequence numbers power `changes`. SQLite operations use parameter binding; WAL and FULL synchronous commits protect acknowledged writes. Preserve this protocol when introducing migrations; don't drop or reinitialize existing user data. Device cache is private SwiftData with no CloudKit; the browser holds its replica in memory and can persist queued edits and recovery evidence for a remembered HTTPS session. See [architecture](ARCHITECTURE.md) for client functions and [operations](OPERATIONS.md) for safe restore.
 
 
 ## Mac analysis request lifecycle
 
 `POST /api/mac-analysis` requires the normal Bearer device token and `DayOS-History` checkpoint. Commands: `status`, `heartbeat` (`worker`, `capability`: ready/unavailable/disabled, `busy`), `claim` (`id`, `worker`), `cancel` (`id`), `retry` (`id`, `attempt`: caller-generated new mlx-request ID), `fail`/`complete` (`id`, `worker`, `attempt`, `error` or `records`). Responses contain `workers` and optional `record`. The worker availability map is in memory and cleared on server restart. Request history is durable in existing setting records. New queued requests use the regular mutation/outbox API with empty body, model MLX, `mlx-request-` ID; the backend owns subsequent transitions. Completion atomically publishes overview, provenance and supported suggestions; active overview selection is only updated if its revision still matches the claim. No automated task or external-service writes. Older clients may read these records but cannot update lifecycle state through generic mutations; update server and native clients together. A lease lapse marks the job failed; retry is explicit. The worker executes only after approval on Mac. Cancellation prevents publication, but does not forcibly stop the underlying MLX HTTP computation.
+
+## Permanent removal
+
+`POST /api/sync/purge` requires a current history checkpoint and the revision of an already-deleted record. The server keeps a redacted tombstone and ID ledger, removes affected resolved-conflict and receipt content, and rejects later mutations that would restore the ID. It refuses unresolved linked conflicts, active records, the active-overview pointer, unacknowledged Apple removal, and records referenced by recurring-reminder completion history. The browser and native clients do not offer restoration of a purged ID; rejected offline drafts can remain in Recovery. This is active-workspace redaction, not secure erasure of database pages, backups or disconnected devices.
+
+
+## Retention and Linux editing revision
+
+- Recurrence removal preserves completed occurrences and elapsed calendar events by default. Only the series and unfinished/upcoming records are selected for removal.
+- Recently Deleted offers five-second Undo before a purge request. Closing the client before the delay expires cancels the local intent. Bulk cleanup has the same delay; stale revisions, unsynced edits and linked-item restrictions can block removal. The server retains minimal tombstones and history checkpoints. Backups and unsynchronized devices may still contain copies.
+- Settings → Storage cleanup: choose a cutoff (creation date for deleted records). Completed-task history is optional and off by default; it uses completion date, skips active repeating templates and linked Apple items. Explicit server compaction runs SQLite VACUUM/checkpoint, potentially requiring extra free space and temporarily blocking sync. Synced phone caches replace content with tombstones; physical SwiftData file shrinkage is not guaranteed.
+- Linux adds native GTK record editing, task completion, scheduling, project/priority controls, Apple destination fields, soft deletion/restoration, delayed purge, conflict choices, private durable journal, recovery archive and storage settings. Existing Luna appearance is retained. Full Linux feature parity and Cargo/GTK runtime verification remain outstanding. Apple actions still require an authorized Apple device.
+
+`POST /api/sync/purge` additionally accepts `before` (`YYYY-MM-DD`) and `completed` (boolean). With a cutoff, the server revalidates age, revision, and eligibility; active completed tasks are eligible only when explicitly opted in and not recurring or Apple-linked. `POST /api/sync/compact` with `{"confirm":true}` and `DayOS-History` compacts the active server database and returns `history`; no sync markers are pruned.
