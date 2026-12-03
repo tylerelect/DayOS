@@ -4,12 +4,9 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")" && pwd)
 cd "$root"
 "$root/test"
-if command -v swift >/dev/null 2>&1; then
-    bash tests/check.sh
-else
-    echo 'SKIP portable Go/Swift suite: Swift toolchain unavailable (Go build already checked).'
-fi
+bash tests/check.sh
 python3 tests/test_background_runner.py
+python3 tests/test_browser_driver.py
 python3 frontend/linux/tests/check_assets.py
 
 if [[ $(uname -s) == Darwin ]]; then bash tests/native_cache_smoke.sh; fi
@@ -24,15 +21,15 @@ fi
 
 python=${DAYOS_TEST_PYTHON:-python3}
 if "$python" -c 'import playwright.sync_api' >/dev/null 2>&1; then
-    if [[ -z ${CHROMIUM:-} && -x '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' ]]; then
-        export CHROMIUM='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-    fi
-    if [[ -n ${CHROMIUM:-} || -x /usr/bin/chromium ]]; then
+    if browser=$("$python" tests/browser_driver.py); then
+        echo "Browser tests: $browser"
         "$python" tests/browser_smoke.py
         "$python" tests/planner_ui_smoke.py
         "$python" tests/theme_csp_smoke.py
+    elif [[ -n ${CHROMIUM:-} ]]; then
+        echo 'Invalid CHROMIUM configuration.' >&2; exit 1
     else
-        echo 'SKIP browser tests: set CHROMIUM to a local browser executable.'
+        echo 'SKIP browser tests: python -m playwright install chromium or set CHROMIUM.'
     fi
 else
     echo 'SKIP browser tests: install Playwright or set DAYOS_TEST_PYTHON.'

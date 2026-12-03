@@ -2,17 +2,18 @@
 """Offline DOM interaction test using a synthetic revisioned server; real TLS is tested separately."""
 import contextlib, pathlib, re, os
 from playwright.sync_api import sync_playwright, expect
+from browser_driver import launch_browser
 ROOT=pathlib.Path(__file__).resolve().parents[1]/'backend'/'web'
 html=re.sub(r'<script[^>]*>.*?</script>|<link[^>]*>', '', (ROOT/'index.html').read_text())
 with sync_playwright() as p, contextlib.ExitStack() as cleanup:
-    browser=p.chromium.launch(executable_path=os.environ.get('CHROMIUM'),headless=True,args=['--no-sandbox'])
+    browser=launch_browser(p)
     cleanup.callback(browser.close)
     page=browser.new_page(viewport={'width':390,'height':844}); errors=[]; confirmations=[]
     page.on('pageerror',lambda e: errors.append(str(e))); page.on('dialog',lambda d: (confirmations.append(d.message),d.accept()))
     page.route('https://fixture.test/**', lambda route: route.fulfill(body=html, content_type='text/html'))
     page.goto('https://fixture.test/'); page.add_style_tag(content=(ROOT/'style.css').read_text())
     page.evaluate('''() => {
-      let seq=0, ids=0; const rows=new Map(), changes=[];window.fixturePurgeConflict=false;
+      let seq=0, ids=0; const rows=new Map(), changes=[];window.fixturePurgeConflict=false;window.fixturePurgeCalls=0;
       if(!crypto.randomUUID) Object.defineProperty(crypto,'randomUUID',{value:()=>`test-${++ids}`});
       const today=new Date(), a=new Date(today); a.setHours(10,0,0,0);const b=new Date(+a+3600000);
       const record=(id,kind,title,extra={})=>({id,kind,title,body:'',project:'',due:'',start:'',end:'',done:false,deleted:false,source:'Synthetic',model:'',created:new Date().toISOString(),revision:0,...extra});
@@ -23,7 +24,7 @@ with sync_playwright() as p, contextlib.ExitStack() as cleanup:
       save(record('meeting','event','Meeting',{start:new Date(+a+1800000).toISOString(),end:new Date(+b+1800000).toISOString()}));
       save(record('subject','subject','Computer science'));
       for(let i=1;i<=3;i++){const start=new Date(a);start.setDate(start.getDate()-7*i);save(record('weekly-'+i,'event','Weekly workout',{start:start.toISOString(),end:new Date(+start+3600000).toISOString()}));}
-      window.fixtureSave=save; window.fixtureRows=rows; window.fixtureRecord=record; window.fetch=async(url,opts)=>{let result;if(url.includes('changes?after=')){const after=Number(url.split('after=')[1]);result={history:'fixture',cursor:seq,changes:changes.filter(c=>c.record.revision>after),more:false};}else if(url.endsWith('mutations')){const m=JSON.parse(opts.body);if((rows.get(m.record.id)?.revision||0)!==m.base)throw Error('Unexpected stale fixture write');result={history:'fixture',record:save(m.record)};}else if(url.endsWith('purge')){const m=JSON.parse(opts.body),current=rows.get(m.id);if(window.fixturePurgeConflict||current?.revision!==m.expected)return {ok:false,status:409};const purged={...current,revision:++seq,purged:true};rows.set(m.id,purged);changes.push({record:purged});result={history:'fixture',record:purged};}else throw Error(url);return {ok:true,status:200,json:async()=>result};};
+      window.fixtureSave=save; window.fixtureRows=rows; window.fixtureRecord=record; window.fetch=async(url,opts)=>{let result;if(url.includes('changes?after=')){const after=Number(url.split('after=')[1]);result={history:'fixture',cursor:seq,changes:changes.filter(c=>c.record.revision>after),more:false};}else if(url.endsWith('mutations')){const m=JSON.parse(opts.body);if((rows.get(m.record.id)?.revision||0)!==m.base)throw Error('Unexpected stale fixture write');result={history:'fixture',record:save(m.record)};}else if(url.endsWith('purge')){window.fixturePurgeCalls++;const m=JSON.parse(opts.body),current=rows.get(m.id);if(window.fixturePurgeConflict||current?.revision!==m.expected)return {ok:false,status:409};const purged={...current,revision:++seq,purged:true};rows.set(m.id,purged);changes.push({record:purged});result={history:'fixture',record:purged};}else throw Error(url);return {ok:true,status:200,json:async()=>result};};
     }''')
     page.add_script_tag(content=(ROOT/'recurrence.js').read_text());page.add_script_tag(content=(ROOT/'ocr.js').read_text());page.add_script_tag(content=(ROOT/'app.js').read_text());page.locator('#token').fill('fixture');page.locator('#connect').click()
     expect(page.locator('#workspace')).to_be_visible();expect(page.get_by_role('heading',name='Did you finish Finish homework?')).to_be_visible();expect(page.locator('.heatmap span')).to_have_count(84)
@@ -135,6 +136,11 @@ with sync_playwright() as p, contextlib.ExitStack() as cleanup:
     series_issue.get_by_role('button',name='Keep DayOS version',exact=True).click()
     page.wait_for_function("() => fixtureRows.get('series-apple-issue').appleDeleteSeries === true")
     assert any(message=='Delete the entire Apple Reminders series?' for message in confirmations)
+    # An authorized Apple worker, not the browser, acknowledges resolved issues.
+    page.evaluate("""() => {for(const id of ['apple-issue','deleted-apple-issue','series-apple-issue']) {
+        const r=fixtureRows.get(id);fixtureSave({...r,appleIssue:'',appleObserved:'',appleResolution:'',appleDeleteRequested:false});
+    }}""")
+    expect(page.get_by_text('No unresolved conflicts.',exact=True)).to_be_visible(timeout=5000)
     page.get_by_role('button',name='Home',exact=True).click()
     for width,height in [(1920,1080),(3840,2160),(390,844)]:
         page.set_viewport_size({'width':width,'height':height})
@@ -168,7 +174,7 @@ with sync_playwright() as p, contextlib.ExitStack() as cleanup:
     page.locator('.calendar-toolbar').get_by_role('button',name='3 days',exact=True).click();days=page.locator('.timeline-day');all_day_start=page.evaluate("fixtureRows.get('all-day-fixture').start");all_day_end=page.evaluate("fixtureRows.get('all-day-fixture').end");page.locator('.all-day-chip').filter(has_text='All-day fixture').drag_to(days.nth(1).locator('.all-day-row'));event=page.locator('#task-dialog');expect(event.get_by_text('Proposed move.',exact=False)).to_be_visible();proposed=page.evaluate("[document.querySelector('#task-dialog input[type=date]').value, fixtureRows.get('all-day-fixture').start, fixtureRows.get('all-day-fixture').end]");assert proposed[0] != all_day_start and proposed[1:] == [all_day_start,all_day_end];event.get_by_role('button',name='Cancel',exact=True).click();expect(event).to_be_hidden()
     timed_before=page.evaluate("[fixtureRows.get('meeting').start,fixtureRows.get('meeting').end]");page.locator('.timeline-block').filter(has_text='Meeting').drag_to(days.nth(1).locator('.timeline-lane'));event=page.locator('#task-dialog');expect(event.get_by_text('Proposed move.',exact=False)).to_be_visible();proposed_timed=page.evaluate("[document.querySelector('#task-dialog input[type=datetime-local]').value, fixtureRows.get('meeting').start, fixtureRows.get('meeting').end]");assert proposed_timed[0].split('T')[0] != timed_before[0][:10] and proposed_timed[1:] == timed_before;event.get_by_role('button',name='Cancel',exact=True).click();expect(event).to_be_hidden();page.locator('.calendar-toolbar').get_by_role('button',name='Day',exact=True).click()
     page.locator('.all-day-chip').filter(has_text='All-day fixture').click();event=page.locator('#task-dialog');expect(event.get_by_label('All day',exact=True)).to_be_checked();event.get_by_label('Title',exact=True).fill('Updated all-day event');event.get_by_role('button',name='Save',exact=True).click();expect(event).to_be_hidden();expect(page.locator('.all-day-chip').filter(has_text='Updated all-day event')).to_have_count(1);assert page.evaluate("fixtureRows.get('all-day-fixture').calendarOverride") is True
-    page.locator('.timeline-block').filter(has_text='Recurring Apple fixture').click();event=page.locator('#task-dialog');scope=event.get_by_label('This and future Apple occurrences',exact=True);expect(scope).not_to_be_checked();expect(event.get_by_text('Apple Calendar applies the edit from this occurrence forward.',exact=False)).to_be_visible();scope.check();event.get_by_role('button',name='Save',exact=True).click();expect(event).to_be_hidden();assert page.evaluate("fixtureRows.get('apple-recurring').appleFutureEvents") is True;apple_dates=page.evaluate("[fixtureRows.get('apple-recurring').start,fixtureRows.get('apple-recurring').end]");assert apple_dates[0].endswith(":32.000Z") and apple_dates[1].endswith(":47.000Z")
+    page.locator('.timeline-block').filter(has_text='Recurring Apple fixture').click();event=page.locator('#task-dialog');scope=event.get_by_label('This and future Apple occurrences',exact=True);expect(scope).not_to_be_checked();expect(event.get_by_text('Apple Calendar applies the edit from this occurrence forward',exact=False)).to_be_visible();scope.check();event.get_by_role('button',name='Save',exact=True).click();expect(event).to_be_hidden();assert page.evaluate("fixtureRows.get('apple-recurring').appleFutureEvents") is True;apple_dates=page.evaluate("[fixtureRows.get('apple-recurring').start,fixtureRows.get('apple-recurring').end]");assert apple_dates[0].endswith(":32.000Z") and apple_dates[1].endswith(":47.000Z")
     page.locator('.timeline-block').filter(has_text='Recurring Apple fixture').click();event=page.locator('#task-dialog');expect(event.get_by_label('This and future Apple occurrences',exact=True)).not_to_be_checked();event.get_by_role('button',name='Save',exact=True).click();assert page.evaluate("fixtureRows.get('apple-recurring').appleFutureEvents") is False;assert page.evaluate("[fixtureRows.get('apple-recurring').start,fixtureRows.get('apple-recurring').end]") == apple_dates
     page.locator('.timeline-block').filter(has_text='Meeting').click();expect(event.get_by_role('heading',name='Edit event')).to_be_visible();event.get_by_label('Title',exact=True).fill('Edited meeting');event.get_by_role('button',name='Save',exact=True).click();expect(event).to_be_hidden();expect(page.locator('.timeline-block').filter(has_text='Edited meeting')).to_have_count(1)
     page.get_by_role('button',name='New event',exact=True).click();event.get_by_label('Title',exact=True).fill('New calendar event');category=event.locator('#event-category');expect(category.locator('option')).to_have_count(4);expect(category).to_have_value('');category.select_option('School');event.get_by_role('button',name='Save',exact=True).click();expect(event).to_be_hidden();expect(page.locator('.timeline-block').filter(has_text='New calendar event')).to_have_count(1);assert page.evaluate("[...fixtureRows.values()].find(r=>r.title==='New calendar event').profile")=='School'
@@ -183,6 +189,19 @@ with sync_playwright() as p, contextlib.ExitStack() as cleanup:
     page.locator('.timeline-block').filter(has_text='Drag task fixture').drag_to(page.locator('.timeline-day').nth(1).locator('.timeline-lane'))
     task=page.locator('#task-dialog');expect(task.get_by_text('Proposed move.',exact=False)).to_be_visible();expect(task.get_by_label('Deadline')).to_have_value(before[2]);assert task.get_by_label('Deadline').get_attribute('readonly') is not None
     task.get_by_role('button',name='Cancel',exact=True).click();expect(task).to_be_hidden();assert page.evaluate("[fixtureRows.get('drag-task').start,fixtureRows.get('drag-task').end,fixtureRows.get('drag-task').due]")==before
-    page.get_by_role('button',name='Recently Deleted',exact=True).click();purged=page.locator('article').filter(has=page.get_by_role('heading',name='Purged fixture'));expect(purged.get_by_role('button',name='Purge permanently',exact=True)).to_be_visible();page.evaluate('window.fixturePurgeConflict=true');purged.get_by_role('button',name='Purge permanently',exact=True).click();expect(page.locator('#status')).to_contain_text('Record changed');expect(purged).to_be_visible();page.evaluate('window.fixturePurgeConflict=false');purged.get_by_role('button',name='Purge permanently',exact=True).click();expect(purged).to_be_hidden();expect(page.locator('#status')).to_contain_text('Removed from active workspace history');assert 'not secure erasure' in confirmations[-1];assert page.evaluate("() => {const r=fixtureRows.get('purge-fixture');applyRecord({...r,purged:false,revision:r.revision});render();return records.get(r.id).purged===true && ![...document.querySelectorAll('#items h2')].some(h=>h.textContent==='Purged fixture')}")
+    page.get_by_role('button',name='Recently Deleted',exact=True).click()
+    purged=page.locator('article').filter(has=page.get_by_role('heading',name='Purged fixture'))
+    purge=purged.get_by_role('button',name='Purge permanently',exact=True)
+    undo=purged.get_by_role('button',name='Undo (5 seconds)',exact=True)
+    expect(purge).to_be_visible();purge.click();expect(undo).to_be_visible();undo.click()
+    expect(purge).to_be_visible();page.wait_for_timeout(5200)
+    assert page.evaluate("!fixtureRows.get('purge-fixture').purged && fixturePurgeCalls===0")
+    page.evaluate('window.fixturePurgeConflict=true');purge.click();expect(undo).to_be_visible()
+    page.wait_for_function('() => fixturePurgeCalls === 1',timeout=10000)
+    assert page.evaluate("!fixtureRows.get('purge-fixture').purged")
+    expect(purge).to_be_visible();page.evaluate('window.fixturePurgeConflict=false');purge.click()
+    expect(undo).to_be_visible();expect(purged).to_be_hidden(timeout=10000)
+    assert 'Backups may remain' in confirmations[-1]
+    assert page.evaluate("() => {const r=fixtureRows.get('purge-fixture');applyRecord({...r,purged:false,revision:r.revision});render();return records.get(r.id).purged===true && ![...document.querySelectorAll('#items h2')].some(h=>h.textContent==='Purged fixture')}")
     assert not errors, errors
 print('PASS: browser dashboard, task detection, postpone, hourly timeline, academic task, study-session completion and reviewed image text capture (synthetic server)')

@@ -2,6 +2,7 @@
 """Optional development-only test. Uses Chromium + Playwright, not a server dependency."""
 import contextlib, json, os, pathlib, socket, sqlite3, subprocess, tempfile, time, urllib.request, ssl
 from playwright.sync_api import sync_playwright, expect
+from browser_driver import launch_browser
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 TOKEN = '0' * 64  # test only; generated real tokens are random
 
@@ -53,7 +54,7 @@ with tempfile.TemporaryDirectory() as d:
 
     with sync_playwright() as p, contextlib.ExitStack() as cleanup:
         # The strict HTTPS checks run separately in Python. Chrome only sees this temporary test CA.
-        browser=p.chromium.launch(executable_path=os.environ.get('CHROMIUM','/usr/bin/chromium'),headless=True,args=['--no-sandbox'])
+        browser=launch_browser(p)
         cleanup.callback(browser.close)
         ctx=browser.new_context(ignore_https_errors=True); a=ctx.new_page(); b=ctx.new_page(); errors=[]
         with server():

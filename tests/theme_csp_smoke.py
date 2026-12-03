@@ -7,12 +7,13 @@ import pathlib
 import os
 import re
 from playwright.sync_api import sync_playwright, expect
+from browser_driver import launch_browser
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WEB = ROOT / 'backend' / 'web'
 policy = re.search(r'"(default-src \'none\'; script-src \'self\'; worker-src [^\"]+)"', (ROOT / 'backend/main.go').read_text()).group(1)
 with sync_playwright() as p, contextlib.ExitStack() as cleanup:
-    browser = p.chromium.launch(executable_path=os.environ.get('CHROMIUM', '/usr/bin/chromium'), headless=True, args=['--no-sandbox'])
+    browser = launch_browser(p)
     cleanup.callback(browser.close)
     page = browser.new_page()
     errors = []

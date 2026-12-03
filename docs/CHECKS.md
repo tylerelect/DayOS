@@ -72,3 +72,7 @@ Use synthetic Calendar events and Reminders on an authorized Apple test device. 
 - Linux adds native GTK record editing, task completion, scheduling, project/priority controls, Apple destination fields, soft deletion/restoration, delayed purge, conflict choices, private durable journal, recovery archive and storage settings. Existing Luna appearance is retained. Full Linux feature parity and Cargo/GTK runtime verification remain outstanding. Apple actions still require an authorized Apple device.
 
 Synthetic acceptance: confirm a trash purge then tap Undo within five seconds, confirm a second purge and wait, verify stale revisions and linked items are rejected, test cutoff selection and opt-in completion retention, test offline/restart/retry and conflict/recovery in Linux with Cargo on Ubuntu. Do not use real Apple records.
+
+### Test runner follow-up
+
+`./all_test` runs portable Go, JavaScript and HTTPS tests independently of Swift installation. Only Swift-specific checks are skipped when Swift is unavailable. Install Playwright's Chromium with `python -m playwright install chromium`; no `CHROMIUM` override is needed when that browser is installed. `tests/test_browser_driver.py` covers browser discovery. `tests/purge_delay_web_test.cjs` checks the five-second purge scheduling and cancellation without a browser; `tests/planner_ui_smoke.py` additionally exercises the Undo UI against a synthetic server. See the current `DEV.md` and `FINAL_AUDIT.md` for commands and verification boundaries.
