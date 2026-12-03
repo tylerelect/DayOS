@@ -3,6 +3,21 @@ import Testing
 @testable import DayCore
 
 struct SyncTests {
+    @Test func redactedTombstoneReplacesDeletedRecord() throws {
+        var state = SyncState()
+        let deleted = Record(id: "removed", kind: "task", title: "Private title", deleted: true, revision: 1)
+        state.applyRecord(deleted)
+        var redacted = Record(id: deleted.id, kind: "task", title: "", deleted: true, revision: 2)
+        redacted.purged = true
+        state.applyRecord(redacted)
+        #expect(state.records[deleted.id] == redacted)
+        #expect(try JSONDecoder().decode(Record.self, from: JSONEncoder().encode(redacted)).purged == true)
+        let prior = Conflict(id: "conflict", local: deleted, server: deleted, resolved: true)
+        state.apply(Page(cursor: 3, changes: [Change(conflict: prior)]))
+        let scrubbed = Conflict(id: prior.id, local: redacted, server: redacted, resolved: true)
+        state.apply(Page(cursor: 4, changes: [Change(conflict: scrubbed)]))
+        #expect(state.conflicts[prior.id]?.local.title == "")
+    }
     @Test func offlineEditsCoalesce() throws {
         var state = SyncState()
         var r = Record(kind: "task", title: "First")

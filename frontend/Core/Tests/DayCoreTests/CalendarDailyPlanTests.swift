@@ -43,4 +43,15 @@ struct CalendarDailyPlanTests {
         #expect(SuggestionEvidence.explicitDue("2026-12-05", source: source).isEmpty)
         #expect(SuggestionEvidence.explicitDue("2026-12-04", source: source) == "2026-12-04")
     }
+    @Test func priorityOrdersTasksWithTheSameDeadline() throws {
+        let now = try #require(PlannerDates.instant("2026-12-02T17:00:00Z"))
+        var low = Record(id: "low", kind: "task", title: "Alpha", due: "2026-12-02")
+        low.priority = "low"
+        var high = Record(id: "high", kind: "task", title: "Zulu", due: "2026-12-02")
+        high.priority = "high"
+        let earlier = Record(id: "earlier", kind: "task", title: "Earlier", due: "2026-12-01")
+        let plan = DailyPlan(records: [low, high, earlier], now: now, calendar: calendar)
+        #expect(plan.overdue.map(\.id) == ["earlier"])
+        #expect(plan.dueToday.map(\.id) == ["high", "low"])
+    }
 }

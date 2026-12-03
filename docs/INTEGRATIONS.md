@@ -5,9 +5,11 @@ See [self-hosting](SELF-HOSTING.md) for deployment and pairing. Commands assume 
 
 ### Google/Outlook calendars
 
-Add the accounts to Apple Calendar and grant DayOS full Calendar access. Calendar import is on by default and reads the last seven and next 90 days. Enable **Sync edits and confirmed deletions to original calendar events** on one Apple device to write to accessible, writable calendars. DayOS syncs the title, notes, dates and all-day status of the matched occurrence. The editor defaults to **This occurrence**. For a linked repeat event, choose **This and future occurrences** to apply the edit from that occurrence forward. DayOS checks future imported occurrences for known changes or conflicts before writing. Changes made from the website reach Apple when the authorized device receives them through DayOS sync.
+Add the accounts to Apple Calendar and grant DayOS full Calendar access. Calendar import is on by default and reads the last 21 days and next two years. Enable **Sync edits and confirmed deletions to original calendar events** on one Apple device to write to accessible, writable calendars. DayOS syncs the title, notes, dates and all-day status of the matched occurrence. The editor defaults to **This occurrence**. For a linked repeat event, choose **This and future occurrences** to apply the edit from that occurrence forward. DayOS checks future imported occurrences for known changes or conflicts before writing. Changes made from the website reach Apple when the authorized device receives them through DayOS sync.
 
 To create a separate copy, enable Calendar copy writing, create exactly one writable calendar named **DayOS**, and approve the copy in the record or series editor. Existing copies with a divergent Apple edit stop and report an issue. Calendar refresh runs about every five minutes while the app is active.
+
+Calendar event editors offer Personal, Work and School categories. These are DayOS profiles; they do not move events between Apple calendars. Saving an event in the native editor requests a sync and Calendar refresh. Original-event writing still requires the Calendar setting above, an authorized active Apple device and a writable calendar; conflicts and offline changes remain pending for review or retry.
 
 If Apple and DayOS both changed, open **Conflicts** and choose a version. The Apple device applies the choice only while the observed Apple content still matches. If you deleted an original in Calendar, open **Review missing calendar events** and confirm the corresponding DayOS removal. Missing results can also mean an account moved or an event fell outside the import window, so DayOS never deletes from a missing identifier alone. Original recurring Calendar deletions target individual matched occurrences. Deleting a DayOS activity does not remove Calendar occurrences outside the imported window. Provider identifier changes, moved events and detached occurrences need device testing.
 
@@ -39,7 +41,7 @@ Choose Deep analysis with MLX on the Mac. The app calls the loopback OpenAI-styl
 
 ### Background sync on iPhone and iPad
 
-Enable **Sync in the background** in DayOS Settings after pairing. iOS decides when to run a short refresh. It exchanges already queued changes with your DayOS server and resumes from the saved cursor if interrupted. Calendar and Mail import, OCR, and model generation still run in the foreground. Force quitting or disabling Background App Refresh can prevent scheduled runs.
+Enable **Sync in the background** in DayOS Settings after pairing. iOS decides when to run a short refresh. It exchanges queued changes with your DayOS server, checks Calendar when full access is already granted, and runs enabled Apple writers and Reminders synchronization. Calendar permissions are not requested in the background. Work resumes on a later refresh if interrupted; Mail import, OCR, and model generation still run in the foreground. Force quitting or disabling Background App Refresh can prevent scheduled runs, and iOS does not guarantee a schedule.
 
 ### TickTick (optional)
 

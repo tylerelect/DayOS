@@ -1,5 +1,9 @@
 # DayOS repository instructions
 
+When reporting progress, estimate a completion percentage for each feature being discussed. Label estimates as judgment, distinguish implementation from verification, and identify known gaps rather than presenting percentages as measured coverage.
+
+Keep reusable test scripts under `tests/`; put generated test data, logs, builds, and downloaded dependencies in temporary directories. Close test-owned browser and server processes gracefully on success, failure, or interruption. Never terminate unrelated user applications. See `tests/run_background.py` and `DEV.md` for detached runs.
+
 Multiple agents may share one working tree. Inspect `git status` before editing, coordinate file ownership, and preserve other agents' changes. Never reset, clean, overwrite or commit another agent's work without permission. Report what was changed and which checks actually ran. User instructions about testing take precedence for the current task; do not describe skipped checks as passed.
 
 `frontend/Sources/LocalPairing.plist` is private and gitignored. Preserve it during checkout updates and project generation; Git cannot restore it. Never print or commit its contents. Personal iOS builds can contain its token and must not be distributed. The user supplied a device token in conversation; treat it as exposed and rotate it with explicit server authorization.

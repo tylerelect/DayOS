@@ -67,3 +67,49 @@ func TestSeriesMetadataValidation(t *testing.T) {
 		t.Fatal("unknown profile accepted")
 	}
 }
+
+func TestTaskPriorityRoundTripLegacyPreservationAndValidation(t *testing.T) {
+	s := testService(t)
+	task := Record{ID: "priority-task", Kind: "task", Title: "Study", Priority: "high"}
+	created := submit(t, s, Mutation{ID: "priority-create", Record: task}).Record
+	if created.Priority != "high" {
+		t.Fatalf("priority was not stored: %+v", created)
+	}
+
+	// Older clients omit priority when they save other task edits.
+	legacy := *created
+	legacy.Revision = 0
+	legacy.Priority = ""
+	legacy.Title = "Study edited by old client"
+	saved := submit(t, s, Mutation{ID: "priority-legacy-edit", Base: created.Revision, Record: legacy}).Record
+	if saved.Priority != "high" {
+		t.Fatalf("legacy edit erased priority: %+v", saved)
+	}
+	staleLegacy := *created
+	staleLegacy.Title = "Offline old-client edit"
+	staleLegacy.Priority = ""
+	conflict := submit(t, s, Mutation{ID: "priority-legacy-conflict", Base: created.Revision, Record: staleLegacy}).Conflict
+	if conflict == nil || conflict.Local.Priority != "high" {
+		t.Fatalf("legacy conflict lost unchanged priority: %+v", conflict)
+	}
+
+	cleared := *saved
+	cleared.Priority = "none"
+	cleared.Revision = 0
+	cleared = *submit(t, s, Mutation{ID: "priority-clear", Base: saved.Revision, Record: cleared}).Record
+	if cleared.Priority != "none" {
+		t.Fatalf("explicit None did not clear priority: %+v", cleared)
+	}
+
+	for _, value := range []string{"low", "medium", "high", "none"} {
+		if !validRecord(Record{ID: "valid-priority", Kind: "task", Priority: value}) {
+			t.Errorf("valid task priority %q rejected", value)
+		}
+	}
+	if validRecord(Record{ID: "bad-priority", Kind: "task", Priority: "urgent"}) {
+		t.Error("unknown priority accepted")
+	}
+	if validRecord(Record{ID: "event-priority", Kind: "event", Priority: "high"}) {
+		t.Error("priority accepted on non-task record")
+	}
+}

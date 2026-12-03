@@ -8,7 +8,7 @@ public struct DailyPlan: Sendable {
     public let remainingEvents: [Record]
     public init(records: [Record], now: Date = Date(), calendar: Calendar = .current) {
         let day = PlannerDates.dayKey(now, calendar: calendar)
-        let tasks = records.filter { $0.kind == "task" && !$0.deleted && !$0.done }.sorted { ($0.due.isEmpty ? "9999" : $0.due, $0.title, $0.id) < ($1.due.isEmpty ? "9999" : $1.due, $1.title, $1.id) }
+        let tasks = records.filter { $0.kind == "task" && !$0.deleted && !$0.done }.sorted { ($0.due.isEmpty ? "9999" : $0.due, $0.priorityRank, $0.title, $0.id) < ($1.due.isEmpty ? "9999" : $1.due, $1.priorityRank, $1.title, $1.id) }
         overdue = tasks.filter { !$0.due.isEmpty && $0.due < day }
         dueToday = tasks.filter { $0.due == day }
         scheduled = tasks.filter { PlannerDates.instant($0.start) != nil && PlannerDates.onDay($0, day: now, calendar: calendar) && ($0.due.isEmpty || $0.due > day) }

@@ -75,13 +75,24 @@ After native source or asset changes, regenerate the Xcode project for the user.
 
 ```sh
 cd /Users/tyler/dev/code_git/DayOS
-bash tests/check.sh
-bash tests/native_cache_smoke.sh
-(cd backend && govulncheck ./...)
+./test       # Required build/type checks for this host
+./all_test   # Required checks plus available broader tests
 ```
 
-The full suite needs supported Go, Swift, Node, Python 3, OpenSSL and SQLite headers. Native cache/device tests require Apple SDKs. See [checks](docs/CHECKS.md), [current status](STATUS.md), and [security](docs/SECURITY.md). Do not bypass a failed vulnerability gate or label untested native behavior as verified.
+`./test` builds the Go backend and checks website JavaScript. On macOS it generates a sanitized temporary Xcode project and builds both Apple schemes; it does not modify your project or private pairing file. On Linux it checks the Rust frontend and requires Cargo plus the GTK/SSL development libraries listed in [Linux setup](frontend/linux/README.md). Use the Xcode commands above to generate and open your actual project for running on Mac or iPhone.
+
+`./all_test` also runs the portable Go/Swift suite, Linux Cargo tests on Linux, native cache checks on macOS, and browser and vulnerability checks when their tools are available. It prints skipped checks. Set `DAYOS_TEST_PYTHON` to a Python interpreter with Playwright and `CHROMIUM` to a browser executable to enable the browser tests. Maestro requires the separate synthetic setup in [MAESTRO_TESTING.md](MAESTRO_TESTING.md): build and install both the updated app and EventKit fixture on a dedicated synthetic simulator, then set `DAYOS_MAESTRO_SYNTHETIC=1` and `DAYOS_MAESTRO_DEVICE` to its UDID to include the flows. Physical-device tests remain manual. The broader suite needs Go, Swift, Node, Python 3, OpenSSL and SQLite headers; native cache/device tests require Apple SDKs. See [checks](docs/CHECKS.md), [current status](STATUS.md), and [security](docs/SECURITY.md).
 
 ## Web source maintenance
 
 `backend/web/app.js` groups transport, recovery, planning, recurrence, calendar editors and import functions with section comments. `style.css` owns all button palette values; `data-button-theme` selects them. Appearance preferences are independent of authentication. Run `node tests/theme_web_test.cjs` and `python3 tests/planner_ui_smoke.py` for theme and icon regressions in addition to `bash tests/check.sh`. No formatter/runtime package is required.
+# Background test runs
+
+Run a test from the repository root with `python3 tests/run_background.py COMMAND [ARG ...]`. The runner copies itself to a new temporary directory, starts the command in the background, and prints the worker PID, log path, and exit-status path. For example:
+
+```bash
+CHROMIUM='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
+  python3 tests/run_background.py /path/to/venv/bin/python tests/planner_ui_smoke.py
+```
+
+Read the printed log and `exit-status` file to check the result. To interrupt that run, send `kill -TERM PID` to its printed worker PID; the worker requests a normal interruption of its test so its cleanup handlers can close the browser and test server. Browser tests close their own Playwright browser on success and failure. Other test commands must clean up subprocesses they start; the runner does not terminate unrelated Chrome windows, simulators, or system services. An uncatchable kill, operating-system crash, or browser crash can still prevent graceful cleanup and trigger a system crash notification.

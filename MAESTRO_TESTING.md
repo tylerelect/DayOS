@@ -54,6 +54,8 @@ xcrun simctl install "$SIM_UDID" "$APP"
 export MAESTRO_CLI_NO_ANALYTICS=1
 maestro --device "$SIM_UDID" test tests/maestro/home-menu.yaml
 maestro --device "$SIM_UDID" test tests/maestro/settings.yaml
+maestro --device "$SIM_UDID" test tests/maestro/calendar-category.yaml
+maestro --device "$SIM_UDID" test tests/maestro/task-priority.yaml
 # Run on an empty synthetic task list. The flow creates and removes its own task.
 maestro --device "$SIM_UDID" test tests/maestro/delete-task.yaml
 ```
@@ -79,7 +81,7 @@ Add or update focused YAML flows for the particular change in `tests/maestro/`. 
 
 ## EventKit recurrence fixture
 
-Use the same dedicated simulator with local Calendar and Reminders storage and no Apple account. Run from the repository root. The fixture has a separate bundle identifier, requires a simulator, checks for local EventKit sources, and creates and removes its own named lists. Its app entry point replaces DayOS only in a temporary copy.
+Use the same dedicated simulator with local Calendar and Reminders storage and no Apple account. Run from the repository root. The fixture has a separate bundle identifier, requires a simulator, checks for local EventKit sources, and creates and removes its own named lists. It checks the 21-day lookback and two-year lookahead as well as recurrence behavior. Its app entry point replaces DayOS only in a temporary copy.
 
 ```bash
 : "${SIM_UDID:?Select the dedicated test simulator UDID}"

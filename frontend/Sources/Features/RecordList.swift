@@ -13,7 +13,7 @@ struct RecordList: View {
     private var items: [Record] {
         store.records.filter { store.profileIsVisible($0) && $0.kind == kind && (kind != "task" || taskFilter == "All" || (taskFilter == "Completed" ? $0.done : !$0.done)) && (search.isEmpty || $0.title.localizedStandardContains(search) || $0.body.localizedStandardContains(search)) }.sorted { a, b in
             if kind == "event" { return a.start < b.start }
-            if kind == "task" { if a.done != b.done { return !a.done }; return (a.due.isEmpty ? "9999" : a.due) < (b.due.isEmpty ? "9999" : b.due) }
+            if kind == "task" { if a.done != b.done { return !a.done }; return (a.due.isEmpty ? "9999" : a.due, a.priorityRank, a.title, a.id) < (b.due.isEmpty ? "9999" : b.due, b.priorityRank, b.title, b.id) }
             return a.created > b.created
         }
     }
@@ -32,6 +32,7 @@ struct RecordList: View {
                     }
                     if !r.body.isEmpty && kind != "overview" { Text(r.body).font(.subheadline).textSelection(.enabled) }
                     if !r.due.isEmpty { Text("Due \(PlannerDates.display(r.due))").font(.caption) }
+                    if kind == "task", let priority = r.priorityLabel { Text(priority).font(.caption).foregroundStyle(.secondary) }
                     if !r.start.isEmpty { Text(PlannerDates.display(r.start, dateOnly: PlannerDates.isAllDay(r))).font(.caption) }
                     let sourceLabel = [r.source, r.model].filter { !$0.isEmpty }.joined(separator: " · ")
                     if !sourceLabel.isEmpty { Text(sourceLabel).font(.caption).foregroundStyle(.secondary) }

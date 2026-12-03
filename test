@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Build/type checks required for this machine; no personal data or UI tests.
+set -euo pipefail
+root=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d "${TMPDIR:-/tmp}/dayos-required.XXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+
+for tool in go node; do
+    command -v "$tool" >/dev/null || { echo "Required: $tool" >&2; exit 1; }
+done
+echo 'Checking Go backend and embedded website'
+(cd "$root/backend" && go build -o "$work/dayos-server" .)
+for file in "$root"/backend/web/*.js; do node --check "$file"; done
+
+case $(uname -s) in
+    Darwin)
+        for tool in xcodegen xcodebuild rsync; do
+            command -v "$tool" >/dev/null || { echo "Required: $tool" >&2; exit 1; }
+        done
+        mkdir -p "$work/frontend"
+        rsync -a --exclude LocalPairing.plist --exclude .build \
+            "$root/frontend/Sources" "$root/frontend/Core" "$root/frontend/project.yml" \
+            "$root/frontend/DayOS-macOS.entitlements" "$work/frontend/"
+        (cd "$work/frontend" && xcodegen generate >/dev/null)
+        for scheme in DayOS-macOS DayOS-iOS; do
+            echo "Building $scheme with Apple SDKs"
+            if [[ $scheme == DayOS-iOS ]]; then destination='generic/platform=iOS Simulator'; else destination='generic/platform=macOS'; fi
+            xcodebuild -quiet -project "$work/frontend/DayOS.xcodeproj" -scheme "$scheme" \
+                -configuration Release -destination "$destination" -derivedDataPath "$work/build" \
+                CODE_SIGNING_ALLOWED=NO build
+        done
+        ;;
+    Linux)
+        command -v cargo >/dev/null || { echo 'Required: cargo and GTK/SSL development libraries (see frontend/linux/README.md)' >&2; exit 1; }
+        mkdir -p "$work/linux"
+        cp "$root/frontend/linux/Cargo.toml" "$work/linux/"
+        cp -R "$root/frontend/linux/src" "$root/frontend/linux/assets" "$work/linux/"
+        if [[ -f $root/frontend/linux/Cargo.lock ]]; then cp "$root/frontend/linux/Cargo.lock" "$work/linux/"; fi
+        echo 'Checking Linux frontend'
+        CARGO_TARGET_DIR="$work/cargo-target" cargo check --manifest-path "$work/linux/Cargo.toml"
+        ;;
+    *) echo 'Unsupported host: use macOS for Apple apps or Linux for the Linux frontend.' >&2; exit 1 ;;
+esac
+echo 'Required checks passed.'

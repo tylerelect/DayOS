@@ -44,7 +44,7 @@ struct RecordEditor: View {
                         ForEach(store.records.filter { ["project", "subject"].contains($0.kind) }.sorted { $0.title < $1.title }) { p in Text(projectLabel(p)).tag(p.id) }
                     }
                 }
-                Picker("Profile", selection: Binding(get: { draft.profile ?? "" }, set: { draft.profile = $0.isEmpty ? nil : $0 })) {
+                Picker(draft.kind == "event" ? "Category" : "Profile", selection: Binding(get: { draft.profile ?? "" }, set: { draft.profile = $0.isEmpty ? nil : $0 })) {
                     Text("Unassigned").tag("")
                     ForEach(["School", "Work", "Personal"], id: \.self) { Text($0).tag($0) }
                 }
@@ -57,6 +57,10 @@ struct RecordEditor: View {
                     if draft.appleLink != nil { Text("An existing Apple copy is linked. Its destination cannot be changed here.").font(.caption).foregroundStyle(.secondary) }
                 }
                 if draft.kind == "event" {
+                    if draft.appleBaseline != nil && !store.originalCalendarWrites {
+                        Text("Turn on original Calendar sync in Settings to send changes to Apple Calendar.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Toggle("All day", isOn: $allDay).onChange(of: allDay) { _, value in
                         if value && Calendar.current.isDate(start, inSameDayAs: end) {
                             end = Calendar.current.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86400)
@@ -82,6 +86,12 @@ struct RecordEditor: View {
                     Toggle("Due date", isOn: $hasDue)
                     if hasDue { DatePicker("Due", selection: $date, displayedComponents: .date) }
                     Toggle("Completed", isOn: $draft.done)
+                    Picker("Priority", selection: Binding(get: { draft.priority ?? "none" }, set: { draft.priority = $0 })) {
+                        Text("None").tag("none")
+                        Text("Low").tag("low")
+                        Text("Medium").tag("medium")
+                        Text("High").tag("high")
+                    }
                     Stepper("Estimated work: \(estimate) min", value: $estimate, in: 5...10080, step: 5)
                     Toggle("Schedule work", isOn: $scheduled)
                     if scheduled {
@@ -131,7 +141,12 @@ struct RecordEditor: View {
                         draft.end = allDay ? PlannerDates.dayKey(end) : end.ISO8601Format()
                         if draft.source.hasPrefix("Calendar:") { draft.calendarOverride = true }
                     }
-                    if onSave?(draft) ?? store.saveDraft(draft, workspaceVersion: workspaceVersion) { dismiss() }
+                    if onSave?(draft) ?? store.saveDraft(draft, workspaceVersion: workspaceVersion) {
+                        if onSave == nil && draft.kind == "event" {
+                            Task { await store.sync(); await store.refreshSources() }
+                        }
+                        dismiss()
+                    }
                 }.disabled(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.title.utf8.count > 1000 || draft.body.utf8.count > 200000 || (draft.kind == "task" && scheduled && end <= start) || !validEventRange) }
             }
             .onAppear {

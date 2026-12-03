@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import DayCore
 #if os(iOS)
+import EventKit
 import UIKit
 #endif
 
@@ -135,7 +136,17 @@ final class AppStore {
         await scheduleBackgroundSync()
         guard backgroundSyncEnabled, !Task.isCancelled, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
         await sync(writeLimit: 10)
+        guard !Task.isCancelled, state.recoveryRequired != true else { return }
+        if EKEventStore.authorizationStatus(for: .event) == .fullAccess {
+            if calendarAutoImport || originalCalendarWrites {
+                do { try await calendarImport.refresh(self) }
+                catch { sourceStatus = "Calendar: \(error.localizedDescription)" }
+            }
+            if !Task.isCancelled && calendarWritesEnabled { await appleCalendar.refresh(store: self) }
+        }
+        guard !Task.isCancelled else { return }
         await refreshTaskNotifications()
+        if !Task.isCancelled { await sync(writeLimit: 10) }
     }
     #endif
 
@@ -495,6 +506,36 @@ final class AppStore {
             more = page.more
         }
     }
+    func purge(_ record: Record) async {
+        guard !syncing, connected, state.recoveryRequired != true, let history = state.history,
+              state.records[record.id] == record, record.deleted, record.purged != true,
+              !state.pending.contains(where: { $0.record.id == record.id }),
+              !unresolved.contains(where: { $0.local.id == record.id || $0.server.id == record.id }),
+              !state.recoveryQueue.contains(where: { $0.local.id == record.id }) else {
+            notice = "Sync and resolve any pending changes before permanently removing this item."
+            return
+        }
+        let workspace = workspaceVersion
+        syncing = true
+        defer { syncing = false }
+        do {
+            let result = try await client().purge(id: record.id, expected: record.revision, history: history)
+            guard workspace == workspaceVersion, let removed = result.record, removed.id == record.id,
+                  removed.deleted, removed.purged == true else {
+                notice = "The workspace changed. Refresh before reviewing this item again."
+                return
+            }
+            var next = state
+            next.history = result.history
+            next.applyRecord(removed)
+            try commit(next)
+        } catch SyncTransportError.historyChanged {
+            pauseAfterHistoryChange()
+        } catch {
+            notice = "Could not permanently remove this item. Refresh and resolve linked Apple items or conflicts first."
+        }
+    }
+
     func resolve(_ c: Conflict, choice: String) async {
         guard !syncing, state.recoveryRequired != true, let history = state.history else {
             notice = "Sync is unavailable. Check the connection or review workspace recovery."

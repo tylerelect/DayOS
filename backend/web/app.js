@@ -249,11 +249,15 @@ function pauseForRecovery() {
     $('status').textContent = 'Sync paused · review workspace recovery';
     render();
 }
-function applyRecord(r) { if (r?.kind && (records.get(r.id)?.revision ?? -1) <= r.revision)
+function applyRecord(r) { const current = records.get(r?.id); if (current?.purged || !r || current && current.revision > r.revision)
+    return; if (r.purged === true) {
+    records.set(r.id, r);
+    return;
+} if (r.kind && (current?.revision ?? -1) <= r.revision)
     records.set(r.id, r); }
 function applyConflict(c) {
     const known = conflicts.get(c.id);
-    if (!known || (!known.resolved && known.server.revision <= c.server.revision))
+    if (!known || (!known.resolved && known.server.revision <= c.server.revision) || (known.resolved && c.resolved && c.server.revision > known.server.revision))
         conflicts.set(c.id, c);
 }
 function applyResult(r) { history = r.history; if (r.record)
@@ -577,7 +581,7 @@ function card(r) {
     if (r.kind === 'overview')
         a.append(action('View overview', () => viewOverview(r)));
     const project = records.get(r.project)?.title;
-    a.append(el('small', [r.due && 'Due ' + r.due, r.start && (isAllDay(r) ? 'All day · ' + dayKey(validDate(r.start)) : validDate(r.start)?.toLocaleString()), project, r.source, r.model].filter(Boolean).join(' · ')));
+    a.append(el('small', [r.due && 'Due ' + r.due, r.start && (isAllDay(r) ? 'All day · ' + dayKey(validDate(r.start)) : validDate(r.start)?.toLocaleString()), r.priority && r.priority !== 'none' && 'Priority ' + r.priority, project, r.source, r.model].filter(Boolean).join(' · ')));
     if (r.kind === 'overview') {
         const details = generationDetails(r);
         if (details)
@@ -626,6 +630,42 @@ function deleteControl(record, close) {
     controls.append(remove);
     return controls;
 }
+function purgeControl(record) {
+    return action('Purge permanently', async () => {
+        if (!confirm(`Permanently remove “${record.title}” from the active workspace history? Backups and other copies may remain; this is not secure erasure.`)) return;
+        const blocked = busy || writing || outbox.length || recoveryRequired || recovery.some(item => !item.choice) || [...conflicts.values()].some(c => !c.resolved) || [...records.values()].some(r => !r.purged && r.appleIssue);
+        if (blocked) {
+            syncStatus('Sync pending edits and review recovery or conflicts before purging.');
+            return;
+        }
+        const current = records.get(record.id);
+        if (!current || !current.deleted || current.purged || current.revision !== record.revision || queued(record.id)) {
+            syncStatus('Record changed. Sync and review Recently Deleted before purging.');
+            return;
+        }
+        writing = true;
+        let stale = false;
+        try {
+            const result = await api('purge', {id: record.id, expected: record.revision});
+            history = result.history;
+            if (result.record?.purged !== true)
+                throw Error('The server did not confirm the purge. Refresh Recently Deleted before retrying.');
+            applyRecord(result.record);
+            const journalSaved = persistJournal();
+            render();
+            syncStatus(journalSaved ? 'Removed from active workspace history. Backups and other copies may remain; this is not secure erasure.' : 'Purge completed, but browser storage could not save sync history. Reconnect before making edits.');
+        } catch (e) {
+            if (e instanceof HistoryChanged) pauseForRecovery();
+            else if (e.status === 409) {
+                stale = true;
+                syncStatus('Record changed. Sync and review Recently Deleted before purging.');
+            } else syncStatus(e.message);
+        } finally {
+            writing = false;
+        }
+        if (stale) void sync();
+    });
+}
 function diff(c) {
     const changes = [];
     for (const [key, label] of Object.entries({kind:'Type',title:'Title',body:'Details',project:'Project',due:'Due',start:'Start',end:'End',done:'Completed',deleted:'Deleted',source:'Source',model:'Model',parent:'Parent',estimatedMinutes:'Planned minutes',allDay:'All day',calendarOverride:'Calendar override',profile:'Profile',recurrence:'Repeat',appleLink:'Apple copy',appleApproved:'Apple copy approved',appleTarget:'Apple destination',appleDeleteRequested:'Apple deletion requested'})) {
@@ -659,7 +699,7 @@ function activeOverview(all) {
 function render() {
     lastRenderedCursor = cursor;
     lastRenderDay = dayKey(new Date());
-    const visible = visibleRecords(), all = visible.filter(r => !r.deleted && profileVisible(r)), items = $('items');
+    const visible = visibleRecords(), all = visible.filter(r => !r.deleted && !r.purged && profileVisible(r)), items = $('items');
     const appleIssues = [...records.values()].filter(r => r.appleIssue);
     const conflictCount = [...conflicts.values()].filter(c => !c.resolved).length + appleIssues.length;
     const badgeCount = conflictCount + (recoveryRequired ? 1 : 0) + recovery.filter(r => !r.choice).length;
@@ -670,7 +710,7 @@ function render() {
     $('refresh-sync').hidden = !token;
     const keepSettings = kind === 'settings' && items.dataset.view === 'settings' && items.children.length > 0;
     if (!keepSettings) items.replaceChildren();
-    const hasTrash = visible.some(r => r.deleted || (r.kind === 'setting' && r.id.startsWith('recurrence-review-') && r.body === 'dismissed' && !r.deleted));
+    const hasTrash = visible.some(r => !r.purged && (r.deleted || (r.kind === 'setting' && r.id.startsWith('recurrence-review-') && r.body === 'dismissed' && !r.deleted)));
     $('trash-nav').dataset.hasItems = String(hasTrash);
     items.dataset.view = kind;
     $('heading').textContent = ({ today: 'Home', task: 'Tasks', project: 'Projects', event: 'Calendar', source: 'Inbox', overview: 'Overviews', conflict: 'Conflicts', recovery: 'Recovery', academics: 'Academics', settings: 'Settings', trash: 'Recently Deleted' })[kind];
@@ -701,9 +741,9 @@ function render() {
     }
     if (kind === 'trash') {
         for (const r of visible)
-            if (r.deleted) {
+            if (r.deleted && !r.purged) {
                 const a = el('article');
-                a.append(el('h2', r.title), action('Restore', () => mutate({ ...r, deleted: false, appleDeleteRequested: false })));
+                a.append(el('h2', r.title), action('Restore', () => mutate({ ...r, deleted: false, appleDeleteRequested: false })), purgeControl(r));
                 items.append(a);
             }
         const candidates = new Map(analyzeRecurrence(all).map(c => [c.id, c]));
@@ -819,7 +859,7 @@ function render() {
         items.append(dashboard);
         return;
     }
-    const filtered = all.filter(r => r.kind === kind && (kind !== 'task' || taskFilter === 'All' || (taskFilter === 'Completed' ? r.done : !r.done)) && (!query || (r.title + '\n' + r.body).toLowerCase().includes(query))).sort((a, b) => kind === 'event' ? a.start.localeCompare(b.start) : b.created.localeCompare(a.created));
+    const filtered = all.filter(r => r.kind === kind && (kind !== 'task' || taskFilter === 'All' || (taskFilter === 'Completed' ? r.done : !r.done)) && (!query || (r.title + '\n' + r.body).toLowerCase().includes(query))).sort((a, b) => kind === 'event' ? a.start.localeCompare(b.start) : kind === 'task' ? Number(a.done) - Number(b.done) || (a.due || '9999').localeCompare(b.due || '9999') || priorityRank(a) - priorityRank(b) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id) : b.created.localeCompare(a.created));
     if (!filtered.length)
         items.append(el('p', 'No matching records.'));
     for (const r of filtered) {
@@ -845,9 +885,10 @@ function timeLabel(r) { if (isAllDay(r))
     return 'All day'; const a = validDate(r.start), b = validDate(r.end), fmt = d => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); return a ? fmt(a) + (b && b > a ? ' – ' + fmt(b) : '') : (r.due ? 'Due ' + r.due : 'Unscheduled'); }
 function isImportedEvent(r) { return r.kind === 'event' && r.source.startsWith('Calendar:'); }
 function planSignature(p) { return JSON.stringify(Object.values(p).map(rows => rows.map(r => r.id + ':' + r.revision).sort())); }
+function priorityRank(r) { return ({high: 0, medium: 1, low: 2})[r.priority] ?? 3; }
 function todayRecords(records, now) {
     const tasks = records.filter(r => r.kind === 'task' && !r.deleted && !r.done)
-        .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') ||
+        .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || priorityRank(a) - priorityRank(b) ||
             a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
     const events = records.filter(r => r.kind === 'event' && !r.deleted && onDay(r, now))
         .sort((a, b) => a.start.localeCompare(b.start) || a.title.localeCompare(b.title));
@@ -1498,6 +1539,8 @@ function timelineBlocks(all, d) {
 function makeTimeline(all, dates) {
     const scroll = el('div');
     scroll.className = 'timeline-scroll';
+    const instructions = el('p', 'Drag event blocks to propose a move, then review it in the event editor before saving. Month and List views do not support dragging; use Edit and the date fields with a keyboard or assistive technology.');
+    instructions.className = 'calendar-drag-help';
     const grid = el('div');
     grid.className = 'timeline-grid';
     const labels = el('div');
@@ -1518,21 +1561,30 @@ function makeTimeline(all, dates) {
         const allDay = el('div');
         allDay.className = 'all-day-row';
         allDay.style.minHeight = (rowCount * 30 + 8) + 'px';
+        allDay.addEventListener('dragover', e => allowEventDrop(e, allDay));
+        allDay.addEventListener('dragleave', e => { if (!allDay.contains(e.relatedTarget)) allDay.classList.remove('calendar-drop-target'); });
+        allDay.addEventListener('drop', e => dropCalendarEvent(e, date, allDay));
         for (const r of all.filter(r => isAllDay(r) && onDay(r, date))) {
             const chip = action(r.title, () => eventDialog(r));
             chip.className = 'all-day-chip';
             chip.title = r.title;
+            chip.setAttribute('aria-label', `${r.title}, all day. Open the editor to change dates, or drag to propose a move.`);
+            makeEventDraggable(chip, r, date);
             allDay.append(chip);
         }
         day.append(allDay);
         const lane = el('div');
         lane.className = 'timeline-lane';
+        lane.addEventListener('dragover', e => allowEventDrop(e, lane));
+        lane.addEventListener('dragleave', e => { if (!lane.contains(e.relatedTarget)) lane.classList.remove('calendar-drop-target'); });
+        lane.addEventListener('drop', e => dropCalendarEvent(e, date, lane));
         for (const b of timelineBlocks(all, date)) {
             const label = b.r.title + ' · ' + timeLabel(b.r);
             const box = action(b.r.title, () => b.r.kind === 'task' ? taskDialog(b.r) : eventDialog(b.r));
             box.className = 'timeline-block ' + (b.r.kind === 'task' ? 'timeline-task' : 'timeline-event') + (b.r.done ? ' done' : '');
             box.title = label;
-            box.setAttribute('aria-label', label);
+            box.setAttribute('aria-label', `${label}. Open the editor to change date or time, or drag to propose a move.`);
+            if (b.r.kind === 'event') makeEventDraggable(box, b.r, date);
             box.append(el('small', timeLabel(b.r)));
             box.style.top = (b.a / 14.4) + '%';
             box.style.height = ((b.b - b.a) / 14.4) + '%';
@@ -1543,8 +1595,55 @@ function makeTimeline(all, dates) {
         day.append(lane);
         grid.append(day);
     }
-    scroll.append(grid);
+    scroll.append(instructions, grid);
     return scroll;
+}
+function makeEventDraggable(button, record, sourceDay) {
+    if (record.kind !== 'event' || !validDate(record.start) || !validDate(record.end) || validDate(record.end) <= validDate(record.start)) return;
+    button.draggable = true;
+    button.addEventListener('dragstart', e => {
+        e.dataTransfer.setData('application/x-dayos-event', JSON.stringify({id: record.id, revision: record.revision, start: record.start, end: record.end, allDay: isAllDay(record), sourceDay: dayKey(sourceDay)}));
+        e.dataTransfer.effectAllowed = 'move';
+        button.classList.add('calendar-dragging');
+    });
+    button.addEventListener('dragend', () => button.classList.remove('calendar-dragging'));
+}
+function allowEventDrop(e, target) {
+    if ([...(e.dataTransfer?.types || [])].includes('application/x-dayos-event')) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        target.classList.add('calendar-drop-target');
+    }
+}
+function dropCalendarEvent(e, targetDay, target) {
+    target.classList.remove('calendar-drop-target');
+    const raw = e.dataTransfer?.getData('application/x-dayos-event');
+    if (!raw) return;
+    e.preventDefault();
+    let drag;
+    try { drag = JSON.parse(raw); } catch { return; }
+    const record = records.get(drag.id), start = validDate(record?.start), end = validDate(record?.end);
+    if (!record || queued(record.id) || record.revision !== drag.revision || record.start !== drag.start || record.end !== drag.end || record.kind !== 'event' || !start || !end || end <= start || drag.allDay !== isAllDay(record) || drag.allDay !== (target.classList.contains('all-day-row'))) {
+        if (record && (record.revision !== drag.revision || record.start !== drag.start || record.end !== drag.end || queued(record.id))) syncStatus('Event changed during the drag. Sync and review it before moving.');
+        return;
+    }
+    let movedStart, movedEnd;
+    if (drag.allDay) {
+        const sourceDay = validDate(drag.sourceDay);
+        if (!sourceDay) return;
+        const delta = Math.round((Date.UTC(targetDay.getFullYear(), targetDay.getMonth(), targetDay.getDate()) - Date.UTC(sourceDay.getFullYear(), sourceDay.getMonth(), sourceDay.getDate())) / 86400000);
+        movedStart = dayKey(addDays(start, delta));
+        movedEnd = dayKey(addDays(end, delta));
+    } else {
+        const bounds = target.getBoundingClientRect(), fraction = Math.min(1, Math.max(0, (e.clientY - bounds.top) / bounds.height));
+        const minutes = Math.min(1425, Math.round(fraction * 1440 / 15) * 15);
+        movedStart = new Date(targetDay.getFullYear(), targetDay.getMonth(), targetDay.getDate());
+        movedStart.setMinutes(minutes);
+        movedEnd = new Date(+movedStart + (+end - +start));
+        movedStart = movedStart.toISOString();
+        movedEnd = movedEnd.toISOString();
+    }
+    eventDialog({...record, start: movedStart, end: movedEnd}, true);
 }
 function newEvent(d) { const a = new Date(d); a.setHours(9, 0, 0, 0); return { ...newRecord('event', '', '', ''), start: a.toISOString(), end: new Date(+a + 3600000).toISOString(), allDay: false }; }
 // Imported events can be overridden in DayOS without writing back to external calendars.
@@ -1553,11 +1652,12 @@ function appleCopyFields(form,r) {
     const destinationLabel=el('label','Apple destination'),target=el('select');for(const [value,text] of [['calendar','Apple Calendar'],['reminders','Apple Reminders']]){const option=el('option',text);option.value=value;target.append(option);}target.value=r.appleTarget || (r.kind==='event'?'calendar':'reminders');target.disabled=!!r.appleLink;destinationLabel.append(target);form.append(destinationLabel,el('small','Requires the corresponding integration on a paired Apple device. Existing linked copies keep their destination.'));
     return ()=>({appleApproved:approved.checked,appleTarget:target.value});
 }
-function eventDialog(r) {
+function eventDialog(r, proposedMove = false) {
     const dialog = $('task-dialog');
     dialog.replaceChildren();
     const form = el('form');
     form.append(el('h2', r.revision ? 'Edit event' : 'New event'));
+    if (proposedMove) form.append(el('p', 'Proposed move. Review the dates and times, then Save to apply through the usual sync and conflict checks. Cancel leaves the event unchanged.'));
     const field = (label, type, value) => { const l = el('label', label), input = el('input'); input.type = type; input.value = value ?? ''; l.append(input); form.append(l); return input; };
     const title = field('Title', 'text', r.title);
     title.required = true;
@@ -1566,6 +1666,17 @@ function eventDialog(r) {
     const dl = el('label', 'Details');
     dl.append(details);
     form.append(dl);
+    const categoryLabel = el('label', 'Category'), category = el('select');
+    category.id = 'event-category';
+    categoryLabel.htmlFor = category.id;
+    for (const [value, label] of [['', 'Unassigned'], ['Personal', 'Personal'], ['Work', 'Work'], ['School', 'School']]) {
+        const option = el('option', label);
+        option.value = value;
+        category.append(option);
+    }
+    category.value = r.profile || '';
+    categoryLabel.append(category);
+    form.append(categoryLabel);
     const label = el('label', 'All day'), toggle = el('input');
     toggle.type = 'checkbox';
     toggle.checked = isAllDay(r);
@@ -1613,7 +1724,7 @@ function eventDialog(r) {
         error.textContent = 'Enter a title and an end after the start.';
         return;
     } save.disabled = true; try {
-        if (await mutate({ ...r, ...appleFields(), ...(appleFutureEvents ? { appleFutureEvents: appleFutureEvents() } : {}), title: title.value.trim(), body: details.value, start: startValue, end: endValue, allDay: toggle.checked, ...(isImportedEvent(r) ? { calendarOverride: true } : {}) }))
+        if (await mutate({ ...r, ...appleFields(), ...(appleFutureEvents ? { appleFutureEvents: appleFutureEvents() } : {}), title: title.value.trim(), body: details.value, start: startValue, end: endValue, allDay: toggle.checked, profile: category.value, ...(isImportedEvent(r) ? { calendarOverride: true } : {}) }))
             dialog.close();
         else
             error.textContent = 'Edit not saved. Check sync or recovery.';
@@ -1638,6 +1749,17 @@ function taskDialog(r, postpone = false) {
     const estimate = field('Estimated minutes', 'number', r.estimatedMinutes || 60);
     estimate.min = 5;
     estimate.max = 10080;
+    const priority = el('select'), priorityLabel = el('label', 'Priority');
+    for (const [value, label] of [['none', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]) {
+        const option = el('option', label);
+        option.value = value;
+        priority.append(option);
+    }
+    priority.id = 'task-priority';
+    priorityLabel.htmlFor = priority.id;
+    priority.value = r.priority || 'none';
+    priorityLabel.append(priority);
+    form.append(priorityLabel);
     const project = el('select'), pl = el('label', 'Subject / project');
     for (const p of [{ id: '', title: 'None' }, ...[...records.values()].filter(p => !p.deleted && ['subject', 'project'].includes(p.kind))]) {
         const duplicates = [...records.values()].filter(x=>!x.deleted && ['subject','project'].includes(x.kind) && x.title===p.title);
@@ -1656,6 +1778,7 @@ function taskDialog(r, postpone = false) {
         body.readOnly = true;
         due.readOnly = true;
         estimate.readOnly = true;
+        priority.disabled = true;
         project.disabled = true;
         if (r.start) form.append(action('Extend +15 min', () => extend(15)), action('Extend +30 min', () => extend(30)), action('Extend +1 hour', () => extend(60)));
         const later = (delay) => {
@@ -1689,7 +1812,7 @@ function taskDialog(r, postpone = false) {
             return;
         save.disabled = true;
         try {
-            if (await mutate({ ...r, ...appleFields(), title: title.value.trim(), body: body.value, due: due.value, project: project.value, estimatedMinutes: Number(estimate.value), start: a ? a.toISOString() : '', end: b ? b.toISOString() : '' }))
+            if (await mutate({ ...r, ...appleFields(), title: title.value.trim(), body: body.value, due: due.value, project: project.value, estimatedMinutes: Number(estimate.value), priority: priority.value, start: a ? a.toISOString() : '', end: b ? b.toISOString() : '' }))
                 dialog.close();
             else
                 error.textContent = 'Edit not confirmed. Check sync or recovery.';

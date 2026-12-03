@@ -98,6 +98,10 @@ struct PlannerCalendar: View {
                     } else { Image(systemName: "calendar").foregroundStyle(.secondary) }
                     VStack(alignment: .leading) {
                         Text(record.title).strikethrough(record.done)
+                        if record.kind == "task", let priority = record.priorityLabel { Text(priority).font(.caption).foregroundStyle(.secondary) }
+                        if record.kind == "event", let profile = record.profile, !profile.isEmpty {
+                            Text(profile).font(.caption).foregroundStyle(.secondary)
+                        }
                         if PlannerDates.isAllDay(record) { Text("All day").font(.caption).foregroundStyle(.secondary) }
                         else if let start = PlannerDates.instant(record.start) { Text(start.formatted(date: .omitted, time: .shortened) + (PlannerDates.instant(record.end).map { " – " + $0.formatted(date: .omitted, time: .shortened) } ?? "")).font(.caption).foregroundStyle(.secondary) }
                     }

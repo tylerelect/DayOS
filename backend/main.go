@@ -147,11 +147,50 @@ func (s *service) handler() http.Handler {
 				write(w, 409, map[string]string{"error": "mutation ID already used"})
 				return
 			}
+			if errors.Is(e, errPurged) {
+				write(w, 409, map[string]string{"error": "record was permanently removed"})
+				return
+			}
 			log.Print(e)
 			write(w, 500, map[string]string{"error": "database failure"})
 			return
 		}
 		write(w, 200, v)
+	})
+	mux.HandleFunc("POST /api/sync/purge", func(w http.ResponseWriter, r *http.Request) {
+		var v struct {
+			ID       string `json:"id"`
+			Expected int64  `json:"expected"`
+		}
+		if !read(w, r, &v) {
+			return
+		}
+		if !idPattern.MatchString(v.ID) || v.Expected <= 0 {
+			write(w, 400, map[string]string{"error": "invalid purge request"})
+			return
+		}
+		history := r.Header.Get("DayOS-History")
+		if history == "" {
+			write(w, http.StatusPreconditionRequired, map[string]string{"error": "workspace history required"})
+			return
+		}
+		res, err := s.purge(v.ID, v.Expected, history)
+		if writeHistoryMismatch(w, err) {
+			return
+		}
+		if err != nil {
+			switch {
+			case errors.Is(err, errMissing):
+				write(w, 404, map[string]string{"error": "not found"})
+			case errors.Is(err, errPurgeStale), errors.Is(err, errPurgeBlocked), errors.Is(err, errPurged):
+				write(w, 409, map[string]string{"error": err.Error()})
+			default:
+				log.Print(err)
+				write(w, 500, map[string]string{"error": "database failure"})
+			}
+			return
+		}
+		write(w, 200, res)
 	})
 	mux.HandleFunc("POST /api/sync/conflicts/resolve", func(w http.ResponseWriter, r *http.Request) {
 		var v struct {
@@ -182,6 +221,8 @@ func (s *service) handler() http.Handler {
 			}
 			if errors.Is(e, errMissing) {
 				write(w, 404, map[string]string{"error": "not found"})
+			} else if errors.Is(e, errPurged) {
+				write(w, 409, map[string]string{"error": "record was permanently removed"})
 			} else {
 				log.Print(e)
 				write(w, 500, map[string]string{"error": "database failure"})

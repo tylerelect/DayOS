@@ -1,0 +1,16 @@
+appId: local.dayos.ios
+---
+- stopApp
+- launchApp
+- tapOn: "Tasks"
+- tapOn: "Add"
+- scrollUntilVisible:
+    element: "Priority"
+    direction: DOWN
+- tapOn: "Priority"
+- tapOn: "High"
+- tapOn: "Title"
+- inputText: "Synthetic priority task"
+- tapOn: "Save"
+- assertVisible: "Synthetic priority task"
+- assertVisible: "High priority"

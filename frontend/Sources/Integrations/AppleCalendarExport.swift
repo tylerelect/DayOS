@@ -26,6 +26,7 @@ final class AppleCalendarExport {
             var count = 0
             var issue: String?
             for var record in store.state.allRecords where store.calendarWritesEnabled && (record.kind == "event" ? (record.appleTarget ?? "calendar") == "calendar" : record.kind == "task" && record.appleTarget == "calendar") && record.appleApproved == true && !record.deleted && !blocked.contains(record.id) {
+                try Task.checkCancellation()
                 if !store.endpoint.isEmpty && (!store.connected || store.state.pending.contains(where: { $0.record.id == record.id })) { continue }
                 let start = date(record.start) ?? (record.kind == "task" ? date(record.due).map { Calendar.current.startOfDay(for: $0) } : nil)
                 let end = date(record.end) ?? (record.kind == "task" && record.start.isEmpty && !record.due.isEmpty ? start.flatMap { Calendar.current.date(byAdding: .day, value: 1, to: $0) } : nil)
@@ -44,10 +45,20 @@ final class AppleCalendarExport {
                 if record.appleLink != nil && linkedByID == nil && linkedByURL.isEmpty { status = "Linked calendar copy unavailable"; return }
                 let existing = linkedByID ?? linkedByURL.first
                 let allDay = record.allDay == true || (record.kind == "task" && record.start.isEmpty && !record.due.isEmpty)
-                let desired = fingerprint(title: record.title, notes: record.body, start: start, end: end, allDay: allDay, rules: rules)
+                let desired = Self.fingerprint(title: record.title, notes: record.body, start: start, end: end, allDay: allDay, rules: rules)
                 let event = existing ?? EKEvent(eventStore: eventStore)
                 let observed = existing.map(fingerprint)
                 if let observed, observed != desired, observed != record.appleCopyBaseline {
+                    if desired == record.appleCopyBaseline {
+                        guard let imported = importedCopy(event, into: record) else {
+                            issue = "Apple Calendar copy change cannot be represented safely: " + record.title
+                            continue
+                        }
+                        record = imported
+                        try store.persistEdit(record)
+                        count += 1
+                        continue
+                    }
                     issue = "Calendar copy changed in Apple: " + record.title
                     continue
                 }
@@ -72,6 +83,7 @@ final class AppleCalendarExport {
                 count += 1
             }
             for var record in store.state.allRecords where record.deleted && ["event", "task"].contains(record.kind) && !blocked.contains(record.id) {
+                try Task.checkCancellation()
                 if !store.endpoint.isEmpty && (!store.connected || store.state.pending.contains(where: { $0.record.id == record.id })) { continue }
                 guard record.appleDeleteRequested == true, record.appleIssue == nil,
                       record.appleBaseline == nil || record.appleOriginalRemoved == true,
@@ -94,21 +106,92 @@ final class AppleCalendarExport {
     }
 
     private func fingerprint(_ event: EKEvent) -> String {
-        fingerprint(title: event.title ?? "", notes: event.notes ?? "", start: event.startDate, end: event.endDate, allDay: event.isAllDay, rules: event.recurrenceRules)
+        Self.fingerprint(title: event.title ?? "", notes: event.notes ?? "", start: event.startDate, end: event.endDate, allDay: event.isAllDay, rules: event.recurrenceRules)
     }
 
-    private func fingerprint(title: String, notes: String, start: Date, end: Date, allDay: Bool, rules: [EKRecurrenceRule]?) -> String {
-        let fields = [title, notes, start.ISO8601Format(), end.ISO8601Format(), String(allDay)] + (rules ?? []).map {
-            let days = ($0.daysOfTheWeek ?? []).map { "\($0.dayOfTheWeek.rawValue):\($0.weekNumber)" }.sorted().joined(separator: ",")
-            let months = ($0.daysOfTheMonth ?? []).map(\.stringValue).sorted().joined(separator: ",")
-            return "\($0.frequency.rawValue)|\($0.interval)|\(days)|\(months)"
+    static func fingerprint(title: String, notes: String, start: Date, end: Date, allDay: Bool, rules: [EKRecurrenceRule]?) -> String {
+        func values(_ numbers: [NSNumber]?) -> String { (numbers ?? []).map(\.stringValue).sorted().joined(separator: ",") }
+        let recurrence = (rules ?? []).map { rule in
+            let days = (rule.daysOfTheWeek ?? []).map { "\($0.dayOfTheWeek.rawValue):\($0.weekNumber)" }.sorted().joined(separator: ",")
+            let monthDays = values(rule.daysOfTheMonth)
+            let base = "\(rule.frequency.rawValue)|\(rule.interval)|\(days)|\(monthDays)"
+            let extended = [values(rule.monthsOfTheYear), values(rule.weeksOfTheYear),
+                            values(rule.daysOfTheYear), values(rule.setPositions),
+                            rule.recurrenceEnd?.endDate?.ISO8601Format() ?? "",
+                            rule.recurrenceEnd.map { String($0.occurrenceCount) } ?? ""]
+            // Keep hashes from prior releases stable for the recurrence fields they already covered.
+            return extended.allSatisfy(\.isEmpty) ? base : base + "|" + extended.joined(separator: "|")
         }
+        let fields = [title, notes, start.ISO8601Format(), end.ISO8601Format(), String(allDay)] + recurrence
         let encoded = fields.map { "\($0.utf8.count):" + $0 }.joined()
         return Capture.stableID("copy", encoded)
     }
 
     private func date(_ value: String) -> Date? {
         PlannerDates.calendarInstant(value)
+    }
+
+    private func importedCopy(_ event: EKEvent, into record: Record) -> Record? {
+        guard record.kind == "event", !event.isDetached, event.occurrenceDate == nil else { return nil }
+        if let zone = event.timeZone ?? event.calendar.timeZone, zone != .current { return nil }
+        let recurrence = Self.recurrenceValue(event.recurrenceRules)
+        guard recurrence.supported else { return nil }
+        let start: String
+        let end: String
+        if event.isAllDay {
+            var calendar = Calendar.current
+            if let zone = event.timeZone ?? event.calendar.timeZone { calendar.timeZone = zone }
+            start = PlannerDates.dayKey(event.startDate, calendar: calendar)
+            end = PlannerDates.dayKey(event.endDate, calendar: calendar)
+            guard end > start else { return nil }
+        } else {
+            start = event.startDate.ISO8601Format()
+            end = event.endDate.ISO8601Format()
+        }
+        guard event.endDate > event.startDate,
+              let title = event.title, title.utf8.count <= 1000 else { return nil }
+        let notes = event.notes ?? ""
+        guard notes.utf8.count <= 200_000 else { return nil }
+        var imported = record
+        imported.title = title
+        imported.body = notes
+        imported.start = start
+        imported.end = end
+        imported.allDay = event.isAllDay
+        imported.recurrence = recurrence.value
+        imported.appleCopyBaseline = fingerprint(event)
+        return imported
+    }
+
+    private static func recurrenceValue(_ rules: [EKRecurrenceRule]?) -> (supported: Bool, value: String?) {
+        guard let rules, !rules.isEmpty else { return (true, nil) }
+        guard rules.count == 1, let rule = rules.first, (1...99).contains(rule.interval),
+              rule.recurrenceEnd == nil,
+              (rule.monthsOfTheYear ?? []).isEmpty, (rule.weeksOfTheYear ?? []).isEmpty,
+              (rule.daysOfTheYear ?? []).isEmpty, (rule.setPositions ?? []).isEmpty else { return (false, nil) }
+        let frequency: String
+        switch rule.frequency {
+        case .daily: frequency = "DAILY"
+        case .weekly: frequency = "WEEKLY"
+        case .monthly: frequency = "MONTHLY"
+        default: return (false, nil)
+        }
+        let weekdays: [EKWeekday: String] = [.monday: "MO", .tuesday: "TU", .wednesday: "WE",
+                                             .thursday: "TH", .friday: "FR", .saturday: "SA", .sunday: "SU"]
+        let days = (rule.daysOfTheWeek ?? []).map { day -> (String, Int)? in
+            guard day.weekNumber == 0, let code = weekdays[day.dayOfTheWeek] else { return nil }
+            return (code, day.dayOfTheWeek.rawValue)
+        }
+        guard days.allSatisfy({ $0 != nil }) else { return (false, nil) }
+        let monthDays = (rule.daysOfTheMonth ?? []).map(\.intValue)
+        guard monthDays.count <= 1, monthDays.allSatisfy({ (1...31).contains($0) }) else { return (false, nil) }
+        var fields = ["FREQ=" + frequency]
+        if rule.interval != 1 { fields.append("INTERVAL=\(rule.interval)") }
+        if !days.isEmpty {
+            fields.append("BYDAY=" + days.compactMap { $0 }.sorted { $0.1 < $1.1 }.map { $0.0 }.joined(separator: ","))
+        }
+        if let monthDay = monthDays.first { fields.append("BYMONTHDAY=\(monthDay)") }
+        return (true, fields.joined(separator: ";"))
     }
 
     static func recurrenceRules(_ value: String?) -> [EKRecurrenceRule]? {

@@ -220,12 +220,22 @@ struct RootView: View {
 
 struct RecentlyDeletedView: View {
     let store: AppStore
+    @State private var removing: Record?
     var body: some View {
-        List(store.state.allRecords.filter(\.deleted).sorted { $0.title < $1.title }) { record in
+        List(store.state.allRecords.filter { $0.deleted && $0.purged != true }.sorted { $0.title < $1.title }) { record in
             HStack {
                 Text(record.title)
                 Spacer()
                 Button("Restore") { var r = record; r.deleted = false; _ = store.edit(r) }
+                Button("Remove permanently…", role: .destructive) { removing = record }
+                    .confirmationDialog("Permanently remove this item?", isPresented: Binding(
+                        get: { removing?.id == record.id },
+                        set: { if !$0 && removing?.id == record.id { removing = nil } }
+                    ), titleVisibility: .visible, presenting: removing) { selected in
+                        Button("Remove permanently", role: .destructive) { Task { await store.purge(selected); removing = nil } }
+                    } message: { _ in
+                        Text("Removes its content from the active workspace. Offline devices, Recovery, and backups may retain copies. Linked Apple items must be resolved first.")
+                    }
             }
         }
     }

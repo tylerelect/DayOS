@@ -40,6 +40,16 @@ struct PlannerTests {
         #expect(try JSONDecoder().decode(Record.self, from: JSONEncoder().encode(r)) == r)
         #expect(PlannerDates.completions([r], calendar: calendar)["2026-12-01"] == 1)
     }
+    @Test func taskPriorityRoundTripsAndAppearsInConflictDifferences() throws {
+        let legacy = try JSONDecoder().decode(Record.self, from: Data(#"{"id":"old","kind":"task","title":"Old","body":"","project":"","due":"","start":"","end":"","done":false,"deleted":false,"source":"Manual","model":"","created":"2026-12-01T00:00:00Z","revision":0}"#.utf8))
+        #expect(legacy.priority == nil)
+        var updated = legacy
+        updated.priority = "high"
+        #expect(try JSONDecoder().decode(Record.self, from: JSONEncoder().encode(updated)).priority == "high")
+        #expect(updated.differences(from: legacy).contains("Priority: None → High"))
+        updated.priority = "none"
+        #expect(updated.differences(from: legacy).isEmpty == false)
+    }
     @Test func overlapBoundariesAndCompletedWork() throws {
         let start = try #require(PlannerDates.instant("2026-12-01T14:00:00Z"))
         let event = Record(id: "meeting", kind: "event", title: "Meeting", start: start.ISO8601Format(), end: start.addingTimeInterval(3600).ISO8601Format())

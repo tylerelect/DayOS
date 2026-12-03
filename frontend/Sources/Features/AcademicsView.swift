@@ -4,16 +4,17 @@ import DayCore
 struct AcademicsView: View {
     let store: AppStore
     let edit: (Record) -> Void
+    private var visibleRecords: [Record] { store.records.filter { store.profileIsVisible($0) } }
     var body: some View {
         List {
             Button("New subject", systemImage: "plus") { edit(Record(kind: "subject", title: "")) }
-            ForEach(store.records.filter { $0.kind == "subject" }.sorted { $0.title < $1.title }) { subject in
-                let tasks = store.records.filter { $0.kind == "task" && $0.project == subject.id && ($0.parent ?? "").isEmpty }
+            ForEach(visibleRecords.filter { $0.kind == "subject" }.sorted { $0.title < $1.title }) { subject in
+                let tasks = visibleRecords.filter { $0.kind == "task" && $0.project == subject.id && ($0.parent ?? "").isEmpty }
                 Section {
                     ProgressView(value: tasks.isEmpty ? 0 : Double(tasks.filter(\.done).count) / Double(tasks.count))
                     ForEach(tasks) { task in
                         taskRow(task)
-                        let sessions = store.records.filter { $0.kind == "task" && $0.parent == task.id }
+                        let sessions = visibleRecords.filter { $0.kind == "task" && $0.parent == task.id }
                         if !sessions.isEmpty {
                             let planned = sessions.reduce(0) { $0 + ($1.estimatedMinutes ?? 0) }
                             let completed = sessions.filter(\.done).reduce(0) { $0 + ($1.estimatedMinutes ?? 0) }
@@ -37,7 +38,7 @@ struct AcademicsView: View {
             Button(task.done ? "Reopen" : "Complete", systemImage: task.done ? "checkmark.circle.fill" : "circle") { var r = task; r.done.toggle(); _ = store.edit(r) }.labelStyle(.iconOnly).buttonStyle(.borderless)
             VStack(alignment: .leading) {
                 Text(task.title).strikethrough(task.done)
-                Text([task.due.isEmpty ? nil : "Due " + PlannerDates.display(task.due), task.estimatedMinutes.map { "\($0) min" }, PlannerDates.instant(task.start)?.formatted()].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                Text([task.due.isEmpty ? nil : "Due " + PlannerDates.display(task.due), task.priorityLabel, task.estimatedMinutes.map { "\($0) min" }, PlannerDates.instant(task.start)?.formatted()].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(); Button("Edit", systemImage: "pencil") { edit(task) }.labelStyle(.iconOnly).buttonStyle(.borderless)
         }

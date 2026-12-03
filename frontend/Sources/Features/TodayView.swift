@@ -168,7 +168,7 @@ struct TodayView: View {
                 ForEach(tasks.prefix(12)) { r in
                     HStack {
                         Button("Complete", systemImage: "circle") { var v = r; v.done = true; _ = store.edit(v) }.labelStyle(.iconOnly).buttonStyle(.plain)
-                        Button { edit(r) } label: { VStack(alignment: .leading) { Text(r.title); if !r.due.isEmpty { Text("Due " + PlannerDates.display(r.due)).font(.caption).foregroundStyle(.secondary) } } }.buttonStyle(.plain)
+                        Button { edit(r) } label: { VStack(alignment: .leading) { Text(r.title); if let priority = r.priorityLabel { Text(priority).font(.caption).foregroundStyle(.secondary) }; if !r.due.isEmpty { Text("Due " + PlannerDates.display(r.due)).font(.caption).foregroundStyle(.secondary) } } }.buttonStyle(.plain)
                     }
                 }
                 Button("New task", systemImage: "plus") { edit(Record(kind: "task", title: "")) }
@@ -249,6 +249,7 @@ struct DailyPlanDetail: View {
                 Button { edit(record) } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(record.title).foregroundStyle(.primary)
+                        if let priority = record.priorityLabel { Text(priority).font(.caption).foregroundStyle(.secondary) }
                         if PlannerDates.isAllDay(record) { Text("All day").font(.caption).foregroundStyle(.secondary) }
                         else if let date = PlannerDates.instant(record.start) { Text(date.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary) }
                         else if !record.due.isEmpty { Text("Due \(PlannerDates.display(record.due))").font(.caption).foregroundStyle(.secondary) }

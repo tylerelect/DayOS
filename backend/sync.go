@@ -26,6 +26,7 @@ type Record struct {
 	CompletedAt            string `json:"completedAt,omitempty"`
 	Parent                 string `json:"parent,omitempty"`
 	EstimatedMinutes       int    `json:"estimatedMinutes,omitempty"`
+	Priority               string `json:"priority,omitempty"`
 	AllDay                 *bool  `json:"allDay,omitempty"`
 	CalendarOverride       bool   `json:"calendarOverride,omitempty"`
 	Profile                string `json:"profile,omitempty"`
@@ -48,6 +49,7 @@ type Record struct {
 	AppleApproved          bool   `json:"appleApproved,omitempty"`
 	AppleTarget            string `json:"appleTarget,omitempty"`
 	Deleted                bool   `json:"deleted"`
+	Purged                 bool   `json:"purged,omitempty"`
 	Source                 string `json:"source"`
 	Model                  string `json:"model"`
 	Created                string `json:"created"`
@@ -91,6 +93,17 @@ type service struct {
 var idPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
 func validRecord(r Record) bool {
+	if r.Purged {
+		return false
+	}
+	if r.Priority != "" && r.Kind != "task" {
+		return false
+	}
+	switch r.Priority {
+	case "", "none", "low", "medium", "high":
+	default:
+		return false
+	}
 	if r.AppleCompletionOf != "" && (r.Kind != "task" || !idPattern.MatchString(r.AppleCompletionOf) || r.AppleCompletionOf == r.ID) {
 		return false
 	}
@@ -185,9 +198,18 @@ func (s *service) record(id string) (Record, error) {
 	return decode[Record](r[0][0])
 }
 func (s *service) saveRecord(r Record) (Record, error) {
+	if purged, e := s.isPurged(r.ID); e != nil {
+		return r, e
+	} else if purged {
+		return r, errPurged
+	}
 	old, e := s.record(r.ID)
 	if e != nil {
 		return r, e
+	}
+	// Older clients omit priority when editing tasks; preserve it unless the new client explicitly sends "none".
+	if r.Priority == "" && r.Kind == "task" && old.Kind == "task" {
+		r.Priority = old.Priority
 	}
 	// Legacy clients omit the original-item baseline while editing other fields.
 	if r.AppleBaseline == "" {
@@ -280,6 +302,11 @@ func (s *service) mutate(m Mutation, history string) (res Result, e error) {
 		if err := s.checkHistory(history); err != nil {
 			return err
 		}
+		if purged, err := s.isPurged(m.Record.ID); err != nil {
+			return err
+		} else if purged {
+			return errPurged
+		}
 		hash := sha256.Sum256([]byte(encode(m)))
 		fingerprint := hex.EncodeToString(hash[:])
 		r, err := s.db.query("SELECT payload,request_hash FROM receipts WHERE id=?", m.ID)
@@ -301,7 +328,11 @@ func (s *service) mutate(m Mutation, history string) (res Result, e error) {
 			return errMacState
 		}
 		if old.Revision != m.Base {
-			c := Conflict{ID: m.ID, Local: m.Record, Server: old}
+			local := m.Record
+			if local.Priority == "" && local.Kind == "task" && old.Kind == "task" {
+				local.Priority = old.Priority
+			}
+			c := Conflict{ID: m.ID, Local: local, Server: old}
 			if err = s.saveConflict(c); err != nil {
 				return err
 			}
@@ -348,6 +379,11 @@ func (s *service) resolve(id, choice string, expected int64, history string) (re
 		c, err := decode[Conflict](rows[0][0])
 		if err != nil {
 			return err
+		}
+		if purged, err := s.isPurged(c.Local.ID); err != nil {
+			return err
+		} else if purged {
+			return errPurged
 		}
 		if c.Resolved {
 			res.Conflict = &c

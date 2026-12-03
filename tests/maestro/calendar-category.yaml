@@ -1,0 +1,18 @@
+appId: local.dayos.ios
+---
+- launchApp
+- tapOn:
+    text: "Calendar"
+    index: 1
+- scrollUntilVisible:
+    element: "Add event"
+    direction: DOWN
+- tapOn: "Add event"
+- assertVisible: "Category"
+- tapOn: "Category"
+- tapOn: "Work"
+- tapOn: "Title"
+- inputText: "Synthetic calendar category"
+- tapOn: "Save"
+- assertVisible: "Synthetic calendar category"
+- assertVisible: "Work"

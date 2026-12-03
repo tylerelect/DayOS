@@ -1,3 +1,11 @@
+# Working-tree audit update — 2026-12-03
+
+Calendar import now covers the previous 21 days and next two years. Future-series checks use the same endpoint and stop if an affected occurrence cannot be matched. Event editors expose Personal, Work and School categories; native saves request a sync. Academics applies the profile visibility filter. Tasks support low, medium and high priority on native and web, with legacy-client preservation. See [FINAL_AUDIT.md](FINAL_AUDIT.md) for remaining gaps and verification limits. This is source status, not a deployment or a claim of complete provider acceptance.
+
+Tasks with the same deadline now sort by priority in the task list and daily plan. In native hourly calendar views, dragging a timed event, scheduled task or all-day event opens its proposed move in the editor for review. A task's deadline is preserved. Simulator interaction testing remains pending.
+
+Eligible iOS background refreshes now attempt enabled Calendar synchronization when full Calendar access has already been granted. iOS controls whether and when refreshes run; real-device background behavior remains unverified.
+
 # Apple synchronization and planner update
 
 Authorized Apple devices can reconcile supported fields on original Calendar events and Reminders, apply confirmed deletions and surface competing edits. Missing originals are reviewed individually. Original recurring reminders and EventKit identifier changes still have limits. The native and web planners share Apple conflict choices and deletion intent. See [integration settings and limits](docs/INTEGRATIONS.md).

@@ -57,10 +57,34 @@ import DayCore
         return Capture.stableID("reminder", external.flatMap { $0.isEmpty ? nil : $0 } ?? item.calendarItemIdentifier)
     }
 
+    private func copyFingerprint(title: String, rules: [EKRecurrenceRule]?) -> String {
+        let anchor = Date(timeIntervalSince1970: 0)
+        return AppleCalendarExport.fingerprint(title: title, notes: "", start: anchor, end: anchor, allDay: false, rules: rules)
+    }
+
+    private func copyFingerprint(_ item: EKReminder) -> String {
+        copyFingerprint(title: item.title ?? "", rules: item.recurrenceRules)
+    }
+
+    private func linkedURL(_ id: String, projection: ReminderProjection, copyFingerprint: String) -> URL? {
+        guard let url = ReminderLink(id: id, baseline: projection).url,
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        components.fragment = "copy=" + copyFingerprint
+        return components.url
+    }
+
+    private func linkedCopyFingerprint(_ item: EKReminder) -> String? {
+        guard let url = item.url,
+              let fragment = URLComponents(url: url, resolvingAgainstBaseURL: false)?.fragment,
+              fragment.hasPrefix("copy=") else { return nil }
+        return String(fragment.dropFirst("copy=".count))
+    }
+
     private func syncOriginals(_ reminders: [EKReminder], store: AppStore) -> [String] {
         var issues: [String] = []
         let groups = Dictionary(grouping: reminders) { originalID($0) }
         for (id, items) in groups {
+            if Task.isCancelled { break }
             guard items.count == 1, let item = items.first else {
                 issues.append("Multiple Apple reminders share an identifier. Review the duplicate reminders.")
                 continue
@@ -185,16 +209,25 @@ import DayCore
         // Do not overwrite iCloud using a stale server view. Local-only workspaces are allowed.
         let canWrite = currentMode == .writer && (store.endpoint.isEmpty || store.connected) && !store.syncing
         for (id, record) in records.sorted(by: { $0.key < $1.key }) {
+            if Task.isCancelled { break }
             guard !blocked.contains(id) else { continue }
             let items = existing[id] ?? []
             guard items.count <= 1 else { issues.append("Duplicate links for \(record.title)"); continue }
             let item = items.first
+            let rules = AppleCalendarExport.recurrenceRules(record.recurrence)
+            if record.recurrence?.isEmpty == false && rules == nil {
+                issues.append("Unsupported recurrence rule for \(record.title)"); continue
+            }
             if record.deleted {
                 let pending = !store.endpoint.isEmpty && store.state.pending.contains { $0.record.id == id }
                 if record.appleDeleteRequested == true, record.appleIssue == nil,
                    (record.appleBaseline == nil || record.appleOriginalRemoved == true),
-                   let item, let link = ReminderLink(url: item.url), link.id == id,
-                   link.baseline == ReminderProjection(done: item.isCompleted, date: date(item)), canWrite, !pending {
+                   let item, let link = ReminderLink(url: item.url), link.id == id {
+                    let observedCopy = copyFingerprint(item)
+                    guard observedCopy == (linkedCopyFingerprint(item) ?? record.appleCopyBaseline ?? copyFingerprint(title: record.title, rules: rules)) else {
+                        issues.append("Apple reminder copy changed: \(record.title)"); continue
+                    }
+                    guard link.baseline == ReminderProjection(done: item.isCompleted, date: date(item)), canWrite, !pending else { continue }
                     do {
                         try eventStore.remove(item, commit: true)
                         var removed = record
@@ -202,13 +235,11 @@ import DayCore
                         removed.appleDeleteSeries = nil
                         removed.appleApproved = nil
                         removed.appleLink = nil
+                        removed.appleCopyBaseline = nil
                         try store.persistEdit(removed)
                     } catch { issues.append("Could not remove \(record.title) from Apple Reminders: \(error.localizedDescription)") }
                 }
                 continue
-            }
-            if record.recurrence?.isEmpty == false && AppleCalendarExport.recurrenceRules(record.recurrence) == nil {
-                issues.append("Unsupported recurrence rule for \(record.title)"); continue
             }
             let local = ReminderProjection(record)
             // Avoid exporting unacknowledged changes in a paired workspace; the durable DayOS outbox remains authoritative.
@@ -220,6 +251,17 @@ import DayCore
             }
             do {
                 if let item, let link = ReminderLink(url: item.url) {
+                    let observedCopy = copyFingerprint(item)
+                    if let baseline = linkedCopyFingerprint(item) ?? record.appleCopyBaseline {
+                        guard observedCopy == baseline else {
+                            issues.append("Apple reminder copy changed: \(record.title)"); continue
+                        }
+                    } else {
+                        // Older links have no title/rule baseline. Adopt only an exact DayOS match.
+                        guard observedCopy == copyFingerprint(title: record.title, rules: rules) else {
+                            issues.append("Apple reminder copy changed: \(record.title)"); continue
+                        }
+                    }
                     let apple = ReminderProjection(done: item.isCompleted, date: date(item))
                     if apple == local { verified.insert(id) }
                     guard canWrite, !pending else { continue }
@@ -240,29 +282,43 @@ import DayCore
                         // Wait for server acknowledgement before changing the shared baseline.
                         continue
                     }
-                    let rules = AppleCalendarExport.recurrenceRules(record.recurrence) ?? []
+                    let rules = rules ?? []
                     let currentRules = item.recurrenceRules ?? []
                     let recurrenceChanged = currentRules.count != rules.count || zip(currentRules, rules).contains { !$0.isEqual($1) }
-                    if merged != apple || link.baseline != merged || item.title != record.title || recurrenceChanged {
+                    let desiredCopy = copyFingerprint(title: record.title, rules: rules)
+                    if merged != apple || link.baseline != merged || item.title != record.title || recurrenceChanged || linkedCopyFingerprint(item) != desiredCopy {
                         item.title = record.title
                         if merged.minute != apple.minute || merged.minute != link.baseline.minute { writeDate(merged.date, to: item) }
                         if item.isCompleted != merged.done { item.isCompleted = merged.done }
-                        item.url = ReminderLink(id: id, baseline: merged).url
-                        item.recurrenceRules = AppleCalendarExport.recurrenceRules(record.recurrence)
+                        guard let url = linkedURL(id, projection: merged, copyFingerprint: desiredCopy) else {
+                            throw AppError(message: "Could not encode the DayOS reminder link.")
+                        }
+                        item.url = url
+                        item.recurrenceRules = rules.isEmpty ? nil : rules
                         try eventStore.save(item, commit: true)
                     }
-                    if record.appleLink != item.calendarItemIdentifier {
-                        var linked = record; linked.appleLink = item.calendarItemIdentifier; _ = store.edit(linked)
+                    if record.appleLink != item.calendarItemIdentifier || record.appleCopyBaseline != desiredCopy {
+                        var linked = record
+                        linked.appleLink = item.calendarItemIdentifier
+                        linked.appleCopyBaseline = desiredCopy
+                        try store.persistEdit(linked)
                     }
                     verified.insert(id)
                 } else if canWrite, !pending, !record.done, record.appleLink == nil {
                     let reminder = EKReminder(eventStore: eventStore); reminder.calendar = list
                     reminder.title = record.title
-                    reminder.url = ReminderLink(id: id, baseline: local).url
-                    reminder.recurrenceRules = AppleCalendarExport.recurrenceRules(record.recurrence)
+                    let desiredCopy = copyFingerprint(title: record.title, rules: rules)
+                    guard let url = linkedURL(id, projection: local, copyFingerprint: desiredCopy) else {
+                        throw AppError(message: "Could not encode the DayOS reminder link.")
+                    }
+                    reminder.url = url
+                    reminder.recurrenceRules = rules
                     writeDate(local.date, to: reminder)
                     try eventStore.save(reminder, commit: true)
-                    var linked = record; linked.appleLink = reminder.calendarItemIdentifier; _ = store.edit(linked)
+                    var linked = record
+                    linked.appleLink = reminder.calendarItemIdentifier
+                    linked.appleCopyBaseline = desiredCopy
+                    try store.persistEdit(linked)
                     verified.insert(id)
                 }
             } catch { verified.remove(id); issues.append("Could not sync \(record.title): \(error.localizedDescription)") }

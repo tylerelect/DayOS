@@ -13,6 +13,8 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
     public var completedAt: String? = nil
     public var parent: String? = nil
     public var estimatedMinutes: Int? = nil
+    public var priority: String? = nil
+    public var purged: Bool? = nil
     public var allDay: Bool? = nil
     public var calendarOverride: Bool? = nil
     public var profile: String? = nil
@@ -33,6 +35,13 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
     public var appleOriginalRemoved: Bool?
 
     public var hasLinkedAppleItem: Bool { appleBaseline != nil || appleLink != nil }
+    public var priorityLabel: String? {
+        guard let priority, ["low", "medium", "high"].contains(priority) else { return nil }
+        return priority.capitalized + " priority"
+    }
+    public var priorityRank: Int {
+        switch priority { case "high": 0; case "medium": 1; case "low": 2; default: 3 }
+    }
     public var confirmedDeletion: Record {
         var record = self
         record.deleted = true
@@ -85,6 +94,9 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
         var result: [String] = []
         if title != other.title { result.append("Title: \(other.title) → \(title)") }
         if due != other.due { result.append("Due: \(other.due.isEmpty ? "None" : other.due) → \(due.isEmpty ? "None" : due)") }
+        let thisPriority = priority.flatMap { $0.isEmpty ? nil : $0 } ?? "none"
+        let otherPriority = other.priority.flatMap { $0.isEmpty ? nil : $0 } ?? "none"
+        if thisPriority != otherPriority { result.append("Priority: \(otherPriority.capitalized) → \(thisPriority.capitalized)") }
         if body != other.body { result.append("Details differ") }
         if project != other.project { result.append("Project differs") }
         if parent != other.parent || estimatedMinutes != other.estimatedMinutes { result.append("Study plan differs") }

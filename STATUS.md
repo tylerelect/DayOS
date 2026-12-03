@@ -4,7 +4,7 @@ Documentation baseline: DayOS 0.2.5 maintenance source archive, updated 2026-12-
 
 | Area | Current source status | Remaining acceptance / work |
 |---|---|---|
-| Calendar | Month, day, 3-day, week, agenda, responsive hourly lanes, separate all-day rows and event creation/editing | Provider testing for linked originals and future-series edits. Original Calendar imports remain bounded to the last seven and next 90 days. |
+| Calendar | Month, day, 3-day, week, agenda, responsive hourly lanes, separate all-day rows and event creation/editing | Provider testing for linked originals and future-series edits. Original Calendar imports remain bounded to the last 21 days and next two years. |
 | Academics | Subjects, tasks, deadlines, estimates and independent study sessions | Native SDK/device testing and scheduling UX |
 | Tasks / progress | Completion timestamps, home progress, completed filters, 84-day adaptive heatmap | Device rendering, legacy completion dates not fabricated |
 | Recurrence | Editable series, occurrence evidence, staged Save/discard, reversible Ignore, confirmed deletion, and approved Apple recurrence copies | Broader provider and device acceptance |

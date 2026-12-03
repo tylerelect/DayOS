@@ -85,7 +85,8 @@ public struct SyncState: Codable, Equatable, Sendable {
     private mutating func applyConflict(_ conflict: Conflict) {
         // A retried mutation can return the original receipt after a newer feed entry arrived.
         if let known = conflicts[conflict.id],
-           known.resolved || known.server.revision > conflict.server.revision { return }
+           (known.resolved && conflict.local.purged != true && conflict.server.purged != true) ||
+            known.server.revision > conflict.server.revision { return }
         conflicts[conflict.id] = conflict
     }
     public mutating func apply(_ page: Page) {

@@ -26,6 +26,8 @@ All fields below are present in the common native wire record (empty strings whe
 
 Original Calendar scope uses optional `appleRecurringEvent` and a one-shot `appleFutureEvents` edit request. The authorized writer validates that the anchor remains a linked recurring occurrence. Reminder history can set `appleCompletionOf` to the completed original ID. When that original still has the same due date and a recorded completion, the server copies its completion timestamp to the history record.
 
+Tasks may carry `priority`: `none`, `low`, `medium`, or `high`. Older clients can omit it; the server preserves the existing value. Updated clients send `none` explicitly to clear a priority.
+
 Original Apple record metadata uses optional `appleIdentity`, `appleContainer` and `appleBaseline` fields. `appleCopyBaseline` tracks an acknowledged Calendar copy. `appleObserved` pins the Apple side of a reconciliation conflict and `appleIssue` describes it. A client can submit `appleResolution` as `apple` or `dayos` with the same observed digest. The native writer checks current Apple content again. A tombstone requests Apple removal only when `appleDeleteRequested` is true. `appleRecurringReminder` reports whether Apple classified an original reminder as repeating. When it repeats, `appleDeleteSeries` records separate whole-series authorization. `appleOriginalRemoved` records confirmed removal so retry can proceed to a linked copy without resubmitting the original removal. Restoring a record clears deletion authorization and acknowledgment. The Go service stores metadata and never accesses EventKit.
 
 ```json

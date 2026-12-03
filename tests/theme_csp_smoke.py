@@ -2,6 +2,7 @@
 """Serve static assets through a synthetic HTTPS origin with the real CSP.
 Verify custom color persistence without requiring a token or live server.
 """
+import contextlib
 import pathlib
 import os
 import re
@@ -10,8 +11,9 @@ from playwright.sync_api import sync_playwright, expect
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WEB = ROOT / 'backend' / 'web'
 policy = re.search(r'"(default-src \'none\'; script-src \'self\'; worker-src [^\"]+)"', (ROOT / 'backend/main.go').read_text()).group(1)
-with sync_playwright() as p:
+with sync_playwright() as p, contextlib.ExitStack() as cleanup:
     browser = p.chromium.launch(executable_path=os.environ.get('CHROMIUM', '/usr/bin/chromium'), headless=True, args=['--no-sandbox'])
+    cleanup.callback(browser.close)
     page = browser.new_page()
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
@@ -32,5 +34,4 @@ with sync_playwright() as p:
         expect(page.locator('#connect')).to_have_css('color', fg)
         assert page.evaluate('window.themeViolations || []') == []
     assert not errors, errors
-    browser.close()
 print('PASS: custom color reload and computed styles with server CSP')

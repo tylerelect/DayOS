@@ -51,9 +51,10 @@ with tempfile.TemporaryDirectory() as d:
         with contextlib.closing(sqlite3.connect(source)) as src, contextlib.closing(sqlite3.connect(destination)) as dst:
             src.backup(dst)
 
-    with sync_playwright() as p:
+    with sync_playwright() as p, contextlib.ExitStack() as cleanup:
         # The strict HTTPS checks run separately in Python. Chrome only sees this temporary test CA.
         browser=p.chromium.launch(executable_path=os.environ.get('CHROMIUM','/usr/bin/chromium'),headless=True,args=['--no-sandbox'])
+        cleanup.callback(browser.close)
         ctx=browser.new_context(ignore_https_errors=True); a=ctx.new_page(); b=ctx.new_page(); errors=[]
         with server():
             for page in (a,b):
@@ -127,5 +128,4 @@ with tempfile.TemporaryDirectory() as d:
             changes=call(url,trust,'/api/sync/changes?after=0')['changes']
             assert any(c.get('record',{}).get('title')=='Browser offline draft' for c in changes)
         assert not errors, errors
-        browser.close()
     print('PASS: rejected writes unblock other edits, two-tab sync, oversized text, literal HTML, conflict resolution, restart persistence, and explicit review of a pending edit after restore')

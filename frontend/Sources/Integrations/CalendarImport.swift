@@ -9,6 +9,12 @@ final class CalendarImport {
     private var busy = false
     private(set) var missing: [Record] = []
 
+    private func window(now: Date = Date()) -> (start: Date, end: Date) {
+        let calendar = Calendar.current
+        return (calendar.date(byAdding: .day, value: -21, to: now) ?? now,
+                calendar.date(byAdding: .year, value: 2, to: now) ?? now)
+    }
+
     func refresh(_ app: AppStore) async throws {
         guard !busy else { return }
         busy = true
@@ -23,6 +29,7 @@ final class CalendarImport {
         var firstError: Error?
         var updatedSeries = false
         for matches in Dictionary(grouping: items, by: { $0.1.id }).values {
+            try Task.checkCancellation()
             guard matches.count == 1, let (event, remote) = matches.first else {
                 firstError = AppError(message: "Ambiguous Calendar identifiers. Matching events were skipped.")
                 continue
@@ -72,8 +79,7 @@ final class CalendarImport {
 
     private func scan(_ app: AppStore) -> ([(EKEvent, Record)], [Record]) {
         let calendars = store.calendars(for: .event)
-        let start = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
-        let end = Calendar.current.date(byAdding: .day, value: 90, to: Date()) ?? Date()
+        let (start, end) = window()
         let predicate = store.predicateForEvents(withStart: start, end: end, calendars: calendars)
         let originals = store.events(matching: predicate).filter { $0.url?.scheme != "dayos" }.map { ($0, project($0)) }
         let records = app.state.allRecords.filter { $0.kind == "event" }
@@ -132,19 +138,22 @@ final class CalendarImport {
         guard let seriesID = event.calendarItemExternalIdentifier, !seriesID.isEmpty else {
             throw AppError(message: "Apple did not provide a stable identifier for this series.")
         }
-        let end = Calendar.current.date(byAdding: .day, value: 90, to: Date()) ?? Date()
+        let end = window().end
         guard event.startDate < end else { return }
         let predicate = store.predicateForEvents(withStart: event.startDate, end: end, calendars: [event.calendar])
         let occurrences = store.events(matching: predicate).filter {
             $0.calendarItemExternalIdentifier == seriesID
         }
         let open = Set(app.unresolved.flatMap { [$0.local.id, $0.server.id] })
-        let records = app.state.allRecords.filter { $0.id != anchorID && $0.kind == "event" }
+        let records = app.state.allRecords.filter { $0.kind == "event" }
         let indexed = Dictionary(grouping: records, by: { $0.appleIdentity })
         for occurrence in occurrences {
             let observed = project(occurrence)
-            guard let matches = indexed[observed.appleIdentity] else { continue }
-            for record in matches where record.appleContainer == observed.appleContainer {
+            let matches = (indexed[observed.appleIdentity] ?? []).filter { $0.appleContainer == observed.appleContainer }
+            guard matches.count == 1 else {
+                throw AppError(message: "A future occurrence could not be matched. Refresh before editing the series.")
+            }
+            for record in matches where record.id != anchorID {
                 guard !record.deleted, record.appleIssue == nil, !open.contains(record.id),
                       record.originalAppleValues == observed.originalAppleValues else {
                     throw AppError(message: "A future occurrence changed or has a conflict. Resolve it before editing the series.")

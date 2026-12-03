@@ -117,7 +117,7 @@ struct SettingsView: View {
                     Toggle("Auto-import calendar while app is active", isOn: Binding(get: { store.calendarAutoImport }, set: { store.setCalendarAuto($0) }))
                     Toggle("Sync edits and confirmed deletions to original calendar events", isOn: Bindable(store).originalCalendarWrites)
                     Toggle("Allow approved DayOS events to sync to Apple Calendar", isOn: Binding(get: { store.calendarWritesEnabled }, set: { store.setCalendarWrites($0) }))
-                    Text("Import reads the previous 7 and next 90 days. Allow original changes on one Apple device. Approve each new copy separately.").font(.caption).foregroundStyle(.secondary)
+                    Text("Import reads the previous 21 days and next 2 years. Allow original changes on one Apple device. Approve each new copy separately.").font(.caption).foregroundStyle(.secondary)
                     NavigationLink("Review missing calendar events") {
                         MissingCalendarEventsView(store: store)
                     }

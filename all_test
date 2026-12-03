@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Run required checks and the broader tests available on this machine.
+set -euo pipefail
+root=$(cd "$(dirname "$0")" && pwd)
+cd "$root"
+"$root/test"
+if command -v swift >/dev/null 2>&1; then
+    bash tests/check.sh
+else
+    echo 'SKIP portable Go/Swift suite: Swift toolchain unavailable (Go build already checked).'
+fi
+python3 tests/test_background_runner.py
+python3 frontend/linux/tests/check_assets.py
+
+if [[ $(uname -s) == Darwin ]]; then bash tests/native_cache_smoke.sh; fi
+if [[ $(uname -s) == Linux ]]; then
+    work=$(mktemp -d "${TMPDIR:-/tmp}/dayos-linux-test.XXXXXX")
+    trap 'rm -rf -- "$work"' EXIT
+    cp frontend/linux/Cargo.toml "$work/"
+    cp -R frontend/linux/src frontend/linux/assets "$work/"
+    if [[ -f frontend/linux/Cargo.lock ]]; then cp frontend/linux/Cargo.lock "$work/"; fi
+    CARGO_TARGET_DIR="$work/target" cargo test --manifest-path "$work/Cargo.toml"
+fi
+
+python=${DAYOS_TEST_PYTHON:-python3}
+if "$python" -c 'import playwright.sync_api' >/dev/null 2>&1; then
+    if [[ -z ${CHROMIUM:-} && -x '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' ]]; then
+        export CHROMIUM='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+    fi
+    if [[ -n ${CHROMIUM:-} || -x /usr/bin/chromium ]]; then
+        "$python" tests/browser_smoke.py
+        "$python" tests/planner_ui_smoke.py
+        "$python" tests/theme_csp_smoke.py
+    else
+        echo 'SKIP browser tests: set CHROMIUM to a local browser executable.'
+    fi
+else
+    echo 'SKIP browser tests: install Playwright or set DAYOS_TEST_PYTHON.'
+fi
+
+if command -v govulncheck >/dev/null 2>&1; then (cd backend && govulncheck ./...); else echo 'SKIP vulnerability scan: govulncheck unavailable.'; fi
+if [[ ${DAYOS_MAESTRO_SYNTHETIC:-} == 1 && -n ${DAYOS_MAESTRO_DEVICE:-} ]]; then
+    command -v maestro >/dev/null || { echo 'Required for selected Maestro tests: maestro' >&2; exit 1; }
+    export MAESTRO_CLI_NO_ANALYTICS=1
+    for flow in home-menu settings delete-task calendar-category task-priority apple-recurrence; do
+        maestro --device "$DAYOS_MAESTRO_DEVICE" test "tests/maestro/$flow.yaml"
+    done
+else
+    echo 'SKIP Maestro: prepare a dedicated synthetic simulator as described in MAESTRO_TESTING.md.'
+fi

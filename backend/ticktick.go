@@ -197,6 +197,11 @@ func (s *service) importTick(r Record, knownOnly bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.transaction(func() error {
+		if purged, e := s.isPurged(r.ID); e != nil {
+			return e
+		} else if purged {
+			return nil
+		}
 		rows, e := s.db.query("SELECT payload FROM tick_shadow WHERE id=?", r.ID)
 		if e != nil {
 			return e
