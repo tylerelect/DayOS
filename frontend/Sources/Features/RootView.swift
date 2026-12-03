@@ -71,7 +71,7 @@ struct RootView: View {
                 stack(.home) {
                     TodayView(store: store, edit: { editing = $0 }, phoneHome: true)
                         .navigationTitle("Home")
-                        .toolbar { ToolbarItem(placement: .primaryAction) { syncButton } }
+                        
                 }
             } label: { Label("Home", image: "house") }
 
@@ -104,6 +104,7 @@ struct RootView: View {
             Tab(value: NativeNavigation.Tab.settings) {
                 stack(.settings) { SettingsView(store: store, embedded: true) }
             } label: { Label("Settings", image: "cog") }
+            .badge(store.unresolved.count + (store.state.recoveryRequired == true ? 1 : 0))
         }
         .tabBarMinimizeBehavior(.never)
     }
@@ -123,7 +124,6 @@ struct RootView: View {
                 sectionView(navigation.section ?? .today)
                     .navigationTitle((navigation.section ?? .today).rawValue)
                     .toolbar {
-                        ToolbarItem { syncButton }
                         ToolbarItem { settingsButton }
                     }
             }
@@ -133,15 +133,17 @@ struct RootView: View {
     private func stack<Content: View>(_ lane: NativeNavigation.Lane, @ViewBuilder content: () -> Content) -> some View {
         NavigationStack(path: Binding(get: { navigation.path(lane) }, set: { navigation.setPath($0, lane: lane, records: store.state.allRecords, workspaceVersion: store.workspaceVersion) })) {
             content()
+                .modifier(SyncToolbar(store: store))
                 .navigationDestination(for: NativeNavigation.Route.self) { route in
-                    destination(route)
+                    destination(route).modifier(SyncToolbar(store: store))
                 }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { SyncStatusBar(store: store) }
     }
 
     @ViewBuilder private func destination(_ route: NativeNavigation.Route) -> some View {
         switch route {
+        case .settings(let page):
+            SettingsView(store: store, embedded: true, page: page)
         case .section(let section):
             sectionView(section).navigationTitle(section.rawValue)
         case .recurrence(let candidate):
@@ -157,11 +159,6 @@ struct RootView: View {
         }
     }
 
-    private var syncButton: some View {
-        Button("Sync", systemImage: "arrow.clockwise") { Task { await store.sync() } }
-            .disabled(store.state.recoveryRequired == true || store.endpoint.isEmpty)
-    }
-
     private var settingsButton: some View {
         Button { showSettings = true } label: { navigationIcon("cog") }
             .accessibilityLabel("Settings")
@@ -175,14 +172,7 @@ struct RootView: View {
     @ViewBuilder private func sectionView(_ section: SectionID) -> some View {
         switch section {
         case .academics: AcademicsView(store: store, edit: { editing = $0 })
-        case .trash:
-            List(store.state.allRecords.filter(\.deleted).sorted { $0.title < $1.title }) { record in
-                HStack {
-                    Text(record.title)
-                    Spacer()
-                    Button("Restore") { var r = record; r.deleted = false; _ = store.edit(r) }
-                }
-            }
+        case .trash: RecentlyDeletedView(store: store)
         case .today: TodayView(store: store, edit: { editing = $0 })
         case .calendar: PlannerCalendar(store: store, edit: { editing = $0 })
         case .recovery: RecoveryView(store: store)
@@ -191,6 +181,19 @@ struct RootView: View {
         case .projects: RecordList(store: store, kind: "project", edit: { editing = $0 })
         case .inbox: RecordList(store: store, kind: "source", edit: { editing = $0 })
         case .overviews: RecordList(store: store, kind: "overview", edit: { editing = $0 })
+        }
+    }
+}
+
+struct RecentlyDeletedView: View {
+    let store: AppStore
+    var body: some View {
+        List(store.state.allRecords.filter(\.deleted).sorted { $0.title < $1.title }) { record in
+            HStack {
+                Text(record.title)
+                Spacer()
+                Button("Restore") { var r = record; r.deleted = false; _ = store.edit(r) }
+            }
         }
     }
 }
@@ -209,5 +212,25 @@ private extension NativeNavigation.Section {
         case .conflicts: "git-merge"
         case .recovery: "rotate-ccw"
         }
+    }
+}
+
+/// Keep status in the navigation toolbar, leaving the tab bar unobstructed.
+struct SyncToolbar: ViewModifier {
+    let store: AppStore
+    func body(content: Content) -> some View {
+        content.toolbar {
+            #if os(iOS)
+            ToolbarItem(placement: .topBarLeading) { indicator }
+            #else
+            ToolbarItem(placement: .navigation) { indicator }
+            #endif
+        }
+    }
+    private var indicator: some View {
+        Button { Task { await store.sync() } } label: { SyncStatusBar(store: store) }
+            .buttonStyle(.plain)
+            .disabled(store.endpoint.isEmpty || store.state.recoveryRequired == true)
+            .accessibilityHint("Sync now")
     }
 }

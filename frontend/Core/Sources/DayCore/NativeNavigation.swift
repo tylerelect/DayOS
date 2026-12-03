@@ -19,8 +19,12 @@ public final class NativeNavigation {
     }
     public enum Tab: Hashable, Sendable { case home, work, calendar, settings }
     public enum Lane: Hashable, Sendable { case home, work, calendar, settings, split }
+    public enum SettingsPage: String, Hashable, Sendable {
+        case theme = "Theme color", pairing = "Server pairing", calendar = "Apple Calendar", ticktick = "TickTick", reminders = "Apple Reminders", chat = "ChatGPT", capture = "Scan & capture", notifications = "Notifications", intelligence = "Local intelligence", mail = "Apple Mail"
+    }
     public enum Route: Hashable, Sendable {
         case section(Section)
+        case settings(SettingsPage)
         case recurrence(RecurrenceAnalysis.Candidate)
         case evidence, occurrences
         case occurrence(RecurrenceAnalysis.Occurrence)

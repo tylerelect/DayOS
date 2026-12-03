@@ -6,6 +6,7 @@ import DayCore
 struct SettingsView: View {
     let store: AppStore
     var embedded = false
+    var page: NativeNavigation.SettingsPage? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var endpoint = ""
     @State private var token = ""
@@ -17,94 +18,154 @@ struct SettingsView: View {
     @State private var status = ""
     @State private var reminders = TaskReminders.enabled
     var body: some View {
-        if embedded { settingsForm }
+        if let page { detail(page) }
+        else if embedded { settingsForm }
         else {
-            NavigationStack { settingsForm }
+            NavigationStack { settingsForm.modifier(SyncToolbar(store: store)) }
             #if os(macOS)
             .frame(minWidth: 320, minHeight: 400)
             #endif
         }
     }
+    private typealias Page = NativeNavigation.SettingsPage
+    @ViewBuilder private func link(_ page: Page, icon: String) -> some View {
+        if embedded {
+            NavigationLink(value: NativeNavigation.Route.settings(page)) { Label(page.rawValue, image: icon) }
+        } else {
+            NavigationLink(value: page) { Label(page.rawValue, image: icon) }
+        }
+    }
     private var settingsForm: some View {
-        Form {
-            ThemeSettings()
-            if embedded {
-                Section("Workspace management") {
-                    NavigationLink(value: NativeNavigation.Route.section(.conflicts)) { Label("Conflicts", image: "git-merge") }
-                    NavigationLink(value: NativeNavigation.Route.section(.recovery)) { Label("Recovery", image: "rotate-ccw") }
-                }
+        List {
+            Section("Sync status") {
+                SyncStatusBar(store: store, detailed: true)
+                link(.pairing, icon: "rotate-ccw")
             }
-            Section("Server connection") {
-                TextField("HTTPS server URL", text: $endpoint, prompt: Text("https://192.0.2.10:8000")).autocorrectionDisabled()
-                SecureField("Device token", text: $token)
-                Button("Pair / update token") {
-                    Task { await run { try await store.configure(endpoint: endpoint, token: token); token = ""; await store.sync(); return "Paired. \(store.status)" } }
-                }.disabled(token.isEmpty || working)
-                #if os(iOS)
-                Toggle("Sync in the background", isOn: Binding(get: { store.backgroundSyncEnabled }, set: { store.setBackgroundSync($0) }))
-                if store.backgroundSyncEnabled {
-                    Text("iOS chooses when to sync with your DayOS server. \(store.backgroundSyncStatus)")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                #endif
-                Text("Only HTTPS with a trusted certificate is accepted. The device token is stored in Keychain.").font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Connected sources") {
-                Button("Import Apple Calendar", systemImage: "calendar") { Task { await run { let records = try await CalendarImport().read(); return "\(try store.importRecords(records)) changed calendar records queued." } } }.disabled(working)
-                Toggle("Auto-import calendar while app is active", isOn: Binding(get: { store.calendarAutoImport }, set: { store.setCalendarAuto($0) }))
-                Text("Add Google, Outlook and iCloud accounts in Apple Calendar first. Import reads the previous 7 and next 90 days; no calendar changes are written back.").font(.caption).foregroundStyle(.secondary)
-                #if os(macOS)
-                Button("Import Apple Mail", systemImage: "envelope") { Task { await run { let records = try await MailImport.read(); return "\(try store.importRecords(records)) changed emails queued." } } }.disabled(working)
-                Toggle("Auto-import Mail while Mac app is active", isOn: Binding(get: { store.mailAutoImport }, set: { store.setMailAuto($0) }))
-                Text("Experimental read-only capture from recognizable Inbox and Sent folders in configured Mail accounts. Last 14 days, up to 100 messages per folder.").font(.caption).foregroundStyle(.secondary)
-                #endif
-                Text("TickTick: " + store.tickStatusText).font(.caption)
-                Button("Check TickTick status") { Task { await store.refreshTickStatus() } }
-                Button("Import TickTick now") { Task { await store.refreshTickNow() } }
-                Text("TickTick uses a server-side OAuth token. Move Inbox tasks to a regular list if they are not visible.").font(.caption)
-                Toggle("Task follow-up notifications", isOn: $reminders)
-                    .onChange(of: reminders) { _, value in Task { await TaskReminders.setEnabled(value); await store.refreshTaskNotifications(force: true) } }
-            }
-            Section("Apple Reminders") {
-                Picker("Reminder integration", selection: Binding(get: { store.appleReminders.mode }, set: { value in
-                    Task { await store.appleReminders.setMode(value); await store.refreshTaskNotifications(force: true) }
-                })) {
-                    ForEach(AppleReminderBridge.Mode.allCases) { mode in Text(mode.rawValue).tag(mode) }
-                }
-                Text("Create a list named DayOS in Apple Reminders under iCloud. Choose Sync tasks on one Apple device (prefer your Mac), and Use Apple alerts on the others. DayOS mirrors task titles and scheduled follow-ups; check off or change the due time in Reminders to update DayOS on its next sync. Other lists are untouched.").font(.caption)
-                Text(store.appleReminders.status).font(.caption).foregroundStyle(.secondary)
-                Button("Sync Apple Reminders now") { Task { await store.sync(); await store.refreshTaskNotifications(force: true) } }
-                    .disabled(store.appleReminders.mode == .off)
-                Text("Apple Reminders alerts replace DayOS local alerts for verified linked tasks. DayOS's own notification setting controls fallback alerts. Disabling integration leaves existing reminders intact.").font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Import & Capture") {
-                Link("Export ChatGPT history", destination: URL(string: "https://chatgpt.com/#settings/DataControls")!)
-                Text("Export all your chats, unzip the export, then select conversations.json. Current-branch text is split into bounded records. Attachments are not imported. DayOS cannot directly sign in to read chats.").font(.caption)
-                Button("Import ChatGPT conversations.json", systemImage: "doc") { fileKind = "chat"; importing = true }.disabled(working)
-                PhotosPicker(selection: $photo, matching: .images) { Label("Extract text from Photos", systemImage: "photo") }.disabled(working)
-                Button("Extract text from image file", systemImage: "doc.viewfinder") { fileKind = "image"; importing = true }.disabled(working)
-                Text("Scan assignment screenshots, messages or notes. Both options use Apple Vision on device. Review and edit the text or select it with Live Text before saving to Inbox.").font(.caption)
-            }
-            Section("Local intelligence") {
-                Text("Apple Intelligence generates on the current device. On Mac, Deep analysis uses a separately started MLX server at 127.0.0.1:8080. Both save results to the shared workspace.")
-                Text("AI output is advisory; task suggestions require review.").font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Status") {
-                if working { ProgressView() }
-                Text(status.isEmpty ? store.status : status).textSelection(.enabled)
-                Text(store.sourceStatus).font(.caption)
-                Text("\(store.records.count) records · \(store.state.pending.count) pending · \(store.unresolved.count) conflicts").font(.caption)
-            }
-            if embedded {
-                Section("Deleted records") {
+            Section("Appearance") { link(.theme, icon: "cog") }
+            Section("Workspace") {
+                if embedded {
+                    NavigationLink(value: NativeNavigation.Route.section(.conflicts)) {
+                        Label("Conflicts", image: "git-merge")
+                    }.badge(store.unresolved.count)
+                    NavigationLink(value: NativeNavigation.Route.section(.recovery)) {
+                        Label("Recovery", image: "rotate-ccw")
+                    }.badge(store.state.recoveryRequired == true ? 1 : 0)
                     NavigationLink(value: NativeNavigation.Route.section(.trash)) { Label("Recently Deleted", image: "trash") }
+                } else {
+                    NavigationLink { ConflictView(store: store).navigationTitle("Conflicts") } label: { Label("Conflicts", image: "git-merge") }.badge(store.unresolved.count)
+                    NavigationLink { RecoveryView(store: store).navigationTitle("Recovery") } label: { Label("Recovery", image: "rotate-ccw") }.badge(store.state.recoveryRequired == true ? 1 : 0)
+                    NavigationLink { RecentlyDeletedView(store: store).navigationTitle("Recently Deleted") } label: { Label("Recently Deleted", image: "trash") }
                 }
+            }
+            Section("Import & pairing") {
+                link(.calendar, icon: "calendar-days")
+                link(.ticktick, icon: "list-todo")
+                link(.reminders, icon: "list-todo")
+                link(.chat, icon: "inbox")
+                link(.capture, icon: "inbox")
+                #if os(macOS)
+                link(.mail, icon: "inbox")
+                #endif
+            }
+            Section("Preferences") {
+                link(.notifications, icon: "cog")
+                link(.intelligence, icon: "layout-dashboard")
             }
         }
         .navigationTitle("Settings")
+        .navigationDestination(for: Page.self) { page in detail(page).modifier(SyncToolbar(store: store)) }
         .toolbar {
             if !embedded { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+    }
+
+    // Keep import state on the hub so asynchronous work survives page navigation.
+    private func detail(_ page: Page) -> some View {
+        Form {
+            switch page {
+            case .theme: ThemeSettings()
+            case .pairing:
+                Section {
+                    TextField("HTTPS server URL", text: $endpoint, prompt: Text("https://192.0.2.10:8000")).autocorrectionDisabled()
+                    SecureField("Device token", text: $token)
+                    Button("Pair / update token") {
+                        Task { await run { try await store.configure(endpoint: endpoint, token: token); token = ""; await store.sync(); return "Paired. \(store.status)" } }
+                    }.disabled(token.isEmpty || working)
+                    #if os(iOS)
+                    Toggle("Sync in the background", isOn: Binding(get: { store.backgroundSyncEnabled }, set: { store.setBackgroundSync($0) }))
+                    if store.backgroundSyncEnabled {
+                        Text("iOS chooses when to sync with your DayOS server. \(store.backgroundSyncStatus)")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    #endif
+                    Text("Only HTTPS with a trusted certificate is accepted. The device token is stored in Keychain.").font(.caption).foregroundStyle(.secondary)
+                }
+            case .calendar:
+                Section {
+                    Button { Task { await run { let records = try await CalendarImport().read(); return "\(try store.importRecords(records)) changed calendar records queued." } } } label: { Label("Import Apple Calendar", image: "calendar-days") }.disabled(working)
+                    Toggle("Auto-import calendar while app is active", isOn: Binding(get: { store.calendarAutoImport }, set: { store.setCalendarAuto($0) }))
+                    Text("Add Google, Outlook and iCloud accounts in Apple Calendar first. Import reads the previous 7 and next 90 days; no calendar changes are written back.").font(.caption).foregroundStyle(.secondary)
+                }
+            case .ticktick:
+                Section {
+                    Text("TickTick: " + store.tickStatusText).font(.caption)
+                    Button("Check TickTick status") { Task { await store.refreshTickStatus() } }
+                    Button("Import TickTick now") { Task { await store.refreshTickNow() } }
+                    Text("Pair DayOS with your server first. TickTick uses a server-side OAuth token. Move Inbox tasks to a regular list if they are not visible.").font(.caption)
+                }
+            case .reminders:
+                Section {
+                    Picker("Reminder integration", selection: Binding(get: { store.appleReminders.mode }, set: { value in
+                        Task { await store.appleReminders.setMode(value); await store.refreshTaskNotifications(force: true) }
+                    })) {
+                        ForEach(AppleReminderBridge.Mode.allCases) { mode in Text(mode.rawValue).tag(mode) }
+                    }
+                    Text("Create a list named DayOS in Apple Reminders under iCloud. Choose Sync tasks on one Apple device (prefer your Mac), and Use Apple alerts on the others. DayOS mirrors task titles and scheduled follow-ups; check off or change the due time in Reminders to update DayOS on its next sync. Other lists are untouched.").font(.caption)
+                    Text(store.appleReminders.status).font(.caption).foregroundStyle(.secondary)
+                    Button("Sync Apple Reminders now") { Task { await store.sync(); await store.refreshTaskNotifications(force: true) } }
+                        .disabled(store.appleReminders.mode == .off)
+                    Text("Apple Reminders alerts replace DayOS local alerts for verified linked tasks. DayOS's own notification setting controls fallback alerts. Disabling integration leaves existing reminders intact.").font(.caption).foregroundStyle(.secondary)
+                }
+            case .chat:
+                Section {
+                    Link("Export ChatGPT history", destination: URL(string: "https://chatgpt.com/#settings/DataControls")!)
+                    Text("Export all your chats, unzip the export, then select conversations.json. Current-branch text is split into bounded records. Attachments are not imported. DayOS cannot directly sign in to read chats.").font(.caption)
+                    Button("Import ChatGPT conversations.json", systemImage: "doc") { fileKind = "chat"; importing = true }.disabled(working)
+                }
+            case .capture:
+                Section {
+                    PhotosPicker(selection: $photo, matching: .images) { Label("Extract text from Photos", systemImage: "photo") }.disabled(working)
+                    Button("Extract text from image file", systemImage: "doc.viewfinder") { fileKind = "image"; importing = true }.disabled(working)
+                    Text("Scan assignment screenshots, messages or notes. Both options use Apple Vision on device. Review and edit the text or select it with Live Text before saving to Inbox.").font(.caption)
+                }
+            case .notifications:
+                Section {
+                    Toggle("Task follow-up notifications", isOn: $reminders)
+                        .onChange(of: reminders) { _, value in Task { await TaskReminders.setEnabled(value); await store.refreshTaskNotifications(force: true) } }
+                }
+            case .intelligence:
+                Section {
+                    Text("Apple Intelligence generates on the current device. On Mac, Deep analysis uses a separately started MLX server at 127.0.0.1:8080. Both save results to the shared workspace.")
+                    Text("AI output is advisory; task suggestions require review.").font(.caption).foregroundStyle(.secondary)
+                }
+            case .mail:
+                Section {
+                    #if os(macOS)
+                    Button("Import Apple Mail", systemImage: "envelope") { Task { await run { let records = try await MailImport.read(); return "\(try store.importRecords(records)) changed emails queued." } } }.disabled(working)
+                    Toggle("Auto-import Mail while Mac app is active", isOn: Binding(get: { store.mailAutoImport }, set: { store.setMailAuto($0) }))
+                    Text("Experimental read-only capture from recognizable Inbox and Sent folders in configured Mail accounts. Last 14 days, up to 100 messages per folder.").font(.caption).foregroundStyle(.secondary)
+                    #endif
+                }
+            }
+            if page != .theme {
+                Section("Status") {
+                    if working { ProgressView() }
+                    Text(status.isEmpty ? store.status : status).textSelection(.enabled)
+                    Text(store.sourceStatus).font(.caption)
+                }
+            }
+        }
+        .navigationTitle(page.rawValue)
         .sheet(item: $captureDraft) { draft in
             CaptureReviewView(store: store, draft: draft) { status = $0 }
         }

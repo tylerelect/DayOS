@@ -41,3 +41,7 @@ No live tasks, credentials, calendar records or server configuration were change
 ## Custom theme color update
 
 See [theme color release](THEME_COLOR_RELEASE.md) for implementation, 49 passing portable Swift tests, Node and synthetic Chromium results, and outstanding Apple SDK/device and CSP-origin verification.
+
+### Native Settings navigation refresh
+
+Settings now groups sync/pairing, appearance, workspace, integrations and preferences into pushed pages. The bottom sync strip is replaced by a compact leading toolbar status; the Settings root retains detailed pairing and pending status. Conflict and recovery badges reflect unresolved state, and existing forced recovery navigation is preserved. TickTick authorization remains server-side; ChatGPT remains a manual export import. Existing Lucide assets are reused. Portable Swift tests passed (50); Swift syntax parsing passed. Xcode compilation, native badge rendering, toolbar layout, import pickers and device navigation remain to be verified. Backend/web unchanged.
