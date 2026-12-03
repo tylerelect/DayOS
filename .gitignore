@@ -1,3 +1,6 @@
+# Local iPhone pairing bundled only in personal builds
+/frontend/Sources/LocalPairing.plist
+
 # Local environment, deployment configuration, and credentials
 .env
 .env.*
@@ -67,6 +70,3 @@ node_modules/
 *.dmg
 *.zip
 *.tar.gz
-
-# Local iPhone pairing bundled only in personal builds
-/frontend/Sources/LocalPairing.plist
