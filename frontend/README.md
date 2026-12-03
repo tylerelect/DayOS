@@ -47,4 +47,6 @@ Personal iOS builds can bundle `Sources/LocalPairing.plist` with string keys `en
 
 The token is extractable from personal app builds containing this file. Remove the file and regenerate before distributing a build. Trusted server certificates are still required.
 
+The file is not in Git: preserve it when updating or replacing a checkout, and restore it privately from backup if missing. A device token was shared in conversation; treat it as exposed and rotate it only with explicit authorization for the live server. Do not print it in logs or commit it.
+
 The existing server is `https://192.168.0.115:8000`. The LXC updater does not rebuild native apps. Rebuild with XcodeGen/Xcode after native changes; preserve the existing app, CA trust and pairing. See [DEV.md](../DEV.md) and [STATUS.md](../STATUS.md) for current build and device test requirements.

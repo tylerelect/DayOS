@@ -17,8 +17,8 @@ public final class NativeNavigation {
         case today = "Today", tasks = "Tasks", academics = "Academics", trash = "Recently Deleted", projects = "Projects", calendar = "Calendar", inbox = "Inbox", overviews = "Overviews", conflicts = "Conflicts", recovery = "Recovery"
         public var id: String { rawValue }
     }
-    public enum Tab: Hashable, Sendable { case home, work, calendar, settings }
-    public enum Lane: Hashable, Sendable { case home, work, calendar, settings, split }
+    public enum Tab: Hashable, Sendable { case home, tasks, work, calendar, settings }
+    public enum Lane: Hashable, Sendable { case home, tasks, work, calendar, settings, split }
     public enum SettingsPage: String, Hashable, Sendable {
         case theme = "Theme color", pairing = "Server pairing", calendar = "Apple Calendar", ticktick = "TickTick", reminders = "Apple Reminders", chat = "ChatGPT", capture = "Scan & capture", notifications = "Notifications", intelligence = "Local intelligence", mail = "Apple Mail"
     }
@@ -26,6 +26,7 @@ public final class NativeNavigation {
         case section(Section)
         case settings(SettingsPage)
         case recurrence(RecurrenceAnalysis.Candidate)
+        case dailyPlan(String)
         case evidence, occurrences
         case occurrence(RecurrenceAnalysis.Occurrence)
 
@@ -100,7 +101,7 @@ public final class NativeNavigation {
     }
 
     private func openRecovery(phone: Bool) {
-        if phone { paths[.settings] = [.section(.recovery)]; tab = .settings }
+        if phone { paths[.home] = [.section(.recovery)]; tab = .home }
         else { paths[.split] = []; if reviewLane == .split { clearReview() }; section = .recovery }
     }
 
@@ -109,7 +110,20 @@ public final class NativeNavigation {
         saveError = nil
     }
 
-    public func saveReview(workspaceVersion: UUID, recoveryRequired: Bool, persist: (Record) throws -> Void) {
+    public func chooseCategory(_ category: RecurrenceReviewDraft.Category?) {
+        review?.category = category
+        saveError = nil
+    }
+    public func editSeries(title: String? = nil, schedule: String? = nil, profile: RecurrenceReviewDraft.Profile? = nil, appleApproved: Bool? = nil, appleTarget: RecurrenceReviewDraft.AppleTarget? = nil) {
+        if let title { review?.title = title }
+        if let schedule { review?.schedule = schedule }
+        if let profile { review?.profile = profile }
+        if let appleApproved { review?.appleApproved = appleApproved }
+        if let appleTarget { review?.appleTarget = appleTarget }
+        saveError = nil
+    }
+
+    public func saveReview(workspaceVersion: UUID, recoveryRequired: Bool, persist: ([Record]) throws -> Void) {
         guard !saving, var draft = review, draft.isDirty, let lane = reviewLane else { return }
         saving = true
         defer { saving = false }

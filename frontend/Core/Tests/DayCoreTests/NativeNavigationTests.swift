@@ -41,7 +41,7 @@ struct NativeNavigationTests {
         #expect(nav.review?.decision == .reviewed && nav.review?.isDirty == true)
         #expect(!nav.asksToDiscard)
         var queued = SyncState()
-        nav.saveReview(workspaceVersion: workspace, recoveryRequired: false) { queued.edit($0) }
+        nav.saveReview(workspaceVersion: workspace, recoveryRequired: false) { for record in $0 { queued.edit(record) } }
         #expect(queued.pending.count == 1)
         #expect(queued.pending.first?.base == 7)
         #expect(queued.pending.first?.record.kind == "setting")
@@ -63,6 +63,30 @@ struct NativeNavigationTests {
         #expect(writes == 0 && nav.review?.decision == .dismissed)
         nav.saveReview(workspaceVersion: workspace, recoveryRequired: false) { _ in writes += 1 }
         #expect(writes == 1 && nav.review == nil)
+    }
+    @Test func saveRecurringSeriesLinksOccurrencesAndProfile() throws {
+        let nav = NativeNavigation(), c = try candidate()
+        let occurrences = c.occurrences.map { occurrence in
+            Record(id: occurrence.id, kind: "event", title: occurrence.title, start: occurrence.date + "T08:45:00-05:00", end: occurrence.date + "T09:45:00-05:00")
+        }
+        open(nav, c, records: occurrences)
+        nav.chooseCategory(.habit)
+        nav.editSeries(title: "Morning exercise", profile: .work, appleApproved: true)
+        var queued = SyncState()
+        nav.saveReview(workspaceVersion: workspace, recoveryRequired: false) { for record in $0 { queued.edit(record) } }
+        let saved = queued.allRecords
+        let series = try #require(saved.first { $0.id == c.id + "-series" })
+        #expect(series.kind == "task" && series.model == "habit")
+        #expect(series.profile == "Work" && series.appleApproved == true)
+        #expect(series.recurrence == c.rule && series.title == "Morning exercise")
+        #expect(occurrences.allSatisfy { item in saved.first(where: { $0.id == item.id })?.parent == series.id })
+    }
+    @Test func invalidSeriesDraftDoesNotQueueRecords() throws {
+        let nav = NativeNavigation(), c = try candidate()
+        open(nav, c); nav.chooseCategory(.task); nav.editSeries(title: String(repeating: "x", count: 1001))
+        var writes = 0
+        nav.saveReview(workspaceVersion: workspace, recoveryRequired: false) { _ in writes += 1 }
+        #expect(writes == 0 && nav.review?.isDirty == true && nav.saveError != nil)
     }
     @Test func cleanBackDirtyBackAndBothDiscardChoices() throws {
         let nav = NativeNavigation(), c = try candidate()
@@ -93,8 +117,8 @@ struct NativeNavigationTests {
         nav.requestRecovery(phone: true)
         #expect(nav.asksToDiscard && nav.tab == .home)
         nav.discardChanges(records: [], workspaceVersion: workspace)
-        #expect(nav.tab == .settings && nav.path(.settings) == [.section(.recovery)])
-        #expect(nav.review == nil && nav.path(.home).isEmpty)
+        #expect(nav.tab == .home && nav.path(.home) == [.section(.recovery)])
+        #expect(nav.review == nil)
         nav.selectTab(.home); open(nav, c)
         nav.selectTab(.work); nav.selectTab(.home)
         #expect(nav.path(.home) == [.recurrence(c)] && nav.review?.isDirty == false)

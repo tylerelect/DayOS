@@ -1,5 +1,9 @@
 # DayOS repository instructions
 
+Multiple agents may share one working tree. Inspect `git status` before editing, coordinate file ownership, and preserve other agents' changes. Never reset, clean, overwrite or commit another agent's work without permission. Report what was changed and which checks actually ran. User instructions about testing take precedence for the current task; do not describe skipped checks as passed.
+
+`frontend/Sources/LocalPairing.plist` is private and gitignored. Preserve it during checkout updates and project generation; Git cannot restore it. Never print or commit its contents. Personal iOS builds can contain its token and must not be distributed. The user supplied a device token in conversation; treat it as exposed and rotate it with explicit server authorization.
+
 Reliability and security are more important than speed; optimize measured bottlenecks. DayOS is a single-user private planner for Apple devices and a lightweight self-hosted Go/SQLite backend. Do not move private text to cloud inference, expose the server publicly, disable TLS validation, auto-write external services, overwrite conflicts silently, or deploy/change the live host without explicit authorization.
 
 For onboarding or substantial work, use the repository skill `dayos-getting-started` (`.agents/skills/dayos-getting-started/SKILL.md`, canonical source `docs/skills/dayos-getting-started/SKILL.md`). Read the applicable architecture, API, operations, integration, and check documents under `docs/`. Start with `README.md` for the map. For Swift consult `docs/skills/SWIFT.md`, which identifies the Swift Agent Skills upstream instructions and relevant references. Use current Xcode and preserve OS 26 minimum targets unless asked otherwise.

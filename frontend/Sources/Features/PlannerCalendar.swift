@@ -5,7 +5,7 @@ struct PlannerCalendar: View {
     let store: AppStore
     let edit: (Record) -> Void
     @State private var date = Date()
-    @State private var mode = "Month"
+    @AppStorage("DayOS.calendarView") private var mode = "Month"
     @State private var width: CGFloat = 320
     @Environment(\.dynamicTypeSize) private var dynamicType
     private let modes = ["Month", "Day", "2 days", "3 days", "Week", "List"]
@@ -19,6 +19,7 @@ struct PlannerCalendar: View {
         }
     }
     private var calendar: Calendar { .current }
+    private var profileRecords: [Record] { store.records.filter { store.profileIsVisible($0) } }
     private var days: [Date] {
         let start = calendar.startOfDay(for: date)
         if mode == "Month" {
@@ -33,7 +34,7 @@ struct PlannerCalendar: View {
         return (0..<dayCount).compactMap { calendar.date(byAdding: .day, value: $0, to: first) }
     }
     private func records(_ day: Date) -> [Record] {
-        store.records.filter { PlannerDates.onDay($0, day: day) }.sorted { ($0.start, $0.title) < ($1.start, $1.title) }
+        profileRecords.filter { PlannerDates.onDay($0, day: day) }.sorted { ($0.start, $0.title) < ($1.start, $1.title) }
     }
     private func move(_ direction: Int) {
         date = calendar.date(byAdding: mode == "Month" ? .month : .day, value: mode == "Month" ? direction : direction * dayCount, to: date) ?? date
@@ -71,7 +72,7 @@ struct PlannerCalendar: View {
                     }
                     daySection(date)
                 } else if mode != "List" {
-                    CalendarTimeline(dates: days, records: store.records, edit: edit, availableWidth: max(1, width - 32))
+                    CalendarTimeline(dates: days, records: profileRecords, edit: edit, availableWidth: max(1, width - 32))
                     Text("Agenda & deadlines").font(.headline)
                     ForEach(days, id: \.self) { day in daySection(day) }
                 } else {

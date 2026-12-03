@@ -11,7 +11,7 @@ public struct ReminderProjection: Codable, Equatable, Sendable {
     public var date: Date? { minute.map { Date(timeIntervalSince1970: Double($0) * 60) } }
     public init(_ record: Record) {
         var task = record; task.done = false
-        self.init(done: record.done, date: PlannerDates.followUp(task))
+        self.init(done: record.done, date: record.kind == "event" ? PlannerDates.instant(record.start) : PlannerDates.followUp(task))
     }
 }
 
@@ -60,7 +60,11 @@ public struct ReminderLink: Equatable, Sendable {
             let duration: TimeInterval
             if let start = PlannerDates.instant(record.start), let oldEnd, oldEnd > start { duration = oldEnd.timeIntervalSince(start) }
             else { duration = Double(max(1, record.estimatedMinutes ?? 60)) * 60 }
-            r.start = end.addingTimeInterval(-duration).ISO8601Format(); r.end = end.ISO8601Format()
+            if record.kind == "event" {
+                r.start = end.ISO8601Format(); r.end = end.addingTimeInterval(duration).ISO8601Format()
+            } else {
+                r.start = end.addingTimeInterval(-duration).ISO8601Format(); r.end = end.ISO8601Format()
+            }
         }
         return r
     }

@@ -13,7 +13,7 @@ Documentation baseline: DayOS 0.2.5 maintenance source archive, updated 2026-12-
 | Apple Reminders | Linked two-way completion/reopening/date sync, primary writer, OS alerts | EventKit/iCloud/device tests; changes reach backend when bridge runs; temporary snooze not guaranteed to change due date |
 | Sync | One-second active polling, native durable outbox, same-record conflict review, browser durable remembered-session journal | Full offline browser startup not implemented; no guaranteed iOS background cadence |
 | Web | Responsive viewport layout, remembered token opt-in default, logout, automatic foreground/focus/network refresh, local button themes and custom web icons | Real browser HTTPS integration; security of local token storage; logout is not token revocation |
-| Native UI | Adaptive heatmap and actions, stable sync indicator, four iPhone tabs with separate paths and Academics/Projects switcher | Five custom SVGs not integrated; Xcode and physical-device validation of flicker, scaling, accessibility |
+| Native UI | Current source has Home, Tasks, Academics/Projects and Calendar tabs, Settings from Home, toolbar sync status, and local School/Work/Personal mode | Verify current edits on device, including navigation, accessibility, layout, Dark Mode and sync status |
 | Capture/OCR | Vision/VisionKit reviewed native text, web paste and optional Tesseract.js adapter | Engine assets not bundled; install and test real OCR; never upload image for recognition |
 | ChatGPT | Exported conversation text import, chunked long chats | No official direct account-history API integration; no attachments/alternate branches |
 | TickTick | Read-only import, manual refresh and improved diagnostics | Verify live OAuth, provider data and user's reported failure |
@@ -44,4 +44,10 @@ See [theme color release](THEME_COLOR_RELEASE.md) for implementation, 49 passing
 
 ### Native Settings navigation refresh
 
-Settings now groups sync/pairing, appearance, workspace, integrations and preferences into pushed pages. The bottom sync strip is replaced by a compact leading toolbar status; the Settings root retains detailed pairing and pending status. Conflict and recovery badges reflect unresolved state, and existing forced recovery navigation is preserved. TickTick authorization remains server-side; ChatGPT remains a manual export import. Existing Lucide assets are reused. Portable Swift tests passed (50); Swift syntax parsing passed. Xcode compilation, native badge rendering, toolbar layout, import pickers and device navigation remain to be verified. Backend/web unchanged.
+Settings groups sync/pairing, appearance, workspace, integrations and preferences into pushed pages. The bottom sync strip was replaced by toolbar status. TickTick authorization remains server-side; ChatGPT remains a manual export import. Earlier portable Swift tests passed (50); later edits are described below and remain unverified.
+
+### Current working-tree native changes
+
+The latest edits are uncommitted. iPhone tabs are Home, Tasks, Academics/Projects and Calendar; Home has sync status on the left and Settings on the right. Settings stores School, Work or Personal locally; School selects Academics and the others select Projects, without filtering records. Calendar view selection persists locally; hourly views show AM/PM and a current-time line. A supplied app icon and unplug asset replace previous artwork. Recurrence review requests an on-device Apple Intelligence category suggestion and saves an explicitly chosen habit/task/event label with the review; it does not create a schedule or alter source records. The personal iPhone pairing file is gitignored and must be preserved.
+
+Earlier unsigned iOS/macOS builds and 50 Swift core tests passed before the latest navigation and classification edits. Those results do not verify the current working tree. The user requested no agent-run testing and will test; current builds, model behavior, sync, pairing, accessibility and physical-device rendering remain unverified. No live server change or deployment was made.

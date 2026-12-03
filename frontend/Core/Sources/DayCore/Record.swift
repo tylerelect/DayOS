@@ -15,6 +15,11 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
     public var estimatedMinutes: Int? = nil
     public var allDay: Bool? = nil
     public var calendarOverride: Bool? = nil
+    public var profile: String? = nil
+    public var recurrence: String? = nil
+    public var appleLink: String? = nil
+    public var appleApproved: Bool? = nil
+    public var appleTarget: String? = nil
     public var deleted: Bool
     public var source: String
     public var model: String
@@ -50,10 +55,13 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
         if body != other.body { result.append("Details differ") }
         if project != other.project { result.append("Project differs") }
         if parent != other.parent || estimatedMinutes != other.estimatedMinutes { result.append("Study plan differs") }
-        if start != other.start || end != other.end || allDay != other.allDay {
-            result.append("Schedule: \(other.scheduleDescription) → \(scheduleDescription)")
+        if !sameScheduleValue(start, other.start) { result.append("Start: \(other.scheduleValue(other.start)) → \(scheduleValue(start))") }
+        if !sameScheduleValue(end, other.end) { result.append("End: \(other.scheduleValue(other.end)) → \(scheduleValue(end))") }
+        if PlannerDates.isAllDay(self) != PlannerDates.isAllDay(other) {
+            result.append("All-day: \(PlannerDates.isAllDay(other) ? "Yes" : "No") → \(PlannerDates.isAllDay(self) ? "Yes" : "No")")
         }
         if calendarOverride != other.calendarOverride { result.append("Calendar override: \(other.calendarOverride == true ? "On" : "Off") → \(calendarOverride == true ? "On" : "Off")") }
+        if profile != other.profile || recurrence != other.recurrence || appleLink != other.appleLink || appleApproved != other.appleApproved || appleTarget != other.appleTarget { result.append("Series or Apple sync settings differ") }
         if done != other.done { result.append(done ? "Marked complete" : "Reopened") }
         if deleted != other.deleted { result.append(deleted ? "Deleted" : "Restored") }
         if source != other.source || model != other.model { result.append("Source or model differs") }
@@ -61,14 +69,16 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
         return result
     }
 
-    private var scheduleDescription: String {
-        guard !start.isEmpty || !end.isEmpty else { return "Unscheduled" }
-        let dateOnly = PlannerDates.isAllDay(self)
-        func display(_ value: String) -> String {
-            guard let date = PlannerDates.calendarInstant(value) else { return value }
-            return date.formatted(date: .abbreviated, time: dateOnly ? .omitted : .shortened)
+    private func sameScheduleValue(_ lhs: String, _ rhs: String) -> Bool {
+        if let lhsDate = PlannerDates.calendarInstant(lhs), let rhsDate = PlannerDates.calendarInstant(rhs) {
+            return lhsDate == rhsDate
         }
-        let range = [start.isEmpty ? nil : display(start), end.isEmpty ? nil : display(end)].compactMap { $0 }.joined(separator: " – ")
-        return (dateOnly ? "All day · " : "") + range
+        return lhs == rhs
+    }
+
+    private func scheduleValue(_ value: String) -> String {
+        guard !value.isEmpty else { return "Unscheduled" }
+        guard let date = PlannerDates.calendarInstant(value) else { return value }
+        return date.formatted(date: .abbreviated, time: value.count == 10 || PlannerDates.isAllDay(self) ? .omitted : .standard)
     }
 }

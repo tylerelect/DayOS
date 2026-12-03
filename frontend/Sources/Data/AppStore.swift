@@ -8,6 +8,7 @@ import UIKit
 @MainActor @Observable
 final class AppStore {
     let appleReminders = AppleReminderBridge()
+    let appleCalendar = AppleCalendarExport()
     private let cache: LocalCache
     private(set) var state: SyncState
     private(set) var endpoint: String
@@ -21,7 +22,8 @@ final class AppStore {
     var generating = false
     private(set) var tickPublishEnabled = false
     private(set) var tickStatusText = "Not checked"
-    private(set) var calendarAutoImport = UserDefaults.standard.bool(forKey: "DayOS.calendarAutoImport")
+    private(set) var calendarAutoImport = UserDefaults.standard.object(forKey: "DayOS.calendarAutoImport") as? Bool ?? true
+    private(set) var calendarWritesEnabled = UserDefaults.standard.bool(forKey: "DayOS.calendarWritesEnabled")
     private(set) var mailAutoImport = UserDefaults.standard.bool(forKey: "DayOS.mailAutoImport")
     #if os(iOS)
     private(set) var backgroundSyncEnabled = UserDefaults.standard.bool(forKey: "DayOS.backgroundSync")
@@ -65,6 +67,19 @@ final class AppStore {
     private var sourceRefreshBusy = false
     private(set) var sourceStatus = "No source refresh yet"
     func setCalendarAuto(_ enabled: Bool) { calendarAutoImport = enabled; UserDefaults.standard.set(enabled, forKey: "DayOS.calendarAutoImport") }
+    func setCalendarWrites(_ enabled: Bool) { calendarWritesEnabled = enabled; UserDefaults.standard.set(enabled, forKey: "DayOS.calendarWritesEnabled") }
+    private(set) var showAllProfiles = UserDefaults.standard.object(forKey: "DayOS.showAllProfiles") as? Bool ?? true
+    private(set) var shownProfiles: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "DayOS.shownProfiles") ?? ["School", "Work", "Personal"])
+    func setShowAllProfiles(_ enabled: Bool) { showAllProfiles = enabled; UserDefaults.standard.set(enabled, forKey: "DayOS.showAllProfiles") }
+    func setProfileVisible(_ profile: String, _ enabled: Bool) {
+        if enabled { shownProfiles.insert(profile) } else { shownProfiles.remove(profile) }
+        UserDefaults.standard.set(Array(shownProfiles), forKey: "DayOS.shownProfiles")
+    }
+    func profileIsVisible(_ record: Record) -> Bool {
+        if showAllProfiles { return true }
+        let profile = record.profile ?? (record.parent.flatMap { id in state.records[id]?.profile })
+        return profile.map(shownProfiles.contains) ?? true
+    }
     func setMailAuto(_ enabled: Bool) { mailAutoImport = enabled; UserDefaults.standard.set(enabled, forKey: "DayOS.mailAutoImport") }
     func refreshTickStatus() async {
         do {
@@ -116,6 +131,7 @@ final class AppStore {
         guard !sourceRefreshBusy, state.recoveryRequired != true else { return }; sourceRefreshBusy = true; defer { sourceRefreshBusy = false }
         var messages: [String] = []
         if calendarAutoImport { do { let n = try importRecords(try await CalendarImport().read()); messages.append("Calendar: \(n) changes") } catch { messages.append("Calendar: \(error.localizedDescription)") } }
+        await appleCalendar.refresh(store: self)
         #if os(macOS)
         if mailAutoImport { do { let n = try importRecords(try await MailImport.read()); messages.append("Mail: \(n) changes") } catch { messages.append("Mail: \(error.localizedDescription)") } }
         #endif
@@ -126,6 +142,7 @@ final class AppStore {
         await appleReminders.refresh(store: self, force: force)
         await TaskReminders.refresh(records: reminderRecords.filter { !appleReminders.covered.contains($0.id) }, force: force)
     }
+    func refreshAppleCalendar() async { await appleCalendar.refresh(store: self) }
     var records: [Record] { state.visible }
     var reminderRecords: [Record] {
         guard state.recoveryRequired != true else { return [] }
@@ -180,8 +197,11 @@ final class AppStore {
     }
     // The throwing path lets draft editors keep errors inline instead of presenting a global alert.
     func persistEdit(_ record: Record) throws {
+        try persistEdits([record])
+    }
+    func persistEdits(_ records: [Record]) throws {
         var next = state
-        next.edit(record)
+        for record in records { next.edit(record) }
         try commit(next)
         requestSync()
     }
@@ -211,6 +231,7 @@ final class AppStore {
             if let old = existing[r.id] {
                 if old.kind == "event" && old.calendarOverride == true { continue }
                 r.revision = old.revision; r.created = old.created; r.completedAt = old.completedAt
+                r.profile = old.profile; r.recurrence = old.recurrence; r.appleLink = old.appleLink; r.appleApproved = old.appleApproved; r.appleTarget = r.appleTarget ?? old.appleTarget
                 if r.kind == "source" { r.project = old.project }
                 guard r != old else { continue }
                 // Don't silently replace a user-edited imported record. Preserve the source as a separate capture if needed.

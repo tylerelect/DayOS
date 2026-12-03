@@ -22,6 +22,7 @@ DayOS is a personal planning workspace, not a multi-tenant SaaS. The reference d
 |---|---|
 | `frontend/Sources/DayOSApp.swift` | Application launch, shared AppStore |
 | `Features/RootView.swift` | NavigationSplitView, foreground roughly one-second sync and 300-second source refresh, online/offline indicator |
+| `Features/RecurrenceReview.swift` | Editable recurring series, category, recurrence rule, profile, and Apple-copy approval; model suggestion requires explicit selection and Save |
 | `Features/TodayView.swift` | Active overview, generation, suggestions, daily tasks/events |
 | `Features/RecordList.swift`, `RecordEditor.swift` | Searchable records, editing, project links, completion and soft deletion |
 | `Features/ConflictView.swift` | Compare local and server versions; choose one |
@@ -42,6 +43,8 @@ DayOS is a personal planning workspace, not a multi-tenant SaaS. The reference d
 | `backend/web/` | Responsive vanilla HTML/CSS/JS; in-memory workspace, plus a durable edit journal for remembered HTTPS sessions |
 
 ## Synchronization invariants
+
+Recurring activity review decisions and categories remain in the review setting record. A separately synced series record stores its task/event kind, recurrence rule, profile, and per-item Apple approval; detected occurrences link to it through `parent`. Profile filters affect views only. Apple Calendar and Reminders writes require both a global integration opt-in and per-item approval. Linked copies are never deleted when a DayOS record is deleted. Apple Intelligence suggestions remain advisory until explicitly selected and saved.
 
 The server is authoritative; the client remains useful offline. Before a send, persist the operation and attempted ID. A mutation has a stable operation UUID and the original server revision; once attempted, its payload must never change. The server records the mutation receipt and data change in one transaction. Retried identical operations receive the same response; reused IDs with different content are rejected. Pull before and after sends, retain unsent local changes and apply only monotonic record revisions. Use the server cursor, never device time, for conflict detection. Distinct record IDs coexist; **any** stale update to the same record becomes a conflict in this release, even non-overlapping edits. No field-level automatic merge yet. Native drafts based on different server revisions retain separate pending mutations. An old mutation receipt cannot reopen a conflict the client already knows was resolved. Deletes are tombstones. Conflict choices are revalidated against the server revision. Preserve both versions in history.
 

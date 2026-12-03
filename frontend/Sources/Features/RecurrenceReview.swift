@@ -5,10 +5,12 @@ import DayCore
 struct RecurrenceRow: View {
     let candidate: RecurrenceAnalysis.Candidate
     let decision: String?
+    private var needsReview: Bool { decision == nil || decision == "unreviewed" }
     var body: some View {
         NavigationLink(value: NativeNavigation.Route.recurrence(candidate)) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(candidate.title).font(.headline)
+                if needsReview { Label("Needs review", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange) }
                 Text(candidate.rule == nil ? "Evidence: \(candidate.pattern) · \(candidate.confidence) confidence" : candidate.pattern)
                     .font(.subheadline).foregroundStyle(.secondary)
                 Text("\(candidate.occurrences.count) occurrences" + (decision == "reviewed" ? " · Reviewed" : decision == "dismissed" ? " · Dismissed" : ""))
@@ -26,14 +28,23 @@ struct RecurrenceReview: View {
     let store: AppStore
     let navigation: NativeNavigation
     let candidate: RecurrenceAnalysis.Candidate
+    @State private var classificationStatus = ""
+    @State private var categoryWasEdited = false
+    @State private var confirmDelete = false
     private var decision: RecurrenceReviewDraft.Decision { navigation.review?.decision ?? .unreviewed }
     var body: some View {
         List {
             Section("Repeating activity") {
-                Text(candidate.title).font(.title2.bold())
-                LabeledContent("Pattern", value: candidate.pattern)
+                TextField("Series title", text: Binding(get: { navigation.review?.title ?? candidate.title }, set: { navigation.editSeries(title: $0) }))
+                    .font(.title2.bold())
+                TextField("Schedule", text: Binding(get: { navigation.review?.schedule ?? candidate.pattern }, set: { navigation.editSeries(schedule: $0) }))
+                    .font(.caption.monospaced())
+                if let error = navigation.review?.validationError { Text(error).font(.caption).foregroundStyle(.red) }
+                Picker("Profile", selection: Binding(get: { navigation.review?.profile ?? .personal }, set: { navigation.editSeries(profile: $0) })) {
+                    ForEach(RecurrenceReviewDraft.Profile.allCases, id: \.self) { Text($0.rawValue) }
+                }
+                LabeledContent("Detected pattern", value: candidate.pattern)
                 LabeledContent("Occurrences", value: String(candidate.occurrences.count))
-                LabeledContent("Confidence", value: candidate.confidence)
                 if let time = candidate.approximateTime { LabeledContent("Approx. local time", value: time) }
                 if let rule = candidate.rule, let date = candidate.nextDate {
                     LabeledContent("Next expected date", value: date)
@@ -43,15 +54,43 @@ struct RecurrenceReview: View {
                 }
             }
             Section("Review decision") {
-                Picker("Decision", selection: Binding(get: { decision }, set: { navigation.choose($0) })) {
+                Picker("Decision", selection: Binding(get: { decision }, set: { if $0 == .deleted { confirmDelete = true } else { navigation.choose($0) } })) {
                     Text("Not reviewed").tag(RecurrenceReviewDraft.Decision.unreviewed)
-                    if candidate.rule != nil || decision == .reviewed {
-                        Text("Confirm suggestion for review only").tag(RecurrenceReviewDraft.Decision.reviewed)
-                    }
-                    Text("Not a repeating task").tag(RecurrenceReviewDraft.Decision.dismissed)
+                    Text("Reviewed").tag(RecurrenceReviewDraft.Decision.reviewed)
+                    Text("Ignore suggestion").tag(RecurrenceReviewDraft.Decision.dismissed)
+                    Text("Delete from DayOS and Apple apps…").tag(RecurrenceReviewDraft.Decision.deleted)
                 }.pickerStyle(.inline)
-                Text("Save changes only the review decision. No tasks, calendar events or schedules are created or changed.")
+                if decision == .unreviewed {
+                    Label("Review these \(candidate.occurrences.count) detected occurrences before saving.", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+                Text(decision == .dismissed ? "Ignored suggestions stay available in Dismissed repeating tasks." : decision == .deleted ? "Deletes this series and its detected records. Approved DayOS copies are removed from Apple Calendar or Reminders when that integration next syncs." : "Save creates or updates the DayOS series and links its detected occurrences. Apple copies need separate approval.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Category") {
+                if !classificationStatus.isEmpty {
+                    Text(classificationStatus).font(.caption).foregroundStyle(.secondary)
+                }
+                Picker("Category", selection: Binding(get: { navigation.review?.category }, set: {
+                    categoryWasEdited = true
+                    navigation.chooseCategory($0)
+                    if $0 != nil { navigation.choose(.reviewed) }
+                })) {
+                    Text("Not classified").tag(Optional<RecurrenceReviewDraft.Category>.none)
+                    ForEach(RecurrenceReviewDraft.Category.allCases, id: \.self) { category in
+                        Text(category.rawValue.capitalized).tag(Optional(category))
+                    }
+                }
+                Toggle("Approve Apple copy", isOn: Binding(get: { navigation.review?.appleApproved ?? false }, set: { navigation.editSeries(appleApproved: $0) }))
+                if let target = navigation.review?.resolvedAppleTarget {
+                    Picker("Apple destination", selection: Binding(get: { navigation.review?.resolvedAppleTarget ?? target }, set: { navigation.editSeries(appleTarget: $0) })) {
+                        Text("Apple Calendar").tag(RecurrenceReviewDraft.AppleTarget.calendar)
+                        Text("Apple Reminders").tag(RecurrenceReviewDraft.AppleTarget.reminders)
+                    }
+                    Text(target == .calendar ? "Uses the scheduled start and end dates." : "Uses the task due date or event start date.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Text("Both destinations also require their Settings opt-in.").font(.caption).foregroundStyle(.secondary)
             }
             Section("Evidence") {
                 NavigationLink("Evidence and dates", value: NativeNavigation.Route.evidence)
@@ -59,6 +98,22 @@ struct RecurrenceReview: View {
             }
         }
         .navigationTitle("Repeating activity")
+        .confirmationDialog("Delete recurring activity?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete from DayOS and Apple apps", role: .destructive) { navigation.choose(.deleted) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This deletes the DayOS series and detected records. Approved DayOS copies are removed from Apple Calendar or Reminders on their next sync.")
+        }
+        .task(id: candidate.id) {
+            do {
+                let result = try await PlanningEngine.classify(candidate)
+                guard !Task.isCancelled else { return }
+                if !categoryWasEdited, navigation.review?.category == nil { navigation.chooseCategory(result.0) }
+            } catch {
+                guard !Task.isCancelled else { return }
+                    classificationStatus = "Local classification unavailable. Select a category."
+            }
+        }
         // Intercept Back (including accessibility Back via the path binding). Do
         // not let the platform pop a dirty draft before confirmation is resolved.
         .navigationBarBackButtonHidden(navigation.review?.isDirty == true)
@@ -78,12 +133,12 @@ struct RecurrenceReview: View {
                         .accessibilityIdentifier("recurrence-save-error")
                 }
                 Button {
-                    navigation.saveReview(workspaceVersion: store.workspaceVersion, recoveryRequired: store.state.recoveryRequired == true) { try store.persistEdit($0) }
+                    navigation.saveReview(workspaceVersion: store.workspaceVersion, recoveryRequired: store.state.recoveryRequired == true) { try store.persistEdits($0) }
                 } label: {
                     Text(navigation.saving ? "Saving…" : "Save").frame(maxWidth: .infinity, minHeight: 32)
                 }
                 .buttonStyle(ThemePrimaryButtonStyle())
-                .disabled(navigation.review?.isDirty != true || navigation.saving)
+                .disabled(navigation.review?.isDirty != true || navigation.review?.needsCategory == true || navigation.review?.validationError != nil || navigation.saving)
                 .accessibilityIdentifier("recurrence-save")
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
@@ -101,6 +156,7 @@ struct RecurrenceEvidence: View {
                 Text(candidate.context)
                 Text("Titles: " + candidate.variations.joined(separator: " • "))
                 LabeledContent("Historical dates", value: String(candidate.historicalDays))
+                LabeledContent("Confidence", value: candidate.confidence)
                 ForEach(candidate.irregularities.indices, id: \.self) { Text(candidate.irregularities[$0]) }
                 Text("Future entries do not establish confidence. Scheduled dates do not prove completion. Time zone: \(TimeZone.current.identifier).")
                     .font(.caption).foregroundStyle(.secondary)

@@ -11,7 +11,7 @@ Implements the existing `dayos-recurrence-navigation` and `dayos-iphone-tabs` sk
 
 ## iPhone tabs
 
-Home, Academics/Projects, Calendar and Settings, using native typed SwiftUI Tab values. The work tab starts in Academics; a top-right accessible menu switches the section without replacing the tab identity. Each tab has its own navigation path. Home links to Tasks from Progress, Overviews from Saved AI analysis, and Inbox from Captured information. Settings links to Conflicts and Recovery under Workspace management and Recently Deleted at the bottom. Required recovery redirects to Settings > Recovery, with a discard prompt if necessary. Regular iPad and Mac retain split-view navigation. Existing record-editor/capture sheets and the stable sync bar are retained. Navigation state is retained during a running app session, not across process termination.
+Current working-tree tabs are Home, Tasks, Academics/Projects and Calendar. School mode selects Academics; Work and Personal select Projects. The work tab's menu can still switch sections. Mode is a local preference and does not filter records. Home places sync status on the left and Settings on the right. Settings opens separately and retains Conflicts, Recovery and Recently Deleted. Required recovery opens from Home after the discard guard. Each tab has its own path; iPad and Mac retain split navigation. Current edits need device verification.
 
 ## Icons
 
@@ -29,7 +29,7 @@ Existing `book-search`, `folder`, `calendar-days`, `cog`, `list-todo`, `inbox`, 
 Use an isolated test workspace with at least one recurring activity and another synced device. Regenerate the project with `cd frontend && xcodegen generate`; open the iOS scheme. Build the macOS scheme too.
 
 - [ ] Confirm four tabs in order, including Home and the house, and keep all visible while scrolling/pushing review and evidence.
-- [ ] Switch Academics → Projects → Academics. Verify icon/title and menu selection with VoiceOver, in light and dark appearance. Verify switching tabs preserves Home and Settings pushed routes.
+- [ ] Switch modes and Academics → Projects → Academics. Verify icon/title and menu selection with VoiceOver, in light and dark appearance. Verify switching tabs preserves each tab's pushed routes and Settings opens from Home.
 - [ ] Tap both title and trailing/blank row area of recurring activity; verify a pushed screen and native back navigation. Push evidence, individual list and occurrence detail; return to review.
 - [ ] Check Save is pinned above the status/tab bars and disabled when clean. Scroll using large accessibility text. Change decision; verify no setting/task/event mutation until Save.
 - [ ] Save offline; reopen, confirm saved decision, restart and reconnect. Verify only the review setting is queued, no calendar/task changes. Check another device receives it.

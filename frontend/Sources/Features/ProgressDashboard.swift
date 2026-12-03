@@ -3,29 +3,81 @@ import DayCore
 
 struct ProgressDashboard: View {
     let store: AppStore
+    var records: [Record]? = nil
+    var showsHeatmap = false
     @State private var showingActivity = false
-    private var tasks: [Record] { store.records.filter { $0.kind == "task" && !$0.deleted } }
+    private var tasks: [Record] { (records ?? store.records).filter { $0.kind == "task" && !$0.deleted } }
+    private var heatmapDays: [Date] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        let weekStart = calendar.dateInterval(of: .weekOfYear, for: today)?.start ?? today
+        guard let firstWeek = calendar.date(byAdding: .weekOfYear, value: -11, to: weekStart) else { return [] }
+        return (0..<84).compactMap { calendar.date(byAdding: .day, value: $0, to: firstWeek) }
+    }
     var body: some View {
         let complete = tasks.filter(\.done).count
         let today = PlannerDates.dayKey(Date())
+        let completions = PlannerDates.completions(tasks)
         VStack(alignment: .leading, spacing: 10) {
+            if showsHeatmap { heatmap(completions: completions) }
             Text("\(complete) of \(tasks.count) tasks completed").font(.headline)
             ProgressView(value: tasks.isEmpty ? 0 : Double(complete) / Double(tasks.count))
                 .accessibilityLabel("Task completion progress")
             Text("\(tasks.count - complete) open · \(tasks.filter { !$0.done && !$0.due.isEmpty && $0.due < today }.count) overdue")
                 .font(.subheadline).foregroundStyle(.secondary)
-            Button { showingActivity = true } label: {
-                Label("View completion heatmap", systemImage: "chart.bar.xaxis")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 8)
-            }.buttonStyle(.borderless)
+            if !showsHeatmap {
+                Button { showingActivity = true } label: {
+                    Label("View completion heatmap", systemImage: "chart.bar.xaxis")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 8)
+                }.buttonStyle(.borderless)
+            }
         }.padding(.vertical, 4)
-        .sheet(isPresented: $showingActivity) { CompletionActivityView(store: store) }
+        .sheet(isPresented: $showingActivity) { CompletionActivityView(store: store, records: records) }
+    }
+
+    private func heatmap(completions: [String: Int]) -> some View {
+        let days = heatmapDays
+        return Button { showingActivity = true } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Completion activity · 12 weeks").font(.subheadline.weight(.semibold))
+                HStack(alignment: .top, spacing: 3) {
+                    ForEach(0..<12, id: \.self) { week in
+                        VStack(spacing: 3) {
+                            ForEach(0..<7, id: \.self) { weekday in
+                                let date = days[week * 7 + weekday]
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(shade(completions[PlannerDates.dayKey(date), default: 0]))
+                                    .frame(width: 14, height: 14)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                    }
+                }
+                HStack(spacing: 5) {
+                    Text("Fewer").font(.caption2).foregroundStyle(.secondary)
+                    ForEach(0..<5) { count in
+                        RoundedRectangle(cornerRadius: 2).fill(shade(count)).frame(width: 10, height: 10).accessibilityHidden(true)
+                    }
+                    Text("More").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("View completion activity heatmap for the last 12 weeks")
+        .accessibilityHint("Opens daily completion details")
+    }
+
+    private func shade(_ count: Int) -> Color {
+        count == 0 ? Color.secondary.opacity(0.12) : Color.green.opacity(min(1, 0.28 + Double(count) * 0.18))
     }
 }
 
 struct CompletionActivityView: View {
     let store: AppStore
+    var records: [Record]? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var selectedDay = Calendar.current.startOfDay(for: Date())
@@ -33,7 +85,7 @@ struct CompletionActivityView: View {
     @State private var availableWidth: CGFloat = 390
     private var calendar: Calendar { .current }
     private var days: [Date] { PlannerDates.activityDays(ending: referenceDate, calendar: calendar) }
-    private var tasks: [Record] { store.records.filter { $0.kind == "task" && $0.done && !$0.deleted } }
+    private var tasks: [Record] { (records ?? store.records).filter { $0.kind == "task" && $0.done && !$0.deleted } }
     private var counts: [String: Int] { PlannerDates.completions(tasks, calendar: calendar) }
     private var selectedTasks: [Record] {
         tasks.filter { task in

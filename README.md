@@ -23,7 +23,7 @@ Reliability and privacy first, then responsiveness and measured performance, the
 
 ## Native navigation update
 
-See [NATIVE_NAVIGATION_RELEASE.md](NATIVE_NAVIGATION_RELEASE.md) for the four iPhone tabs, staged recurring-activity review, icon policy and device acceptance checklist.
+See [NATIVE_NAVIGATION_RELEASE.md](NATIVE_NAVIGATION_RELEASE.md) for iPhone navigation, staged recurring-activity review and device acceptance. Current uncommitted native changes and verification status are tracked in [STATUS.md](STATUS.md).
 
 ## 0.2.5 maintenance update
 

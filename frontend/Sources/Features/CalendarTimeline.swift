@@ -8,7 +8,7 @@ struct CalendarTimeline: View {
     let availableWidth: CGFloat
     private let hourHeight: CGFloat = 56
     @Environment(\.dynamicTypeSize) private var dynamicType
-    private var gutter: CGFloat { availableWidth < 480 && !dynamicType.isAccessibilitySize ? 38 : 52 }
+    private var gutter: CGFloat { 52 }
     private var columnWidth: CGFloat {
         let fitted = (availableWidth - gutter) / CGFloat(max(1, dates.count))
         return max(dynamicType.isAccessibilitySize ? 128 : 1, fitted)
@@ -17,13 +17,14 @@ struct CalendarTimeline: View {
     private func allDay(_ day: Date) -> [Record] { records.filter { PlannerDates.isAllDay($0) && PlannerDates.onDay($0, day: day) } }
     private var allDayHeight: CGFloat { CGFloat(max(1, dates.map { allDay($0).count }.max() ?? 1)) * 30 + 8 }
     var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
         ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: 0) {
                 VStack(alignment: .trailing, spacing: 0) {
                     Color.clear.frame(height: 44)
                     Text("All day").font(.caption2).foregroundStyle(.secondary).frame(height: allDayHeight)
                     ForEach(0..<24, id: \.self) { h in
-                        Text(String(format: "%02d:00", h)).font(.caption2).foregroundStyle(.secondary).frame(height: hourHeight, alignment: .top)
+                        Text("\(h % 12 == 0 ? 12 : h % 12) \(h < 12 ? "AM" : "PM")").font(.caption2).foregroundStyle(.secondary).frame(height: hourHeight, alignment: .top)
                     }
                 }.frame(width: gutter)
                 ForEach(dates, id: \.self) { day in
@@ -70,11 +71,20 @@ struct CalendarTimeline: View {
                                 .accessibilityLabel(block.record.title + ", " + block.record.kind)
                                 .accessibilityValue(PlannerDates.instant(block.record.start)?.formatted(date: .omitted, time: .shortened) ?? "")
                             }
+                            if Calendar.current.isDate(day, inSameDayAs: context.date) {
+                                let components = Calendar.current.dateComponents([.hour, .minute], from: context.date)
+                                let minute = (components.hour ?? 0) * 60 + (components.minute ?? 0)
+                                Rectangle().fill(Color.red).frame(height: 2)
+                                    .offset(y: CGFloat(minute) / 60 * hourHeight)
+                                    .allowsHitTesting(false)
+                                    .accessibilityLabel("Current time, \(context.date.formatted(date: .omitted, time: .shortened))")
+                            }
                         }.frame(width: columnWidth, height: 24 * hourHeight).border(Color.secondary.opacity(0.12), width: 1)
                     }.frame(width: columnWidth)
                 }
             }
         }
         .accessibilityLabel("Hourly calendar")
+        }
     }
 }

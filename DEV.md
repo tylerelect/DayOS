@@ -69,6 +69,8 @@ open DayOS.xcodeproj
 
 Choose **DayOS-macOS → My Mac** or **DayOS-iOS → connected iPhone/iPad**, select your existing signing team, and press Cmd+R. Enable Developer Mode when prompted. Update the existing app without deleting its workspace; preserve CA trust, device token and unsynced edits. The backend updater does not update native apps. See [native setup](frontend/README.md).
 
+After native source or asset changes, regenerate the Xcode project for the user. Preserve the gitignored `frontend/Sources/LocalPairing.plist`; it is not restored by Git and must never be committed or printed. Personal builds containing it include the token. The current user requested to perform device testing personally; report unrun checks accurately.
+
 ## Development checks — on the Mac or supported development machine
 
 ```sh

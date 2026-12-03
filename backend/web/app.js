@@ -180,6 +180,19 @@ function syncStatus(message) {
 }
 function visibleRecords() { const result = new Map(records); for (const m of outbox)
     result.set(m.record.id, m.record); return [...result.values()]; }
+const PROFILE_FILTER_KEY = 'dayos.profileFilter';
+function profilePreferences() {
+    try {
+        const value = JSON.parse(localStorage.getItem(PROFILE_FILTER_KEY) || '{"all":true,"School":true,"Work":true,"Personal":true}');
+        return { all: value.all !== false, School: value.School !== false, Work: value.Work !== false, Personal: value.Personal !== false };
+    } catch { return { all: true, School: true, Work: true, Personal: true }; }
+}
+function profileVisible(record) {
+    const preference = profilePreferences();
+    if (preference.all) return true;
+    const profile = record.profile || (record.parent ? records.get(record.parent)?.profile : '');
+    return !profile || preference[profile] !== false;
+}
 
 // ── Transport and revision handling ──
 
@@ -566,7 +579,7 @@ function card(r) {
     return a;
 }
 function diff(c) {
-    const fields = ['title', 'body', 'project', 'due', 'start', 'end', 'done', 'deleted', 'source', 'model', 'parent', 'estimatedMinutes', 'allDay', 'calendarOverride'];
+    const fields = ['title', 'body', 'project', 'due', 'start', 'end', 'done', 'deleted', 'source', 'model', 'parent', 'estimatedMinutes', 'allDay', 'calendarOverride', 'profile', 'recurrence', 'appleLink', 'appleApproved', 'appleTarget'];
     return fields.filter(k => c.local[k] !== c.server[k]).map(k => k === 'body' ? 'Details differ' : `${k}: ${c.server[k] || 'None'} → ${c.local[k] || 'None'}`);
 }
 function activeOverview(all) {
@@ -578,7 +591,7 @@ function activeOverview(all) {
 function render() {
     lastRenderedCursor = cursor;
     lastRenderDay = dayKey(new Date());
-    const visible = visibleRecords(), all = visible.filter(r => !r.deleted), items = $('items');
+    const visible = visibleRecords(), all = visible.filter(r => !r.deleted && profileVisible(r)), items = $('items');
     const keepSettings = kind === 'settings' && items.dataset.view === 'settings' && items.children.length > 0;
     if (!keepSettings) items.replaceChildren();
     const hasTrash = visible.some(r => r.deleted || (r.kind === 'setting' && r.id.startsWith('recurrence-review-') && r.body === 'dismissed' && !r.deleted));
@@ -1009,6 +1022,21 @@ function renderProgress(all, items) {
 }
 // One palette drives the actual buttons, swatches, and live custom color preview.
 function renderSettings(items) {
+    const profiles = el('article');
+    profiles.append(el('h2', 'Profiles'), el('p', 'Filters affect this browser only. Unassigned records stay visible.'));
+    const preference = profilePreferences();
+    for (const [key, label] of [['all', 'Show all profiles'], ['School', 'Show School'], ['Work', 'Show Work'], ['Personal', 'Show Personal']]) {
+        const row = el('label', label), input = el('input');
+        input.type = 'checkbox'; input.checked = preference[key];
+        input.disabled = key !== 'all' && preference.all;
+        input.onchange = () => {
+            const next = profilePreferences(); next[key] = input.checked;
+            try { localStorage.setItem(PROFILE_FILTER_KEY, JSON.stringify(next)); } catch { $('status').textContent = 'Profile filter applies only until this page closes.'; }
+            render();
+        };
+        row.prepend(input); profiles.append(row);
+    }
+    items.append(profiles);
     const panel = el('article');
     panel.append(el('h2', 'Theme color'), el('p', 'Choose a preset or any custom button color. Changes apply immediately and stay on this browser.'));
     const group = el('div');

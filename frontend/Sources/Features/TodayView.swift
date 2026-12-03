@@ -2,49 +2,81 @@ import SwiftUI
 import DayCore
 
 struct TodayView: View {
+    enum PlanCategory: String, CaseIterable, Hashable {
+        case overdue, dueToday, scheduled, remainingCalendar
+
+        var title: String {
+            switch self {
+            case .overdue: "Overdue"
+            case .dueToday: "Due today"
+            case .scheduled: "Scheduled work"
+            case .remainingCalendar: "Remaining calendar"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .overdue: "exclamationmark.circle.fill"
+            case .dueToday: "calendar.badge.clock"
+            case .scheduled: "clock"
+            case .remainingCalendar: "calendar"
+            }
+        }
+
+        func records(in plan: DailyPlan) -> [Record] {
+            switch self {
+            case .overdue: plan.overdue
+            case .dueToday: plan.dueToday
+            case .scheduled: plan.scheduled
+            case .remainingCalendar: plan.remainingEvents
+            }
+        }
+    }
+
     let store: AppStore
     let edit: (Record) -> Void
+    var openPlan: ((String) -> Void)? = nil
     var phoneHome = false
     @State private var details: Record?
     @State private var now = Date()
     @State private var recurrenceCandidates: [RecurrenceAnalysis.Candidate] = []
     @State private var showDismissedRecurrences = false
-    private var tasks: [Record] { store.records.filter { $0.kind == "task" && !$0.done }.sorted { ($0.due.isEmpty ? "9999" : $0.due) < ($1.due.isEmpty ? "9999" : $1.due) } }
+    @State private var expandedPlan: PlanCategory?
+    private var profileRecords: [Record] { store.records.filter { store.profileIsVisible($0) } }
+    private var plan: DailyPlan { DailyPlan(records: profileRecords, now: now) }
+    private var tasks: [Record] { profileRecords.filter { $0.kind == "task" && !$0.done }.sorted { ($0.due.isEmpty ? "9999" : $0.due) < ($1.due.isEmpty ? "9999" : $1.due) } }
     private var events: [Record] {
-        store.records.filter { r in
+        profileRecords.filter { r in
             return r.kind == "event" && PlannerDates.onDay(r, day: now)
         }.sorted { $0.start < $1.start }
     }
-    @ViewBuilder private func planGroup(_ title: String, records: [Record]) -> some View {
-        DisclosureGroup("\(title) · \(records.count)") {
-            if records.isEmpty { Text("None").foregroundStyle(.secondary) }
-            ForEach(records) { record in
-                Button { edit(record) } label: {
-                    VStack(alignment: .leading) {
-                        Text(record.title)
-                        if PlannerDates.isAllDay(record) { Text("All day").font(.caption).foregroundStyle(.secondary) }
-                        else if let date = PlannerDates.instant(record.start) { Text(date.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary) }
-                        else if !record.due.isEmpty { Text("Due \(record.due)").font(.caption).foregroundStyle(.secondary) }
-                    }
-                }.buttonStyle(.plain)
-            }
-        }
-    }
     var body: some View {
         List {
-            let plan = DailyPlan(records: store.records, now: now)
-            Section("Your plan today") {
-                planGroup("Overdue", records: plan.overdue)
-                planGroup("Due today", records: plan.dueToday)
-                planGroup("Scheduled work", records: plan.scheduled)
-                planGroup("Remaining calendar", records: plan.remainingEvents)
-            }
-            Section("Progress") {
-                ProgressDashboard(store: store)
-                if phoneHome { NavigationLink(value: NativeNavigation.Route.section(.tasks)) { Label("All tasks", image: "list-todo") } }
+            Section { ProgressDashboard(store: store, records: profileRecords, showsHeatmap: true) }
+            Section {
+                if let category = expandedPlan {
+                    let records = category.records(in: plan)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(category.title).font(.headline)
+                        if records.isEmpty { Text("None").foregroundStyle(.secondary) }
+                        ForEach(records) { record in
+                            Button { edit(record) } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(record.title)
+                                    if PlannerDates.isAllDay(record) { Text("All day").font(.caption).foregroundStyle(.secondary) }
+                                    else if let date = PlannerDates.instant(record.start) { Text(date.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary) }
+                                    else if !record.due.isEmpty { Text("Due \(record.due)").font(.caption).foregroundStyle(.secondary) }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.top, 8)
+                }
             }
             Section("Completion checks") {
-                ForEach(store.reminderRecords.filter { (PlannerDates.followUp($0) ?? .distantFuture) <= now }) { r in
+                ForEach(store.reminderRecords.filter { store.profileIsVisible($0) && (PlannerDates.followUp($0) ?? .distantFuture) <= now }) { r in
                     VStack(alignment: .leading) {
                         Text("Did you finish \(r.title)?")
                         AdaptiveActions {
@@ -55,7 +87,7 @@ struct TodayView: View {
                     }
                 }
             }
-            let visibleCandidates = recurrenceCandidates.filter { RecurrenceAnalysis.decision(for: $0, records: store.records) != "dismissed" }
+            let visibleCandidates = recurrenceCandidates.filter { !["dismissed", "deleted"].contains(RecurrenceAnalysis.decision(for: $0, records: store.records) ?? "") }
             let dismissedCandidates = recurrenceCandidates.filter { RecurrenceAnalysis.decision(for: $0, records: store.records) == "dismissed" }
             Section("Recurring activities") {
                 if visibleCandidates.isEmpty { Text("No repeating tasks detected.").foregroundStyle(.secondary) }
@@ -71,7 +103,7 @@ struct TodayView: View {
                 }
             }
             let groupedIDs = Set(recurrenceCandidates.flatMap { $0.occurrences.map(\.id) })
-            let detected = CalendarTaskDetection.candidates(store.records, knownIDs: Set(store.state.allRecords.map(\.id))).filter { !groupedIDs.contains($0.id) }
+            let detected = CalendarTaskDetection.candidates(profileRecords, knownIDs: Set(store.state.allRecords.map(\.id))).filter { !groupedIDs.contains($0.id) }
             if !detected.isEmpty {
                 Section("Detected work on your calendar") {
                     Text("Confirm which calendar items are tasks. The original calendar stays unchanged.").font(.caption).foregroundStyle(.secondary)
@@ -163,6 +195,7 @@ struct TodayView: View {
                     }
                 }
                 Button("New task", systemImage: "plus") { edit(Record(kind: "task", title: "")) }
+                if phoneHome { NavigationLink(value: NativeNavigation.Route.section(.tasks)) { Label("All tasks", image: "list-todo") } }
             }
             if phoneHome {
                 Section("Captured information") {
@@ -174,18 +207,56 @@ struct TodayView: View {
                 ForEach(events) { r in Button { edit(r) } label: { VStack(alignment: .leading) { Text(r.title); if PlannerDates.isAllDay(r) { Text("All day").font(.caption) } else if let d = PlannerDates.instant(r.start) { Text(d.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary) } } }.buttonStyle(.plain) }
             }
         }
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Menu {
+                    ForEach(PlanCategory.allCases.filter { $0 != .overdue || !$0.records(in: plan).isEmpty }, id: \.self) { category in
+                        Button { if let openPlan { openPlan(category.rawValue) } else { expandedPlan = category } } label: {
+                            Label("\(category.title) · \(category.records(in: plan).count)", systemImage: category.symbol)
+                        }
+                    }
+                } label: {
+                    Label("Your plan today", systemImage: "chevron.down").labelStyle(.titleAndIcon)
+                        .font(.headline)
+                }
+                .accessibilityLabel("Your plan today. Show today’s task and calendar counts.")
+            }
+        }
         .task {
             while !Task.isCancelled {
                 now = Date()
                 do { try await Task.sleep(for: .seconds(15)) } catch { break }
             }
         }
-        .task(id: store.records.filter { ["task", "event", "subject", "project"].contains($0.kind) }) {
-            let snapshot = store.records, zone = TimeZone.current, date = Date()
+        .task(id: profileRecords.filter { ["task", "event", "subject", "project"].contains($0.kind) }) {
+            let snapshot = profileRecords, zone = TimeZone.current, date = Date()
             let result = await Task.detached(priority: .userInitiated) { RecurrenceAnalysis.analyze(snapshot, now: date, timeZone: zone) }.value
             guard !Task.isCancelled else { return }
             recurrenceCandidates = result
         }
         .sheet(item: $details) { GenerationDetailsView(store: store, overview: $0) }
+    }
+}
+
+struct DailyPlanDetail: View {
+    let store: AppStore
+    let category: TodayView.PlanCategory
+    let edit: (Record) -> Void
+    private var plan: DailyPlan { DailyPlan(records: store.records.filter { store.profileIsVisible($0) }, now: Date()) }
+    var body: some View {
+        List {
+            let records = category.records(in: plan)
+            if records.isEmpty { ContentUnavailableView("Nothing here today", systemImage: category.symbol) }
+            ForEach(records) { record in
+                Button { edit(record) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(record.title).foregroundStyle(.primary)
+                        if PlannerDates.isAllDay(record) { Text("All day").font(.caption).foregroundStyle(.secondary) }
+                        else if let date = PlannerDates.instant(record.start) { Text(date.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary) }
+                        else if !record.due.isEmpty { Text("Due \(record.due)").font(.caption).foregroundStyle(.secondary) }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.buttonStyle(.plain)
+            }
+        }.navigationTitle(category.title)
     }
 }

@@ -11,7 +11,7 @@ final class CalendarImport {
         let start = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
         let end = Calendar.current.date(byAdding: .day, value: 90, to: Date()) ?? Date()
         let predicate = store.predicateForEvents(withStart: start, end: end, calendars: calendars)
-        return store.events(matching: predicate).map { event in
+        return store.events(matching: predicate).filter { $0.url?.scheme != "dayos" }.map { event in
             let source = "Calendar: \(event.calendar.source.title)/\(event.calendar.title)"
             let identifier = event.calendarItemExternalIdentifier.isEmpty ? event.calendarItemIdentifier : event.calendarItemExternalIdentifier
             // Keep the original optional representation so existing import IDs stay stable.

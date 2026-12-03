@@ -28,6 +28,11 @@ type Record struct {
 	EstimatedMinutes int    `json:"estimatedMinutes,omitempty"`
 	AllDay           *bool  `json:"allDay,omitempty"`
 	CalendarOverride bool   `json:"calendarOverride,omitempty"`
+	Profile          string `json:"profile,omitempty"`
+	Recurrence       string `json:"recurrence,omitempty"`
+	AppleLink        string `json:"appleLink,omitempty"`
+	AppleApproved    bool   `json:"appleApproved,omitempty"`
+	AppleTarget      string `json:"appleTarget,omitempty"`
 	Deleted          bool   `json:"deleted"`
 	Source           string `json:"source"`
 	Model            string `json:"model"`
@@ -71,6 +76,9 @@ type service struct {
 var idPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
 func validRecord(r Record) bool {
+	if r.AppleTarget != "" && r.AppleTarget != "calendar" && r.AppleTarget != "reminders" {
+		return false
+	}
 	if (r.AllDay != nil || r.CalendarOverride) && r.Kind != "event" {
 		return false
 	}
@@ -86,7 +94,7 @@ func validRecord(r Record) bool {
 	default:
 		return false
 	}
-	return idPattern.MatchString(r.ID) && len(r.Title) <= 1000 && len(r.Body) <= 200000 && len(r.Project) <= 256 && len(r.Source) <= 1000 && len(r.Model) <= 256 && len(r.Due) <= 100 && len(r.Start) <= 100 && len(r.End) <= 100 && len(r.Created) <= 100 && len(r.CompletedAt) <= 100 && (r.Parent == "" || idPattern.MatchString(r.Parent)) && r.EstimatedMinutes >= 0 && r.EstimatedMinutes <= 525600
+	return idPattern.MatchString(r.ID) && len(r.Title) <= 1000 && len(r.Body) <= 200000 && len(r.Project) <= 256 && len(r.Source) <= 1000 && len(r.Model) <= 256 && len(r.Due) <= 100 && len(r.Start) <= 100 && len(r.End) <= 100 && len(r.Created) <= 100 && len(r.CompletedAt) <= 100 && (r.Parent == "" || idPattern.MatchString(r.Parent)) && r.EstimatedMinutes >= 0 && r.EstimatedMinutes <= 525600 && (r.Profile == "" || r.Profile == "School" || r.Profile == "Work" || r.Profile == "Personal") && len(r.Recurrence) <= 256 && len(r.AppleLink) <= 256
 }
 func encode(v any) string {
 	b, e := json.Marshal(v)

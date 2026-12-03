@@ -36,6 +36,13 @@ struct RecordEditor: View {
                         ForEach(store.records.filter { ["project", "subject"].contains($0.kind) }.sorted { $0.title < $1.title }) { p in Text(p.title).tag(p.id) }
                     }
                 }
+                Picker("Profile", selection: Binding(get: { draft.profile ?? "" }, set: { draft.profile = $0.isEmpty ? nil : $0 })) {
+                    Text("Unassigned").tag("")
+                    ForEach(["School", "Work", "Personal"], id: \.self) { Text($0).tag($0) }
+                }
+                if draft.kind == "task" || draft.kind == "event" {
+                    Toggle("Approve Apple copy", isOn: Binding(get: { draft.appleApproved == true }, set: { draft.appleApproved = $0 }))
+                }
                 if draft.kind == "event" {
                     Toggle("All day", isOn: $allDay).onChange(of: allDay) { _, value in
                         if value && Calendar.current.isDate(start, inSameDayAs: end) {

@@ -11,6 +11,7 @@ struct RootView: View {
     @State private var editing: Record?
     @State private var showSettings = false
     @State private var postponing: Record?
+    @AppStorage("DayOS.mode") private var mode = "School"
 
     typealias SectionID = NativeNavigation.Section
 
@@ -32,6 +33,9 @@ struct RootView: View {
         }
         .onChange(of: store.state.recoveryRequired, initial: true) { _, required in
             if required == true { navigation.requestRecovery(phone: isPhone) }
+        }
+        .onChange(of: mode, initial: true) { _, value in
+            navigation.work = value == "School" ? .academics : .projects
         }
         .alert("Discard changes?", isPresented: Binding(get: { navigation.asksToDiscard }, set: { navigation.asksToDiscard = $0 })) {
             Button("Keep Editing", role: .cancel) { navigation.keepEditing() }
@@ -69,11 +73,15 @@ struct RootView: View {
         TabView(selection: Binding(get: { navigation.tab }, set: { navigation.selectTab($0) })) {
             Tab(value: NativeNavigation.Tab.home) {
                 stack(.home) {
-                    TodayView(store: store, edit: { editing = $0 }, phoneHome: true)
+                    TodayView(store: store, edit: { editing = $0 }, openPlan: { openPlan($0, lane: .home) }, phoneHome: true)
                         .navigationTitle("Home")
-                        
+                        .toolbar { ToolbarItem(placement: .topBarTrailing) { settingsButton } }
                 }
             } label: { Label("Home", image: "house") }
+
+            Tab(value: NativeNavigation.Tab.tasks) {
+                stack(.tasks) { sectionView(.tasks).navigationTitle("Tasks") }
+            } label: { Label("Tasks", image: "list-todo") }
 
             Tab(value: NativeNavigation.Tab.work) {
                 stack(.work) {
@@ -101,10 +109,6 @@ struct RootView: View {
                 stack(.calendar) { sectionView(.calendar).navigationTitle("Calendar") }
             } label: { Label("Calendar", image: "calendar-days") }
 
-            Tab(value: NativeNavigation.Tab.settings) {
-                stack(.settings) { SettingsView(store: store, embedded: true) }
-            } label: { Label("Settings", image: "cog") }
-            .badge(store.unresolved.count + (store.state.recoveryRequired == true ? 1 : 0))
         }
         .tabBarMinimizeBehavior(.never)
     }
@@ -151,6 +155,10 @@ struct RootView: View {
             sectionView(section).navigationTitle(section.rawValue)
         case .recurrence(let candidate):
             RecurrenceReview(store: store, navigation: navigation, candidate: candidate)
+        case .dailyPlan(let rawCategory):
+            if let category = TodayView.PlanCategory(rawValue: rawCategory) {
+                DailyPlanDetail(store: store, category: category, edit: { editing = $0 })
+            } else { ContentUnavailableView("Plan unavailable", systemImage: "calendar") }
         case .evidence:
             if let candidate = navigation.review?.candidate { RecurrenceEvidence(candidate: candidate) }
         case .occurrences:
@@ -176,7 +184,7 @@ struct RootView: View {
         switch section {
         case .academics: AcademicsView(store: store, edit: { editing = $0 })
         case .trash: RecentlyDeletedView(store: store)
-        case .today: TodayView(store: store, edit: { editing = $0 })
+        case .today: TodayView(store: store, edit: { editing = $0 }, openPlan: { openPlan($0, lane: .split) })
         case .calendar: PlannerCalendar(store: store, edit: { editing = $0 })
         case .recovery: RecoveryView(store: store)
         case .conflicts: ConflictView(store: store)
@@ -185,6 +193,10 @@ struct RootView: View {
         case .inbox: RecordList(store: store, kind: "source", edit: { editing = $0 })
         case .overviews: RecordList(store: store, kind: "overview", edit: { editing = $0 })
         }
+    }
+
+    private func openPlan(_ category: String, lane: NativeNavigation.Lane) {
+        navigation.setPath(navigation.path(lane) + [.dailyPlan(category)], lane: lane, records: store.state.allRecords, workspaceVersion: store.workspaceVersion)
     }
 }
 
@@ -221,19 +233,28 @@ private extension NativeNavigation.Section {
 /// Keep status in the navigation toolbar, leaving the tab bar unobstructed.
 struct SyncToolbar: ViewModifier {
     let store: AppStore
+    var showOnLeading = true
     func body(content: Content) -> some View {
         content.toolbar {
             #if os(iOS)
-            ToolbarItem(placement: .topBarLeading) { indicator }
+            if showOnLeading { ToolbarItem(placement: .topBarLeading) { indicator } }
             #else
             ToolbarItem(placement: .navigation) { indicator }
             #endif
         }
     }
     private var indicator: some View {
-        Button { Task { await store.sync() } } label: { SyncStatusBar(store: store) }
+        let status = SyncStatusBar(store: store)
+        return Button { Task { await store.sync() } } label: {
+            if store.endpoint.isEmpty || (!store.connected && !store.syncing) {
+                Image("unplug").renderingMode(.template).foregroundStyle(status.tint)
+            } else {
+                Image(systemName: status.symbol).foregroundStyle(status.tint)
+            }
+        }
             .buttonStyle(.plain)
             .disabled(store.endpoint.isEmpty || store.state.recoveryRequired == true)
+            .accessibilityLabel(status.text)
             .accessibilityHint("Sync now")
     }
 }

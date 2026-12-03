@@ -11,7 +11,7 @@ struct RecordList: View {
     @State private var tickCopy: Record?
     @State private var generationDetails: Record?
     private var items: [Record] {
-        store.records.filter { $0.kind == kind && (kind != "task" || taskFilter == "All" || (taskFilter == "Completed" ? $0.done : !$0.done)) && (search.isEmpty || $0.title.localizedStandardContains(search) || $0.body.localizedStandardContains(search)) }.sorted { a, b in
+        store.records.filter { store.profileIsVisible($0) && $0.kind == kind && (kind != "task" || taskFilter == "All" || (taskFilter == "Completed" ? $0.done : !$0.done)) && (search.isEmpty || $0.title.localizedStandardContains(search) || $0.body.localizedStandardContains(search)) }.sorted { a, b in
             if kind == "event" { return a.start < b.start }
             if kind == "task" { if a.done != b.done { return !a.done }; return (a.due.isEmpty ? "9999" : a.due) < (b.due.isEmpty ? "9999" : b.due) }
             return a.created > b.created
@@ -55,7 +55,19 @@ struct RecordList: View {
                         }
                         Button("Delete", role: .destructive) { deletion = r }.buttonStyle(.borderless)
                     }
-                }.padding(.vertical, 5)
+                }
+                .padding(.vertical, 5)
+                .confirmationDialog("Delete record?", isPresented: Binding(
+                    get: { deletion?.id == r.id },
+                    set: { if !$0 && deletion?.id == r.id { deletion = nil } }
+                ), titleVisibility: .visible) {
+                    Button("Delete", role: .destructive) {
+                        var changed = r
+                        changed.deleted = true
+                        _ = store.edit(changed)
+                        deletion = nil
+                    }
+                }
             }
         }
         .sheet(item: $tickCopy) { TickPublishView(store: store, record: $0) }
@@ -64,9 +76,6 @@ struct RecordList: View {
         .toolbar {
             if ["task", "project", "source"].contains(kind) { Button("Add", systemImage: "plus") { edit(Record(kind: kind, title: "")) } }
             if kind == "overview" { Button("Generate", systemImage: "sparkles") { Task { await store.generate(deep: false) } }.disabled(store.generating) }
-        }
-        .confirmationDialog("Delete record?", isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }), titleVisibility: .visible) {
-            Button("Delete", role: .destructive) { if var r = deletion { r.deleted = true; _ = store.edit(r) }; deletion = nil }
         }
     }
 }

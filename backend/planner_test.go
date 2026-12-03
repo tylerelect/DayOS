@@ -56,3 +56,14 @@ func TestAllDayEventRoundTrip(t *testing.T) {
 		t.Fatal("all-day flag accepted on task")
 	}
 }
+
+func TestSeriesMetadataValidation(t *testing.T) {
+	record := Record{ID: "series-1", Kind: "task", Title: "Morning run", Profile: "Work", Recurrence: "FREQ=WEEKLY;BYDAY=MO", AppleApproved: true, AppleLink: "event-identifier"}
+	if !validRecord(record) {
+		t.Fatal("valid recurring series rejected")
+	}
+	record.Profile = "Family"
+	if validRecord(record) {
+		t.Fatal("unknown profile accepted")
+	}
+}

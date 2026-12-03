@@ -17,6 +17,7 @@ struct SettingsView: View {
     @State private var captureDraft: CaptureDraft?
     @State private var status = ""
     @State private var reminders = TaskReminders.enabled
+    @AppStorage("DayOS.mode") private var mode = "School"
     var body: some View {
         if let page { detail(page) }
         else if embedded { settingsForm }
@@ -68,6 +69,13 @@ struct SettingsView: View {
                 #endif
             }
             Section("Preferences") {
+                Toggle("Show all profiles", isOn: Binding(get: { store.showAllProfiles }, set: { store.setShowAllProfiles($0) }))
+                Toggle("Show School", isOn: Binding(get: { store.shownProfiles.contains("School") }, set: { store.setProfileVisible("School", $0) })).disabled(store.showAllProfiles)
+                Toggle("Show Work", isOn: Binding(get: { store.shownProfiles.contains("Work") }, set: { store.setProfileVisible("Work", $0) })).disabled(store.showAllProfiles)
+                Toggle("Show Personal", isOn: Binding(get: { store.shownProfiles.contains("Personal") }, set: { store.setProfileVisible("Personal", $0) })).disabled(store.showAllProfiles)
+                Picker("Mode", selection: $mode) {
+                    ForEach(["School", "Work", "Personal"], id: \.self) { Text($0) }
+                }
                 link(.notifications, icon: "cog")
                 link(.intelligence, icon: "layout-dashboard")
             }
@@ -98,13 +106,16 @@ struct SettingsView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     #endif
-                    Text("Only HTTPS with a trusted certificate is accepted. The device token is stored in Keychain.").font(.caption).foregroundStyle(.secondary)
+                    Text("HTTPS + trusted certificate").font(.caption).foregroundStyle(.secondary)
                 }
             case .calendar:
                 Section {
                     Button { Task { await run { let records = try await CalendarImport().read(); return "\(try store.importRecords(records)) changed calendar records queued." } } } label: { Label("Import Apple Calendar", image: "calendar-days") }.disabled(working)
                     Toggle("Auto-import calendar while app is active", isOn: Binding(get: { store.calendarAutoImport }, set: { store.setCalendarAuto($0) }))
-                    Text("Add Google, Outlook and iCloud accounts in Apple Calendar first. Import reads the previous 7 and next 90 days; no calendar changes are written back.").font(.caption).foregroundStyle(.secondary)
+                    Toggle("Allow approved DayOS events to sync to Apple Calendar", isOn: Binding(get: { store.calendarWritesEnabled }, set: { store.setCalendarWrites($0) }))
+                    Text("Import reads the previous 7 and next 90 days. Calendar writing stays off until enabled here and approved per series.").font(.caption).foregroundStyle(.secondary)
+                    Text(store.appleCalendar.status).font(.caption).foregroundStyle(.secondary)
+                    Button("Sync approved events now") { Task { await store.refreshAppleCalendar() } }.disabled(!store.calendarWritesEnabled)
                 }
             case .ticktick:
                 Section {
@@ -120,7 +131,7 @@ struct SettingsView: View {
                     })) {
                         ForEach(AppleReminderBridge.Mode.allCases) { mode in Text(mode.rawValue).tag(mode) }
                     }
-                    Text("Create a list named DayOS in Apple Reminders under iCloud. Choose Sync tasks on one Apple device (prefer your Mac), and Use Apple alerts on the others. DayOS mirrors task titles and scheduled follow-ups; check off or change the due time in Reminders to update DayOS on its next sync. Other lists are untouched.").font(.caption)
+                    Text("Create a list named DayOS in Apple Reminders under iCloud. Enable Sync on one Apple device. Approve each task or series in its editor; only approved tasks are mirrored. Other lists are untouched.").font(.caption)
                     Text(store.appleReminders.status).font(.caption).foregroundStyle(.secondary)
                     Button("Sync Apple Reminders now") { Task { await store.sync(); await store.refreshTaskNotifications(force: true) } }
                         .disabled(store.appleReminders.mode == .off)
