@@ -67,8 +67,9 @@ extension AppStore {
             if let initialRequest, !macAnalysisRequests.contains(initialRequest) {
                 throw AppError(message: "This Mac request changed while generating.")
             }
-            let summary = result.summary.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !summary.isEmpty else { throw AppError(message: "The model returned an empty overview.") }
+            let rawSummary = result.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !rawSummary.isEmpty else { throw AppError(message: "The model returned an empty overview.") }
+            let summary = BriefingText.cleanForDisplay(rawSummary)
             let fingerprint = PlanningEngine.fingerprint(prompt)
             let overview = Record(kind: "overview", title: "Daily overview · \(Date().formatted(date: .abbreviated, time: .shortened))",
                                   body: String(summary.prefix(16000)),

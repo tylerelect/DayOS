@@ -50,11 +50,25 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
         if body != other.body { result.append("Details differ") }
         if project != other.project { result.append("Project differs") }
         if parent != other.parent || estimatedMinutes != other.estimatedMinutes { result.append("Study plan differs") }
-        if start != other.start || end != other.end || allDay != other.allDay || calendarOverride != other.calendarOverride { result.append("Event time differs") }
+        if start != other.start || end != other.end || allDay != other.allDay {
+            result.append("Schedule: \(other.scheduleDescription) → \(scheduleDescription)")
+        }
+        if calendarOverride != other.calendarOverride { result.append("Calendar override: \(other.calendarOverride == true ? "On" : "Off") → \(calendarOverride == true ? "On" : "Off")") }
         if done != other.done { result.append(done ? "Marked complete" : "Reopened") }
         if deleted != other.deleted { result.append(deleted ? "Deleted" : "Restored") }
         if source != other.source || model != other.model { result.append("Source or model differs") }
         if result.isEmpty { result.append("No visible content differences") }
         return result
+    }
+
+    private var scheduleDescription: String {
+        guard !start.isEmpty || !end.isEmpty else { return "Unscheduled" }
+        let dateOnly = PlannerDates.isAllDay(self)
+        func display(_ value: String) -> String {
+            guard let date = PlannerDates.calendarInstant(value) else { return value }
+            return date.formatted(date: .abbreviated, time: dateOnly ? .omitted : .shortened)
+        }
+        let range = [start.isEmpty ? nil : display(start), end.isEmpty ? nil : display(end)].compactMap { $0 }.joined(separator: " – ")
+        return (dateOnly ? "All day · " : "") + range
     }
 }

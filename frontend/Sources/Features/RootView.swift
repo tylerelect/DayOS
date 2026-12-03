@@ -133,9 +133,12 @@ struct RootView: View {
     private func stack<Content: View>(_ lane: NativeNavigation.Lane, @ViewBuilder content: () -> Content) -> some View {
         NavigationStack(path: Binding(get: { navigation.path(lane) }, set: { navigation.setPath($0, lane: lane, records: store.state.allRecords, workspaceVersion: store.workspaceVersion) })) {
             content()
+                .refreshable { await store.refreshSources(); await store.sync() }
                 .modifier(SyncToolbar(store: store))
                 .navigationDestination(for: NativeNavigation.Route.self) { route in
-                    destination(route).modifier(SyncToolbar(store: store))
+                    destination(route)
+                        .refreshable { await store.refreshSources(); await store.sync() }
+                        .modifier(SyncToolbar(store: store))
                 }
         }
     }

@@ -11,7 +11,7 @@ struct GenerationDetailsView: View {
             List {
                 Section("Overview") {
                     Text(overview.title).font(.headline)
-                    Text(overview.body).textSelection(.enabled)
+                    Text(BriefingText.cleanForDisplay(overview.body)).textSelection(.enabled)
                     LabeledContent("Model", value: overview.model)
                     LabeledContent("Generated", value: PlannerDates.instant(overview.created)?.formatted(date: .abbreviated, time: .shortened) ?? overview.created)
                 }

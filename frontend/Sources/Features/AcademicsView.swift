@@ -48,20 +48,26 @@ struct PostponeView: View {
     let store: AppStore
     let record: Record
     @Environment(\.dismiss) private var dismiss
-    @State private var extend = true
+    @State private var extend = false
     @State private var minutes = 30
     @State private var start = Date()
     @State private var end = Date().addingTimeInterval(3600)
     private var proposedStart: Date { extend ? (PlannerDates.instant(record.start) ?? start) : start }
     private var proposedEnd: Date { extend ? max(Date(), PlannerDates.instant(record.end) ?? Date()).addingTimeInterval(Double(minutes)*60) : end }
+    private var canExtend: Bool { PlannerDates.instant(record.start) != nil }
     var body: some View {
         NavigationStack {
             Form {
                 Text(record.title).font(.headline)
-                Picker("Postpone", selection: $extend) { if PlannerDates.instant(record.start) != nil { Text("Extend current session").tag(true) }; Text("Reschedule").tag(false) }
+                if canExtend {
+                    Picker("Postpone", selection: $extend) {
+                        Text("Extend current session").tag(true)
+                        Text("Reschedule").tag(false)
+                    }
+                }
                 if extend { Stepper("Add \(minutes) minutes", value: $minutes, in: 5...1440, step: 5) }
                 else { DatePicker("Start", selection: $start); DatePicker("End", selection: $end) }
-                Text("New end: " + proposedEnd.formatted())
+                Text(extend ? "New end: \(proposedEnd.formatted())" : "New time: \(proposedStart.formatted()) – \(proposedEnd.formatted())")
                 let conflicts = PlannerDates.overlaps(store.records, excluding: record.id, start: proposedStart, end: proposedEnd)
                 if !conflicts.isEmpty { Text("Overlaps: " + conflicts.map(\.title).joined(separator: ", ")).foregroundStyle(.orange) }
                 if !record.due.isEmpty { Text("Deadline unchanged: " + record.due) }
