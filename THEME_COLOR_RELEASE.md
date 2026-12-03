@@ -18,3 +18,9 @@ Web action buttons and active navigation use the chosen fill, with black/white t
 2. Relaunch/reload; confirm the selected color remains. Switch tabs without losing review state. Verify destructive action styling, calendar category colors, and accessibility labels.
 3. On web, test under the deployed HTTPS CSP; run `python3 tests/theme_csp_smoke.py` in an environment that permits synthetic HTTPS navigation. Verify no CSP violations.
 4. Deploy web changes through the existing daily updater after pushing the reviewed code; regenerate/build native projects in Xcode. No database migration, credentials, or cron changes required.
+
+## Native grouped-surface contrast fix
+
+`ThemeColor.readableTint(dark:)` now requires at least 5.5:1 contrast against all reference backgrounds: black, #1C1C1E and #2C2C2E in dark appearance; white, #F2F2F7 and #E5E5EA in light appearance. The original fill and stored preference are unchanged. The first passing foreground tint is retained. For a black selection, the dark tint changes from #858585 (3.78:1 on #2C2C2E) to #A3A3A3 (5.52:1). These are computed reference colors, not measurements of rendered Apple controls.
+
+The new black-on-grouped-card regression failed before the fix and passed afterward. All 50 Swift core tests passed using Swift 6.2.1 on Linux; the existing RGB grid test now checks all six surfaces for 216 representative colors. Native controls on actual iPhone, iPad and Mac backgrounds (including system materials and accessibility settings) still require Xcode/device acceptance. No web, backend, sync, or preference storage changes; their tests were not rerun for this isolated native patch.

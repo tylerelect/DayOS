@@ -45,14 +45,25 @@ public struct ThemeColor: Equatable, Sendable {
     /// Native text/icon controls need contrast against the surface, not the fill.
     /// Preserve the chosen fill separately and nudge only the foreground tint.
     public func readableTint(dark: Bool) -> ThemeColor {
-        let surface = dark ? ThemeColor(red: 0, green: 0, blue: 0) : ThemeColor(red: 255, green: 255, blue: 255)
+        // Use representative grouped surfaces as well as the base background.
+        // Pure black/white alone overestimates contrast on cards and form sections.
+        let surfaces: [ThemeColor] = dark ? [
+            .init(red: 0, green: 0, blue: 0),       // #000000: base
+            .init(red: 28, green: 28, blue: 30),    // #1C1C1E: grouped
+            .init(red: 44, green: 44, blue: 46)     // #2C2C2E: elevated grouped
+        ] : [
+            .init(red: 255, green: 255, blue: 255), // #FFFFFF: base
+            .init(red: 242, green: 242, blue: 247), // #F2F2F7: grouped
+            .init(red: 229, green: 229, blue: 234)  // #E5E5EA: secondary surface
+        ]
         let target = dark ? 255.0 : 0.0
         for step in 0...100 {
             let fraction = Double(step) / 100
             func mix(_ byte: UInt8) -> UInt8 { UInt8((Double(byte) + (target - Double(byte)) * fraction).rounded()) }
             let candidate = ThemeColor(red: mix(red), green: mix(green), blue: mix(blue))
-            // Aim above 4.5:1 against reference surfaces to allow for grouped backgrounds.
-            if candidate.contrast(with: surface) >= 5.5 { return candidate }
+            // Require the existing 5.5:1 safety margin on every reference surface.
+            // Return the first passing tint to minimize changes to the user's hue.
+            if surfaces.allSatisfy({ candidate.contrast(with: $0) >= 5.5 }) { return candidate }
         }
         return dark ? .init(red: 255, green: 255, blue: 255) : .init(red: 0, green: 0, blue: 0)
     }

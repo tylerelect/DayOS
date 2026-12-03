@@ -1,3 +1,9 @@
+# Native theme contrast fix
+
+Text and icon tints now meet the 5.5:1 target on representative grouped light and dark surfaces, without altering the selected fill. See [theme color release](THEME_COLOR_RELEASE.md#native-grouped-surface-contrast-fix).
+
+---
+
 # 0.2.5 — Web appearance and maintenance
 
 See [MAINTENANCE.md](MAINTENANCE.md) for the cleanup, preference fixes and verification scope. Existing deployment and database schema are unchanged.

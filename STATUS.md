@@ -21,6 +21,8 @@ Documentation baseline: DayOS 0.2.5 maintenance source archive, updated 2026-12-
 
 ## Verification evidence
 
+- Native theme contrast fix: 50 Swift core tests passed, including a regression reproduced before the fix and checks against six reference backgrounds. Native rendered controls remain unverified. See [theme color release](THEME_COLOR_RELEASE.md#native-grouped-surface-contrast-fix).
+
 - Native navigation update: 47 Swift core tests passed, including six new navigation tests; portable Swift/JS/shell checks and Go unit tests in a compatibility checkout passed. New native builds, physical-device checks and the timed-out race/HTTPS run remain outstanding. See [native navigation release](NATIVE_NAVIGATION_RELEASE.md).
 
 - Follow-up audit: both unsigned Xcode 27.2 Release builds, 41 Swift core tests, SwiftData restart, Go 1.27.4 tests/race/vet, synthetic HTTPS and planner browser suites, and Go source and macOS binary vulnerability scans passed. See [maintenance notes](MAINTENANCE.md#follow-up-audit-and-verification) for the fixes, coverage and outstanding device checks.
