@@ -67,10 +67,11 @@ type Page struct {
 	Reset   bool     `json:"reset,omitempty"`
 }
 type service struct {
-	mu     sync.Mutex
-	db     *database
-	tokens []string
-	tick   *tickConnector
+	mu         sync.Mutex
+	db         *database
+	tokens     []string
+	tick       *tickConnector
+	macWorkers map[string]macWorker
 }
 
 var idPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
@@ -232,6 +233,9 @@ func (s *service) mutate(m Mutation, history string) (res Result, e error) {
 		if err != nil {
 			return err
 		}
+		if isMacID(m.Record.ID) && old.Revision != 0 {
+			return errMacState
+		}
 		if old.Revision != m.Base {
 			c := Conflict{ID: m.ID, Local: m.Record, Server: old}
 			if err = s.saveConflict(c); err != nil {
@@ -239,7 +243,12 @@ func (s *service) mutate(m Mutation, history string) (res Result, e error) {
 			}
 			res.Conflict = &c
 		} else {
-			v, err := s.saveRecord(m.Record)
+			var v Record
+			if isMacID(m.Record.ID) {
+				v, err = s.newMacRequest(m.Record, time.Now().UTC())
+			} else {
+				v, err = s.saveRecord(m.Record)
+			}
 			if err != nil {
 				return err
 			}
@@ -288,6 +297,9 @@ func (s *service) resolve(id, choice string, expected int64, history string) (re
 			c.Server = current
 			res.Conflict = &c
 			return s.saveConflict(c)
+		}
+		if choice == "local" && isMacID(c.Local.ID) {
+			return errMacState
 		}
 		if choice == "local" {
 			v, err := s.saveRecord(c.Local)

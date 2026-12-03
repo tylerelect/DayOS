@@ -42,7 +42,8 @@ struct NativeNavigationTests {
         #expect(!nav.asksToDiscard)
         var queued = SyncState()
         nav.saveReview(workspaceVersion: workspace, recoveryRequired: false) { for record in $0 { queued.edit(record) } }
-        #expect(queued.pending.count == 1)
+        #expect(queued.pending.count == 2)
+        #expect(queued.pending.contains { $0.record.id == c.id + "-series" })
         #expect(queued.pending.first?.base == 7)
         #expect(queued.pending.first?.record.kind == "setting")
         #expect(queued.pending.first?.record.body == "reviewed")
@@ -71,6 +72,7 @@ struct NativeNavigationTests {
         }
         open(nav, c, records: occurrences)
         nav.chooseCategory(.habit)
+        nav.choose(.reviewed)
         nav.editSeries(title: "Morning exercise", profile: .work, appleApproved: true)
         var queued = SyncState()
         nav.saveReview(workspaceVersion: workspace, recoveryRequired: false) { for record in $0 { queued.edit(record) } }

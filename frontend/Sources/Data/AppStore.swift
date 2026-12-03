@@ -7,6 +7,9 @@ import UIKit
 
 @MainActor @Observable
 final class AppStore {
+    var recoveryBadgeCount: Int {
+        (state.recoveryRequired == true ? 1 : 0) + (state.recoveryItems?.values.filter { $0.choice == nil }.count ?? 0)
+    }
     let appleReminders = AppleReminderBridge()
     let appleCalendar = AppleCalendarExport()
     private let cache: LocalCache
@@ -20,6 +23,77 @@ final class AppStore {
     var notice: String?
     var postponeID: String?
     var generating = false
+    private(set) var macWorkers: [MacWorker] = []
+    private(set) var macStatusChecked: Date?
+    private(set) var macStatusError: String?
+    var macActionError: String?
+    var macActionBusy = false
+    private let macWorkerID = UUID().uuidString.lowercased()
+    private(set) var macRemoteEnabled = UserDefaults.standard.object(forKey: "DayOS.macRemoteEnabled") as? Bool ?? true
+    func setMacRemoteEnabled(_ value: Bool) {
+        macRemoteEnabled = value
+        UserDefaults.standard.set(value, forKey: "DayOS.macRemoteEnabled")
+        Task { await refreshMacStatus() }
+    }
+    var macWorkerAvailable: Bool { macWorkers.contains { $0.capability == "ready" && !$0.busy } }
+    var macConnectionDescription: String {
+        if endpoint.isEmpty { return "Pair DayOS with your server first." }
+        if state.recoveryRequired == true { return "Sync paused. Review workspace recovery." }
+        if !connected { return "Server unavailable. Check pairing or connection." }
+        if let macStatusError { return macStatusError }
+        if macStatusChecked == nil { return "Checking Mac availability…" }
+        if macWorkerAvailable { return "Mac available — approve the request in DayOS on your Mac." }
+        if macWorkers.contains(where: { $0.capability == "ready" }) { return "Mac connected, but busy generating an analysis." }
+        if macWorkers.contains(where: { $0.capability == "unavailable" }) { return "Mac connected. Start its local MLX server." }
+        if macWorkers.contains(where: { $0.capability == "disabled" }) { return "Remote analysis is disabled on the connected Mac." }
+        return "No recent Mac connection. Open DayOS on your Mac and start MLX."
+    }
+    func sendMacCommand(_ command: MacCommand) async throws -> MacResponse {
+        guard state.recoveryRequired != true, let history = state.history else { throw AppError(message: "Sync the paired workspace before sending an analysis command.") }
+        let version = workspaceVersion
+        do {
+            let response = try await client().macAnalysis(command, history: history)
+            guard version == workspaceVersion, state.recoveryRequired != true else { throw AppError(message: "Workspace changed. Review recovery.") }
+            macWorkers = response.workers; macStatusChecked = Date(); macStatusError = nil
+            return response
+        } catch SyncTransportError.historyChanged {
+            pauseAfterHistoryChange(); throw SyncTransportError.historyChanged
+        }
+    }
+    func refreshMacStatus() async {
+        guard connected, state.history != nil, state.recoveryRequired != true else { macWorkers = []; return }
+        do {
+            #if os(macOS)
+            let ready = macRemoteEnabled ? (generating ? true : await PlanningEngine.mlxAvailable()) : false
+            _ = try await sendMacCommand(MacCommand(action: "heartbeat", worker: macWorkerID, capability: macRemoteEnabled ? (ready ? "ready" : "unavailable") : "disabled", busy: generating))
+            #else
+            _ = try await sendMacCommand(MacCommand(action: "status"))
+            #endif
+        } catch {
+            macWorkers = []; macStatusError = "Mac status unavailable: \(error.localizedDescription). Check the server version and connection."
+        }
+    }
+    func claimMacRequest(_ request: Record) async throws -> Record {
+        #if os(macOS)
+        guard macRemoteEnabled, await PlanningEngine.mlxAvailable() else { throw AppError(message: "Start the local MLX server and enable remote analysis in Settings.") }
+        _ = try await sendMacCommand(MacCommand(action: "heartbeat", worker: macWorkerID, capability: "ready", busy: false))
+        let response = try await sendMacCommand(MacCommand(action: "claim", id: request.id, worker: macWorkerID))
+        guard let claimed = response.record, MacAnalysisRequest.state(claimed).attempt != nil else { throw AppError(message: "The server did not confirm the claim.") }
+        return claimed
+        #else
+        throw AppError(message: "Only a Mac can approve this request.")
+        #endif
+    }
+    func finishMacRequest(_ request: Record, additions: [Record]? = nil, error: String? = nil) async throws {
+        let attempt = MacAnalysisRequest.state(request).attempt
+        let command = MacCommand(action: additions == nil ? "fail" : "complete", id: request.id, worker: macWorkerID, attempt: attempt, error: error, records: additions)
+        do { _ = try await sendMacCommand(command) }
+        catch let error as DayOSHTTPError where error.status == 409 { throw error }
+        catch SyncTransportError.historyChanged { throw SyncTransportError.historyChanged }
+        catch { _ = try await sendMacCommand(command) } // Same attempt; server completion is idempotent.
+        await sync()
+    }
+
     private(set) var tickPublishEnabled = false
     private(set) var tickStatusText = "Not checked"
     private(set) var calendarAutoImport = UserDefaults.standard.object(forKey: "DayOS.calendarAutoImport") as? Bool ?? true
@@ -225,10 +299,11 @@ final class AppStore {
     }
     // Stable import IDs preserve local revisions, calendar overrides and deletion tombstones.
     func importRecords(_ incoming: [Record]) throws -> Int {
-        var next = state; let existing = Dictionary(uniqueKeysWithValues: next.visible.map { ($0.id, $0) }); var count = 0
+        var next = state; let existing = Dictionary(uniqueKeysWithValues: next.allRecords.map { ($0.id, $0) }); var count = 0
         for var r in incoming {
             r.fitImportedTextToWireLimits()
             if let old = existing[r.id] {
+                if old.deleted { continue }
                 if old.kind == "event" && old.calendarOverride == true { continue }
                 r.revision = old.revision; r.created = old.created; r.completedAt = old.completedAt
                 r.profile = old.profile; r.recurrence = old.recurrence; r.appleLink = old.appleLink; r.appleApproved = old.appleApproved; r.appleTarget = r.appleTarget ?? old.appleTarget

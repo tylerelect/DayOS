@@ -1,0 +1,13 @@
+appId: local.dayos.ios
+---
+- launchApp
+- tapOn:
+    text: Home
+    optional: true
+- tapOn:
+    id: settings-button
+- assertVisible: "Settings"
+- assertVisible: "Theme"
+- assertVisible: "Conflicts"
+- assertVisible: "Recovery"
+- takeScreenshot: settings-hub

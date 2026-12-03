@@ -28,6 +28,26 @@ enum TickPublishStatus: String, Decodable, Sendable {
     case published, uncertain, denied
 }
 
+struct MacWorker: Decodable, Sendable, Identifiable {
+    let id: String
+    let seen: String
+    let capability: String
+    let busy: Bool
+}
+struct MacCommand: Encodable, Sendable {
+    let action: String
+    var id: String? = nil
+    var worker: String? = nil
+    var attempt: String? = nil
+    var capability: String? = nil
+    var busy: Bool? = nil
+    var error: String? = nil
+    var records: [Record]? = nil
+}
+struct MacResponse: Decodable, Sendable {
+    let record: Record?
+    let workers: [MacWorker]
+}
 struct APIClient: Sendable {
     let endpoint: URL
     let token: String
@@ -65,6 +85,9 @@ struct APIClient: Sendable {
         }
         #endif
         return try JSONDecoder().decode(T.self, from: data)
+    }
+    func macAnalysis(_ command: MacCommand, history: String) async throws -> MacResponse {
+        try await request("/api/mac-analysis", body: JSONEncoder().encode(command), history: history)
     }
     func tickRefresh() async throws -> TickStatus { try await request("/api/ticktick/refresh", body: Data("{}".utf8)) }
     func tickStatus() async throws -> TickStatus { try await request("/api/ticktick/status") }

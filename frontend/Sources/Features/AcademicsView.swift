@@ -37,7 +37,7 @@ struct AcademicsView: View {
             Button(task.done ? "Reopen" : "Complete", systemImage: task.done ? "checkmark.circle.fill" : "circle") { var r = task; r.done.toggle(); _ = store.edit(r) }.labelStyle(.iconOnly).buttonStyle(.borderless)
             VStack(alignment: .leading) {
                 Text(task.title).strikethrough(task.done)
-                Text([task.due.isEmpty ? nil : "Due " + task.due, task.estimatedMinutes.map { "\($0) min" }, PlannerDates.instant(task.start)?.formatted()].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                Text([task.due.isEmpty ? nil : "Due " + PlannerDates.display(task.due), task.estimatedMinutes.map { "\($0) min" }, PlannerDates.instant(task.start)?.formatted()].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(); Button("Edit", systemImage: "pencil") { edit(task) }.labelStyle(.iconOnly).buttonStyle(.borderless)
         }
@@ -70,7 +70,7 @@ struct PostponeView: View {
                 Text(extend ? "New end: \(proposedEnd.formatted())" : "New time: \(proposedStart.formatted()) – \(proposedEnd.formatted())")
                 let conflicts = PlannerDates.overlaps(store.records, excluding: record.id, start: proposedStart, end: proposedEnd)
                 if !conflicts.isEmpty { Text("Overlaps: " + conflicts.map(\.title).joined(separator: ", ")).foregroundStyle(.orange) }
-                if !record.due.isEmpty { Text("Deadline unchanged: " + record.due) }
+                if !record.due.isEmpty { Text("Deadline unchanged: " + PlannerDates.display(record.due)) }
             }.navigationTitle("Postpone task").toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Save") {

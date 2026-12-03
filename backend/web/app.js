@@ -33,6 +33,30 @@ function pencilIcon() {
     }
     return svg;
 }
+
+// Geometry copied from the native NavigationIcons asset catalog. Never parse imported SVG.
+const nativeIcons = {"git-merge":[["circle",{"cx":"18","cy":"18","r":"3"}],["circle",{"cx":"6","cy":"6","r":"3"}],["path",{"d":"M6 21V9a9 9 0 0 0 9 9"}]],"book-search":[["path",{"d":"M11 22H5.5a1 1 0 0 1 0-5h4.501"}],["path",{"d":"m21 22-1.879-1.878"}],["path",{"d":"M3 19.5v-15A2.5 2.5 0 0 1 5.5 2H18a1 1 0 0 1 1 1v8"}],["circle",{"cx":"17","cy":"18","r":"3"}]],"sun":[["circle",{"cx":"12","cy":"12","r":"4"}],["path",{"d":"M12 2v2"}],["path",{"d":"M12 20v2"}],["path",{"d":"m4.93 4.93 1.41 1.41"}],["path",{"d":"m17.66 17.66 1.41 1.41"}],["path",{"d":"M2 12h2"}],["path",{"d":"M20 12h2"}],["path",{"d":"m6.34 17.66-1.41 1.41"}],["path",{"d":"m19.07 4.93-1.41 1.41"}]],"rotate-ccw":[["path",{"d":"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"}],["path",{"d":"M3 3v5h5"}]],"folder":[["path",{"d":"M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"}]],"chevron-left":[["path",{"d":"m15 18-6-6 6-6"}]],"trash":[["path",{"d":"M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6M10 10v7M14 10v7"}]],"list-todo":[["path",{"d":"M13 5h8"}],["path",{"d":"M13 12h8"}],["path",{"d":"M13 19h8"}],["path",{"d":"m3 17 2 2 4-4"}],["rect",{"x":"3","y":"4","width":"6","height":"6","rx":"1"}]],"unplug":[["path",{"d":"m19 5 3-3"}],["path",{"d":"m2 22 3-3"}],["path",{"d":"M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z"}],["path",{"d":"M7.5 13.5 10 11"}],["path",{"d":"M10.5 16.5 13 14"}],["path",{"d":"m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"}]],"calendar-days":[["path",{"d":"M8 2v3"}],["path",{"d":"M16 2v3"}],["rect",{"x":"3","y":"3","width":"18","height":"18","rx":"2"}],["path",{"d":"M3 9h18"}],["path",{"d":"M8 13h.01"}],["path",{"d":"M12 13h.01"}],["path",{"d":"M16 13h.01"}],["path",{"d":"M8 17h.01"}],["path",{"d":"M12 17h.01"}],["path",{"d":"M16 17h.01"}]],"layout-dashboard":[["rect",{"width":"7","height":"9","x":"3","y":"3","rx":"1"}],["rect",{"width":"7","height":"5","x":"14","y":"3","rx":"1"}],["rect",{"width":"7","height":"9","x":"14","y":"12","rx":"1"}],["rect",{"width":"7","height":"5","x":"3","y":"16","rx":"1"}]],"inbox":[["polyline",{"points":"22 12 16 12 14 15 10 15 8 12 2 12"}],["path",{"d":"M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11"}]],"house":[["path",{"d":"M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"}],["path",{"d":"M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"}]],"cog":[["path",{"d":"M11 10.27 7 3.34"}],["path",{"d":"m11 13.73-4 6.93"}],["path",{"d":"M12 22v-2"}],["path",{"d":"M12 2v2"}],["path",{"d":"M14 12h8"}],["path",{"d":"m17 20.66-1-1.73"}],["path",{"d":"m17 3.34-1 1.73"}],["path",{"d":"M2 12h2"}],["path",{"d":"m20.66 17-1.73-1"}],["path",{"d":"m20.66 7-1.73 1"}],["path",{"d":"m3.34 17 1.73-1"}],["path",{"d":"m3.34 7 1.73 1"}],["circle",{"cx":"12","cy":"12","r":"2"}],["circle",{"cx":"12","cy":"12","r":"8"}]],"clock":[["circle",{"cx":"12","cy":"12","r":"9"}],["path",{"d":"M12 7v5l3 2"}]],"alert":[["circle",{"cx":"12","cy":"12","r":"9"}],["path",{"d":"M12 7v5m0 4h.01"}]]};
+function nativeIcon(name) {
+    const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
+    for (const [k,v] of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'2','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',class:'native-icon'})) svg.setAttribute(k,v);
+    for (const [tag,attrs] of nativeIcons[name] || []) { const n = document.createElementNS(ns,tag); for (const [k,v] of Object.entries(attrs)) n.setAttribute(k,v); svg.append(n); }
+    return svg;
+}
+function appearance(value) {
+    const mode = value === 'light' ? 'light' : 'dark';
+    document.documentElement.dataset.appearance = mode;
+    const b = $('appearance-toggle'); b.replaceChildren(nativeIcon('sun'), el('span',mode === 'dark' ? 'Light mode' : 'Dark mode'));
+    b.setAttribute('aria-label', mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode');
+    b.setAttribute('aria-pressed', String(mode === 'dark'));
+    try { localStorage.setItem('dayos.appearance',mode); } catch {}
+}
+let savedAppearance = 'dark'; try { savedAppearance = localStorage.getItem('dayos.appearance') || 'dark'; } catch {}
+appearance(savedAppearance);
+$('appearance-toggle').onclick = () => appearance(document.documentElement.dataset.appearance === 'dark' ? 'light' : 'dark');
+const navIcons = {today:'house',task:'list-todo',project:'folder',academics:'book-search',event:'calendar-days',source:'inbox',overview:'layout-dashboard',conflict:'git-merge',recovery:'rotate-ccw',settings:'cog',trash:'trash'};
+for (const b of document.querySelectorAll('#nav [data-kind]')) { const icon = nativeIcon(navIcons[b.dataset.kind]); if (b.dataset.kind === 'trash') icon.classList.add('trash-icon'); b.querySelector('svg')?.replaceWith(icon); }
+$('refresh-sync').onclick = async () => { if (!token) return; await sync(); };
+
 let retryAfter = 0, lastRenderDay = '', lastPlanSignature = '';
 // A failed paged pull can advance the cursor before rendering its changes.
 let lastRenderedCursor = -1;
@@ -174,6 +198,7 @@ function syncStatus(message) {
     // Keep an unchanged heartbeat from replacing the live region's text node.
     if (status.textContent !== label)
         status.textContent = label;
+    status.dataset.state = message === 'Synced' ? 'synced' : message === 'Syncing' ? 'syncing' : 'other';
     const retry = $('retry'), hideRetry = outbox.length === 0;
     if (retry.hidden !== hideRetry)
         retry.hidden = hideRetry;
@@ -241,6 +266,7 @@ async function sync() {
     if (busy || !token || writing || recoveryRequired)
         return;
     busy = true;
+    syncStatus('Syncing');
     try {
         let p;
         do {
@@ -369,6 +395,12 @@ async function mutate(r) {
     if (success)
         await sync();
     return success || !!(journalKey && !journalError && !recoveryRequired && outbox.includes(operation));
+}
+// Multi-record review edits are saved together locally; server revisions are checked per record.
+async function queueReviewChanges(changes) {
+    if(recoveryRequired || !history || !journalKey || journalError || busy || writing || changes.some(r=>queued(r.id) || (records.get(r.id)?.revision ?? 0)!==r.revision || [...conflicts.values()].some(c=>!c.resolved&&(c.local.id===r.id||c.server.id===r.id)))) { syncStatus('Review needs a remembered browser, current sync, and no conflicting edits.');return false; }
+    const encoder=new TextEncoder();if(changes.some(r=>encoder.encode(r.title).length>1000||encoder.encode(r.body).length>200000||encoder.encode(r.recurrence||'').length>256))return false;
+    const count=outbox.length;outbox.push(...changes.map(r=>({id:crypto.randomUUID(),base:r.revision,record:structuredClone(r)})));if(!persistJournal()){outbox.splice(count);return false;}syncStatus('Review saved locally');render();void sendPending();return true;
 }
 // Server history changed (for example after backup restore). Preserve local versions for explicit recovery rather than silently replaying stale revisions.
 async function loadRestoredWorkspace() {
@@ -502,7 +534,7 @@ function renderRecovery(items) {
 function action(label, fn, iconName) {
     const button = el('button');
     button.type = 'button';
-    if (iconName === 'pencil') button.append(pencilIcon());
+    if (iconName === 'pencil') button.append(pencilIcon()); else if (iconName && nativeIcons[iconName]) button.append(nativeIcon(iconName));
     button.append(document.createTextNode(label));
     button.onclick = fn;
     return button;
@@ -592,12 +624,18 @@ function render() {
     lastRenderedCursor = cursor;
     lastRenderDay = dayKey(new Date());
     const visible = visibleRecords(), all = visible.filter(r => !r.deleted && profileVisible(r)), items = $('items');
+    const badgeCount = [...conflicts.values()].filter(c => !c.resolved).length + (recoveryRequired ? 1 : 0) + recovery.filter(r => !r.choice).length;
+    const settingsButton = document.querySelector('#nav [data-kind=settings]');
+    settingsButton.querySelector('.nav-badge')?.remove();
+    if (badgeCount) { const badge = el('span', String(badgeCount)); badge.className = 'nav-badge'; settingsButton.append(badge); }
+    $('home-plan').hidden = kind !== 'today';
+    $('refresh-sync').hidden = !token;
     const keepSettings = kind === 'settings' && items.dataset.view === 'settings' && items.children.length > 0;
     if (!keepSettings) items.replaceChildren();
     const hasTrash = visible.some(r => r.deleted || (r.kind === 'setting' && r.id.startsWith('recurrence-review-') && r.body === 'dismissed' && !r.deleted));
     $('trash-nav').dataset.hasItems = String(hasTrash);
     items.dataset.view = kind;
-    $('heading').textContent = ({ today: 'Today', task: 'Tasks', project: 'Projects', event: 'Calendar', source: 'Inbox', overview: 'Overviews', conflict: 'Conflicts', recovery: 'Recovery', academics: 'Academics', settings: 'Settings', trash: 'Recently Deleted' })[kind];
+    $('heading').textContent = ({ today: 'Home', task: 'Tasks', project: 'Projects', event: 'Calendar', source: 'Inbox', overview: 'Overviews', conflict: 'Conflicts', recovery: 'Recovery', academics: 'Academics', settings: 'Settings', trash: 'Recently Deleted' })[kind];
     $('date').textContent = new Date().toLocaleDateString(undefined, { dateStyle: 'full' });
     $('new').hidden = !['task', 'project', 'source'].includes(kind);
     $('summary').replaceChildren();
@@ -620,6 +658,7 @@ function render() {
     }
     if (kind === 'settings') {
         if (!keepSettings) renderSettings(items);
+        for(const [id,n] of [['settings-conflicts',[...conflicts.values()].filter(c=>!c.resolved).length],['settings-recovery',(recoveryRequired?1:0)+recovery.filter(r=>!r.choice).length]]){const b=$(id);if(b){b.querySelector('.nav-badge')?.remove();if(n){const badge=el('span',String(n));badge.className='nav-badge';b.append(badge);}}}
         return;
     }
     if (kind === 'trash') {
@@ -632,7 +671,7 @@ function render() {
         const candidates = new Map(analyzeRecurrence(all).map(c => [c.id, c]));
         for (const r of all.filter(r => r.kind === 'setting' && r.id.startsWith('recurrence-review-') && r.body === 'dismissed')) {
             const a = el('article'), c = candidates.get(r.id);
-            a.append(el('h2', c?.title || (r.title === 'Recurrence review' ? 'Removed repeating suggestion' : r.title)), el('p', 'Removed repeating suggestion · original records unchanged'), action('Restore suggestion', () => mutate({ ...r, body: 'unreviewed' })));
+            a.append(el('h2', c?.title || (r.title === 'Recurrence review' ? 'Removed repeating suggestion' : r.title)), el('p', 'Ignored repeating suggestion · original records unchanged'), action('Restore suggestion', () => mutate({ ...r, body: 'unreviewed' })));
             items.append(a);
         }
         if (!items.children.length)
@@ -694,7 +733,8 @@ function render() {
         const column = name => { const c = el('div'); c.className = 'dashboard-column ' + name; dashboard.append(c); return c; };
         const activity = column('dashboard-activity'), agenda = column('dashboard-agenda'), planning = column('dashboard-planning');
         const candidates = analyzeRecurrence(all);
-        renderProgress(all, activity);
+        renderProgress(all, $('items'));
+        renderHomePlan(dailyPlan(tasks, events, now));
         renderCompletionChecks(all, activity);
         renderRecurrenceEntry(all, activity, candidates);
         renderDetected(all, activity, candidates);
@@ -702,7 +742,7 @@ function render() {
         renderDailyPlan(active, dailyPlan(tasks, events, now), now, planning);
         const suggestions = all.filter(r => r.kind === 'suggestion' && !r.done && r.source === active?.id && dayKey(validDate(active?.created) || new Date(0)) === dayKey(new Date()));
         if (suggestions.length) {
-            planning.append(el('h2', 'Saved suggestions · review evidence'));
+            planning.append(el('h2', 'Suggested actions'));
             for (const r of suggestions) {
                 const a = card(r);
                 a.append(action('Add task', async () => { const id = 'task-' + r.id; if (!records.has(id) && !queued(id)) {
@@ -790,29 +830,29 @@ function viewOverview(r) { const dialog = $('task-dialog'); dialog.replaceChildr
         dialog.append(a);
     }
 } dialog.append(action('Close', () => dialog.close())); dialog.showModal(); }
-function renderDailyPlan(active, p, now, planning) {
-    const panel = el('article');
+let homePlanExpanded = false;
+function renderHomePlan(p) {
     lastPlanSignature = planSignature(p);
-    panel.className = 'daily-plan';
-    panel.append(el('h2', 'Your plan today'), el('small', now.toLocaleDateString(undefined, { dateStyle: 'full' })));
-    const groups = [['Overdue', p.overdue], ['Due today', p.due], ['Scheduled work', p.scheduled], ['Remaining calendar', p.upcoming]];
-    for (const [label, rows] of groups) {
-        const section = el('section');
-        section.append(el('h3', label + ' · ' + rows.length));
-        if (!rows.length)
-            section.append(el('p', 'None'));
-        for (const r of rows.slice(0, 6)) {
-            const b = action(r.title, () => r.kind === 'event' ? eventDialog(r) : taskDialog(r));
-            b.className = 'plan-row';
-            b.append(el('small', r.kind === 'event' || r.start ? timeLabel(r) : r.due || 'No deadline'));
-            section.append(b);
-        }
-        if (rows.length > 6)
-            section.append(action('See all ' + (label === 'Remaining calendar' ? 'calendar items' : 'tasks'), () => { kind = label === 'Remaining calendar' ? 'event' : 'task'; render(); }));
-        panel.append(section);
-    }
-    planning.append(panel);
+    const host = $('home-plan'); host.replaceChildren();
+    const groups = [['Overdue',p.overdue,'alert'],['Due today',p.due,'list-todo'],['Scheduled work',p.scheduled,'clock'],['Remaining calendar',p.upcoming,'calendar-days']].filter(([label,rows]) => label !== 'Overdue' || rows.length);
+    const strip = action('', () => { homePlanExpanded = !homePlanExpanded; renderHomePlan(p); });
+    strip.className = 'plan-strip'; strip.setAttribute('aria-label','Your plan today: '+groups.map(([label,rows])=>label+' '+rows.length).join(', ')); strip.setAttribute('aria-expanded',String(homePlanExpanded));
+    for (const [label,rows,icon] of groups) { const item = el('span'); item.className = label === 'Overdue' ? 'plan-count overdue' : 'plan-count'; item.append(nativeIcon(icon),el('span',String(rows.length))); if(label === 'Overdue') item.append(el('span','Overdue')); strip.append(item); }
+    strip.append(el('span',homePlanExpanded ? '▴' : '▾')); host.append(strip);
+    if (homePlanExpanded) { const menu = el('div'); menu.className='plan-shortcuts'; for (const [label,rows,icon] of groups) menu.append(action(label+' · '+rows.length,()=>{ homePlanExpanded=false; renderHomePlan(p); showPlanGroup(label,rows); },icon)); host.append(menu); }
+}
+function showPlanGroup(label,rows) {
+    const dialog=$('task-dialog'); dialog.replaceChildren(el('h2',label));
+    if(!rows.length) dialog.append(el('p','Nothing here today.'));
+    for(const r of rows) dialog.append(action(r.title+' · '+(r.start ? timeLabel(r) : r.due || 'Unscheduled'),()=>{dialog.close(); r.kind==='event'?eventDialog(r):taskDialog(r);}));
+    dialog.append(action('Close',()=>dialog.close())); dialog.showModal();
+}
+function renderDailyPlan(active, p, now, planning) {
+    lastPlanSignature = planSignature(p);
     planning.append(el('h2', 'Saved AI analysis'));
+    const requests = macRequests();
+    const current = requests.find(r => macJobActive(macJob(r)));
+    planning.append(action(current ? 'Mac analysis · ' + (queued(current.id) ? 'Waiting to sync' : macJobLabel(macJob(current))) : 'Mac analysis requests', macDialog));
     if (active) {
         const a = el('article');
         a.append(el('h3', active.title), el('small', new Date(active.created).toLocaleString() + ' · ' + active.model), el('p', dayKey(validDate(active.created) || new Date(0)) === dayKey(now) ? 'Generated today. May not include later changes.' : 'Older snapshot — not today’s live plan.'), action('View overview', () => viewOverview(active)));
@@ -820,6 +860,81 @@ function renderDailyPlan(active, p, now, planning) {
     }
     else
         planning.append(el('p', 'Generate an overview on your Apple device to see it here.'));
+}
+
+// Remote analysis uses the same server-owned lifecycle as the native apps.
+function macRequests() {
+    return visibleRecords().filter(r => !r.deleted && r.kind === 'setting' && r.model === 'MLX' && r.id.startsWith('mlx-request-'))
+        .sort((a, b) => b.created.localeCompare(a.created));
+}
+function macJob(r) {
+    try { const j = JSON.parse(r.body); if (j && ['queued', 'processing', 'completed', 'failed', 'timedOut', 'cancelled'].includes(j.status)) return j; } catch {}
+    return { status: r.done ? (r.body ? 'completed' : 'cancelled') : 'queued', updated: r.created, result: r.done ? r.body : null };
+}
+function macJobActive(j) { return ['queued', 'processing'].includes(j.status); }
+function macJobLabel(j) { return ({ queued: 'Queued', processing: 'Processing', completed: 'Completed', failed: 'Failed', timedOut: 'Timed out', cancelled: 'Cancelled' })[j.status]; }
+async function macCommand(command) {
+    if (!token || !history || recoveryRequired) throw Error('Pair and sync the workspace first.');
+    const proof = history;
+    const response = await fetch('/api/mac-analysis', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'DayOS-History': proof }, body: JSON.stringify(command), cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000) });
+    if (response.status === 412) { pauseForRecovery(); throw Error('Review workspace recovery first.'); }
+    if (!response.ok) throw Error(response.status === 409 ? 'Request changed. Refresh and try again.' : 'Mac analysis unavailable (' + response.status + '). Check server version and connection.');
+    return response.json();
+}
+async function macDialog() {
+    const dialog = $('task-dialog');
+    dialog.replaceChildren(el('h2', 'Mac Analysis'), el('p', 'Checking connection…'));
+    if (!dialog.open) dialog.showModal();
+    const message = el('p'), content = el('div');
+    let working = false;
+    const refresh = async (command = { action: 'status' }) => {
+        if (working) return;
+        working = true;
+        let workers = [], available = false, problem = '';
+        try {
+            const result = await macCommand(command);
+            workers = result.workers || []; available = true;
+            // Only the normal sync path advances the workspace checkpoint.
+            await sync();
+        } catch (e) { problem = e.message; }
+        working = false;
+        if (!dialog.open || !dialog.contains(content)) return;
+        message.textContent = problem || (workers.some(w => w.capability === 'ready' && !w.busy) ? 'Mac available. Approve the request in DayOS on your Mac.' : workers.some(w => w.capability === 'ready') ? 'Mac connected but busy.' : workers.some(w => w.capability === 'unavailable') ? 'Start local MLX on your Mac.' : workers.some(w => w.capability === 'disabled') ? 'Remote analysis is disabled on your Mac.' : 'No recent Mac connection. Open DayOS and start MLX.');
+        content.replaceChildren();
+        const requests = macRequests();
+        if (!requests.some(r => macJobActive(macJob(r)))) {
+            content.append(action('Request analysis on Mac', async () => {
+                if (working) return;
+                working = true;
+                const active = activeOverview(visibleRecords());
+                try { await mutate({ ...newRecord('setting', 'Mac analysis request', '', ''), id: 'mlx-request-' + crypto.randomUUID(), source: active?.id || '', model: 'MLX' }); }
+                finally { working = false; }
+                await refresh();
+            }));
+        }
+        for (const r of requests) {
+            const j = macJob(r), pending = queued(r.id), a = el('article');
+            a.append(el('h3', pending ? 'Waiting to sync' : j.status === 'queued' && available && !workers.some(w => w.capability === 'ready' && !w.busy) ? 'Waiting for Mac' : macJobLabel(j)),
+                el('p', 'Requested: ' + new Date(r.created).toLocaleString()),
+                el('p', 'Updated: ' + new Date(j.updated || r.created).toLocaleString()));
+            if (j.error) a.append(el('p', j.error));
+            if (j.deadline && j.status === 'processing') a.append(el('p', 'Deadline: ' + new Date(j.deadline).toLocaleString()));
+            if (macJobActive(j) && !pending && available) a.append(action('Cancel request', () => { if (confirm('Cancel this request? Late results will not be saved.')) refresh({ action: 'cancel', id: r.id }); }));
+            else if (!macJobActive(j) && j.status !== 'completed' && available) {
+                const attempt = 'mlx-request-' + crypto.randomUUID();
+                a.append(action('Retry request', () => refresh({ action: 'retry', id: r.id, attempt })));
+            }
+            if (j.status === 'completed') {
+                const result = records.get(j.result);
+                if (result && !result.deleted) a.append(action('View result', () => { dialog.close(); viewOverview(result); }));
+                else a.append(el('p', 'Result not available. Refresh sync.'));
+            }
+            content.append(a);
+        }
+    };
+    dialog.replaceChildren(el('h2', 'Mac Analysis'), message, action('Check connection', () => refresh()), content, action('Close', () => dialog.close()));
+    await refresh();
+    const interval = setInterval(() => { if (!dialog.open || !dialog.contains(content)) clearInterval(interval); else void refresh(); }, 10000);
 }
 
 // ── Task prompts and recurrence review ──
@@ -850,9 +965,9 @@ function removeRecurringSuggestion(c) {
         return;
     const original = reviewRecord(c), notice = el('div');
     notice.className = 'remove-notice';
-    const text = el('span', 'Removed repeating suggestion: ' + c.title);
+    const text = el('span', 'Ignored repeating suggestion: ' + c.title);
     text.setAttribute('role', 'status');
-    const undo = action('Undo remove', () => { const pending = pendingRemovals.get(c.id); if (!pending)
+    const undo = action('Undo ignore', () => { const pending = pendingRemovals.get(c.id); if (!pending)
         return; clearTimeout(pending.timer); pendingRemovals.delete(c.id); notice.remove(); render(); });
     notice.append(text, undo);
     $('remove-notices').append(notice);
@@ -875,7 +990,7 @@ function renderRecurrenceEntry(all, items, candidates) {
     const a = el('section');
     a.className = 'recurrence-panel';
     a.append(el('h2', 'Recurring activities'));
-    const visible = candidates.filter(c => reviewDecision(c) !== 'dismissed' && !pendingRemovals.has(c.id));
+    const visible = candidates.filter(c => !['dismissed', 'deleted'].includes(reviewDecision(c)) && !pendingRemovals.has(c.id));
     if (!visible.length)
         a.append(el('p', 'No repeating tasks detected.'));
     for (const c of visible) {
@@ -883,43 +998,142 @@ function renderRecurrenceEntry(all, items, candidates) {
         row.className = 'recurrence-row';
         const b = action('', () => openRecurrenceReview(c));
         b.className = 'recurrence-card';
-        b.append(el('small', 'Repeating task detected'), el('strong', c.title), el('span', `${c.occurrences.length} occurrences · ${c.pattern}${reviewDecision(c) === 'reviewed' ? ' · Reviewed' : ''}`));
-        const remove = action('Remove', () => removeRecurringSuggestion(c));
+        b.append(el('small', reviewDecision(c) === 'reviewed' ? 'Reviewed activity' : 'Needs review'), el('strong', c.title), el('span', `${c.occurrences.length} occurrences · ${c.pattern}${reviewDecision(c) === 'reviewed' ? ' · Reviewed' : ''}`));
+        const remove = action('Ignore', () => removeRecurringSuggestion(c));
         remove.className = 'recurrence-remove';
-        remove.setAttribute('aria-label', 'Remove repeating suggestion: ' + c.title);
+        remove.setAttribute('aria-label', 'Ignore repeating suggestion: ' + c.title);
         remove.disabled = queued(c.id);
         row.append(b, remove);
         a.append(row);
     }
+    const ignored = candidates.filter(c=>reviewDecision(c)==='dismissed'); if(ignored.length){const d=el('details');d.append(el('summary','Ignored suggestions ('+ignored.length+')'));for(const c of ignored)d.append(action(c.title,()=>openRecurrenceReview(c)));a.append(d);}
     items.append(a);
 }
 function calendarTaskDraft(r) { if (isAllDay(r))
     return { ...newRecord('task', r.title, r.body, dayKey(validDate(r.start))), id: 'work-' + r.id, source: 'Calendar task · ' + r.id }; return { ...newRecord('task', r.title, r.body, ''), id: 'work-' + r.id, start: r.start, end: r.end, source: 'Calendar task · ' + r.id, estimatedMinutes: Math.max(5, Math.min(10080, Math.round((validDate(r.end) - validDate(r.start)) / 60000))) }; }
+// Keep the wire rule private to the editor; all visible options are readable labels.
+const recurrenceDayCodes = ['MO','TU','WE','TH','FR','SA','SU'];
+const recurrenceDayNames = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+function recurrenceScheduleLabel(rule) {
+    if (!rule) return 'No repeat schedule';
+    const fields = new Map();
+    for (const part of rule.split(';')) {
+        const pair = part.split('=');
+        if (pair.length !== 2 || fields.has(pair[0]) || !['FREQ','INTERVAL','BYDAY','BYMONTHDAY'].includes(pair[0])) return 'Custom saved schedule';
+        fields.set(...pair);
+    }
+    const interval = Number(fields.get('INTERVAL') || 1), days = fields.get('BYDAY')?.split(',') || [];
+    if (!Number.isInteger(interval) || interval < 1 || interval > 99 || days.some(d => !recurrenceDayCodes.includes(d))) return 'Custom saved schedule';
+    if (fields.get('FREQ') === 'DAILY' && !days.length && !fields.has('BYMONTHDAY')) return interval === 1 ? 'Every day' : `Every ${interval} days`;
+    if (fields.get('FREQ') === 'WEEKLY' && !fields.has('BYMONTHDAY')) {
+        const ordered = recurrenceDayCodes.filter(d => days.includes(d));
+        if (interval === 1 && ordered.join(',') === 'MO,TU,WE,TH,FR') return 'Weekdays (Mon–Fri)';
+        if (interval === 1 && ordered.join(',') === 'SA,SU') return 'Weekends (Sat–Sun)';
+        const base = interval === 1 ? 'Weekly' : `Every ${interval} weeks`;
+        return base + (ordered.length ? ' · ' + ordered.map(d => recurrenceDayNames[recurrenceDayCodes.indexOf(d)]).join(', ') : '');
+    }
+    if (fields.get('FREQ') === 'MONTHLY' && !days.length) {
+        const base = interval === 1 ? 'Monthly' : `Every ${interval} months`;
+        if (!fields.has('BYMONTHDAY')) return base;
+        const day = Number(fields.get('BYMONTHDAY'));
+        return Number.isInteger(day) && day >= 1 && day <= 31 ? `${base} · day ${day}` : 'Custom saved schedule';
+    }
+    return 'Custom saved schedule';
+}
+function recurrenceScheduleOptions(c, current) {
+    const rules = ['', 'FREQ=DAILY', 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', 'FREQ=WEEKLY;BYDAY=SA,SU'];
+    const observed = new Set(c.occurrences.filter(o => !o.future && validDate(o.date)).map(o => recurrenceDayCodes[(validDate(o.date).getDay()+6)%7]));
+    const ordered = recurrenceDayCodes.filter(d => observed.has(d));
+    if (ordered.length && ordered.length < 7) rules.push('FREQ=WEEKLY;BYDAY=' + ordered.join(','));
+    rules.push('FREQ=WEEKLY', 'FREQ=WEEKLY;INTERVAL=2', ...recurrenceDayCodes.map(d=>'FREQ=WEEKLY;BYDAY='+d), ...recurrenceDayCodes.map(d=>'FREQ=WEEKLY;INTERVAL=2;BYDAY='+d), 'FREQ=MONTHLY');
+    const last = validDate(c.occurrences.at(-1)?.date);
+    if (last) rules.push('FREQ=MONTHLY;BYMONTHDAY='+last.getDate());
+    if (c.rule) rules.push(c.rule);
+    rules.push(current);
+    return [...new Set(rules)].map(rule=>[rule, recurrenceScheduleLabel(rule)]);
+}
 function openRecurrenceReview(c) {
     const dialog = $('recurrence-dialog'), out = $('recurrence-results');
+    $('recurrence-title').textContent = 'Repeating activity';
     out.replaceChildren();
-    const card = el('article');
-    card.append(el('h3', c.title), el('p', `Pattern: ${c.pattern}\nConfidence: ${c.confidence}\n${c.occurrences.length} occurrences · ${c.historicalDays} historical dates` + (c.approximateTime ? '\nApprox. local time: ' + c.approximateTime : '')));
-    const decision = reviewDecision(c), saveDecision = async (value) => { if (await setReviewDecision(c, value))
-        dialog.close(); };
-    if (c.rule && c.nextDate) {
-        card.append(el('p', 'Suggested rule: ' + c.rule + '\nNext expected date: ' + c.nextDate), action(decision === 'reviewed' ? 'Undo confirmation' : 'Confirm suggestion for review only', () => saveDecision(decision === 'reviewed' ? 'unreviewed' : 'reviewed')));
-    }
-    else
-        card.append(el('p', 'More historical evidence is needed for a confident schedule.'));
-    const remove = () => { dialog.close(); removeRecurringSuggestion(c); };
-    card.append(action('Not a repeating task', remove), action('Remove repeating suggestion', remove), el('small', 'Both removal options hide this entire suggestion, not its calendar events or tasks. Undo within 3 seconds or restore from Recently Deleted. Review decisions sync across devices.'));
+    const card = el('article'); card.className = 'recurrence-editor';
+    const decision = reviewDecision(c), previous = reviewRecord(c), seriesID = c.id+'-series', oldSeries = records.get(seriesID), snapshot = new Map(records);
+    const anchor = oldSeries || c.occurrences.map(o=>snapshot.get(o.id)).find(r=>r&&!r.deleted);
+    const group = heading => { const section=el('section');section.className='review-group';section.append(el('h3',heading));card.append(section);return section; };
+    const field = (section, label, value, values, type='text') => { const row=el('label'), caption=el('span',label), input=el(values?'select':'input'); if(values){for(const [v,t] of values){const o=el('option',t);o.value=v;input.append(o);}}else input.type=type; input.value=value; row.append(caption,input);section.append(row);return input; };
+    const checkbox = (section, label, checked) => { const row=el('label'), input=el('input');row.className='review-toggle';input.type='checkbox';input.checked=checked;row.append(input,el('span',label));section.append(row);return input; };
+    const activity=group('Activity');
+    const title=field(activity,'Title',oldSeries?.title || c.title), category=field(activity,'Category',previous.model || oldSeries?.model || (c.occurrences.some(o=>o.kind==='task')?'task':'event'),[['task','Task'],['habit','Habit'],['event','Calendar event']]);
+    if(!category.value) category.value=c.occurrences.some(o=>o.kind==='task')?'task':'event';
+    const profile=field(activity,'Profile',oldSeries?.profile || 'Personal',[['Personal','Personal'],['School','School'],['Work','Work']]);
+    const timing=group('Schedule'), initialRule=oldSeries ? (oldSeries.recurrence || '') : (c.rule || '');
+    const schedule=field(timing,'Repeat',initialRule,recurrenceScheduleOptions(c,initialRule));
+    const scheduleHelp=el('p');scheduleHelp.className='review-help';timing.append(scheduleHelp);
+    const scheduled=checkbox(timing,'Schedule time',!!(anchor?.start || anchor?.end)), allDay=checkbox(timing,'All day',!!anchor && isAllDay(anchor));
+    const dateValue=(date, dayOnly)=>date ? (dayOnly?dayKey(date):dayKey(date)+'T'+[date.getHours(),date.getMinutes(),date.getSeconds()].map(n=>String(n).padStart(2,'0')).join(':')) : '';
+    const start=field(timing,'Start','','','datetime-local'), end=field(timing,'End','','','datetime-local');
+    start.step=end.step='1';
+    const due=field(timing,'Due',anchor?.due || '',null,'date');
+    const setRange=(a,b)=>{const dayOnly=category.value==='event' && allDay.checked; start.type=end.type=dayOnly?'date':'datetime-local'; start.value=dateValue(a,dayOnly);end.value=dateValue(b,dayOnly);end.parentElement.firstChild.textContent=dayOnly?'End (exclusive)':'End';};
+    setRange(validDate(anchor?.start),validDate(anchor?.end));
+    const updateDates=()=>{const event=category.value==='event';allDay.parentElement.hidden=!event || !scheduled.checked;start.parentElement.hidden=end.parentElement.hidden=!scheduled.checked;due.parentElement.hidden=event;};
+    const apple=group('Apple integration');
+    const target=field(apple,'Destination',oldSeries?.appleTarget || ((oldSeries?.appleLink ? oldSeries.kind : category.value)==='event'?'calendar':'reminders'),[['calendar','Apple Calendar'],['reminders','Apple Reminders']]);
+    const approve=checkbox(apple,'Approve Apple copy',oldSeries?.appleApproved===true);
+    let targetEdited=!!oldSeries?.appleTarget || !!oldSeries?.appleLink;target.disabled=!!oldSeries?.appleLink;
+    const appleHelp=el('p');appleHelp.className='review-help';apple.append(appleHelp);
+    const updateHelp=()=>{scheduleHelp.textContent=!schedule.value?'No repeat schedule is inferred from low-confidence evidence. Choose a schedule if this should repeat.':recurrenceScheduleLabel(schedule.value)==='Custom saved schedule'?'The existing custom rule is preserved unless you choose a different schedule.':'';scheduleHelp.hidden=!scheduleHelp.textContent;appleHelp.textContent=(target.value==='calendar'?'Uses start and end, or an unscheduled task’s due date.':'Uses the event start or task follow-up date.')+' Enable writing on a paired Apple device.'+(oldSeries?.appleLink?' The existing destination is locked to avoid duplicate copies.':'');};
+    let dirty=false, saving=false, datesEdited=false;
+    card.addEventListener('input',()=>{dirty=true;});card.addEventListener('change',()=>{dirty=true;});
+    for(const input of [start,end,due])input.addEventListener('change',()=>{datesEdited=true;});
+    schedule.onchange=updateHelp;target.onchange=()=>{targetEdited=true;updateHelp();};
+    category.onchange=()=>{const a=validDate(start.value),b=validDate(end.value);if(!targetEdited)target.value=category.value==='event'?'calendar':'reminders';setRange(a,b);updateDates();updateHelp();};
+    scheduled.onchange=()=>{datesEdited=true;if(scheduled.checked && !validDate(start.value)){const a=validDate(due.value)||new Date();setRange(a,new Date(+a+3600000));}updateDates();};
+    allDay.onchange=()=>{datesEdited=true;const a=validDate(start.value)||new Date();let b=validDate(end.value)||new Date(+a+3600000);if(allDay.checked&&dayKey(a)===dayKey(b))b=addDays(a,1);setRange(a,b);};
+    updateDates();updateHelp();
+    const evidence=group('Detected evidence');
+    const facts=el('dl');facts.className='review-facts';for(const [label,value] of [['Pattern',c.pattern],['Confidence',c.confidence],['Occurrences',String(c.occurrences.length)],['Approximate time',c.approximateTime],['Next detected date',validDate(c.nextDate)?.toLocaleDateString()]])if(value)facts.append(el('dt',label),el('dd',value));evidence.append(facts);
+    const reviewSection=group('Review');
+    const reviewStatus=el('p', decision==='reviewed'?'Reviewed':decision==='dismissed'?'Ignored · restore to review again':'Needs review · confirm to save activity settings.');reviewStatus.className='review-help';reviewSection.append(reviewStatus);
+    const feedback=el('p');feedback.setAttribute('role','status');reviewSection.append(feedback);
+    const closeReview=()=>{dirty=false;dialog.close();};
+    const save=async mode=>{if(saving)return;if(!title.value.trim() && mode==='reviewed'){feedback.textContent='Enter a title.';return;} if(mode==='deleted'&&!confirm('Delete this activity and its detected DayOS records? Linked, approved DayOS Apple copies are removed on the next device sync.'))return;
+        const review={...previous,body:mode,model:category.value,deleted:false}; const changes=[];
+        if(mode==='reviewed'){
+            if(oldSeries?.appleLink && target.value !== (oldSeries.appleTarget || (oldSeries.kind==='event'?'calendar':'reminders'))){feedback.textContent='Keep the existing linked Apple destination to avoid duplicates.';return;}
+            const series={...(oldSeries || newRecord('task',title.value.trim(),'','')),id:seriesID,kind:category.value==='event'?'event':'task',title:title.value.trim(),source:oldSeries?.source || 'DayOS recurring series',model:category.value,recurrence:schedule.value,profile:profile.value,appleApproved:approve.checked,appleTarget:target.value,deleted:false};
+            const dayOnly=series.kind==='event' && allDay.checked && scheduled.checked;
+            const a=validDate(start.value), b=validDate(end.value);
+            if(datesEdited && scheduled.checked && (!a||!b||b<=a)){feedback.textContent='End must be after start.';return;}
+            // Preserve original dates when untouched, including precise seconds; never recopy the earliest occurrence on subsequent edits.
+            series.start=scheduled.checked?(datesEdited?(a?(dayOnly?dayKey(a):a.toISOString()):''):(anchor?.start||'')):'';
+            series.end=scheduled.checked?(datesEdited?(b?(dayOnly?dayKey(b):b.toISOString()):''):(anchor?.end||'')):'';
+            series.due=due.value;
+            if(series.kind==='event'){series.allDay=dayOnly;}else{delete series.allDay;delete series.calendarOverride;}
+            for(const key of ['start','end']){const date=validDate(series[key]);if(date)series[key]=dayOnly?dayKey(date):date.toISOString();}
+            if(dayOnly && (!validDate(series.start)||!validDate(series.end)||series.end<=series.start)){feedback.textContent='Choose an end date after the start date.';return;}
+            changes.push(series);for(const o of c.occurrences){const r=snapshot.get(o.id);if(r&&!r.deleted&&r.id!==seriesID)changes.push({...r,parent:seriesID,profile:profile.value,...(r.kind==='event'?{calendarOverride:true}:{})});}
+        }else if(mode==='deleted'){if(oldSeries&&!oldSeries.deleted)changes.push({...oldSeries,deleted:true});const ids=new Set(c.occurrences.map(o=>o.id));for(const r of snapshot.values())if(!r.deleted&&['task','event'].includes(r.kind)&&r.id!==seriesID&&(ids.has(r.id)||r.parent===seriesID))changes.push({...r,deleted:true});}
+        changes.push(review);
+        saving=true;try {if(await queueReviewChanges(changes)){closeReview();}else feedback.textContent='Could not save the review. Check sync, conflicts or recovery before retrying.';}finally{saving=false;}
+    };
+    const actions=el('div');actions.className='review-actions';
+    const primary=action(decision==='reviewed'?'Save changes':'Confirm & save',()=>save('reviewed'));actions.append(primary);
+    if(decision==='dismissed')actions.append(action('Restore suggestion',async()=>{if(await setReviewDecision(c,'unreviewed'))closeReview();}));
+    else actions.append(action('Ignore suggestion',()=>{closeReview();removeRecurringSuggestion(c);}));
+    const del=action('Delete activity…',()=>save('deleted'));del.classList.add('review-delete');actions.append(del);reviewSection.append(actions);
+    reviewSection.append(el('p','Ignoring is reversible. Deleting removes detected DayOS records and only their linked, approved Apple copies.'));
     const details = el('details');
     details.append(el('summary', `All ${c.occurrences.length} dated records and gaps`), el('p', c.context), el('p', 'Titles: ' + c.variations.join(' • ')));
     const list = el('ol');
     for (const o of c.occurrences) {
-        list.append(el('li', o.date + (o.time ? ' · ' + o.time : '') + (o.future ? ' · Upcoming' : '') + ' · ' + o.title + ' · ' + o.kind + (o.gapDays === null ? ' · First date' : ` · ${o.gapDays} calendar-day gap`)));
+        list.append(el('li', (validDate(o.date)?.toLocaleDateString() || o.date) + (o.time ? ' · ' + o.time : '') + (o.future ? ' · Upcoming' : '') + ' · ' + o.title + ' · ' + o.kind + (o.gapDays === null ? ' · First date' : ` · ${o.gapDays} calendar-day gap`)));
     }
     details.append(list);
     for (const note of c.irregularities)
         details.append(el('p', note));
     details.append(el('small', 'Future entries are excluded from confidence. Scheduled dates do not prove completion. Time zone: ' + Intl.DateTimeFormat().resolvedOptions().timeZone + '.'));
-    card.append(details);
+    evidence.append(details);
     out.append(card);
     const ids = new Set(c.occurrences.map(o => o.id)), individual = detectedCalendarTasks([...records.values()].filter(r => !r.deleted)).filter(r => ids.has(r.id));
     if (individual.length) {
@@ -932,7 +1146,9 @@ function openRecurrenceReview(c) {
         }
         out.append(d);
     }
-    $('recurrence-close').onclick = () => dialog.close();
+    const requestClose=()=>{if(!saving && (!dirty || confirm('Discard unsaved activity changes?')))closeReview();};
+    $('recurrence-close').onclick = requestClose;
+    dialog.oncancel = event => { event.preventDefault();requestClose(); };
     dialog.showModal();
 }
 // Exclude every grouped occurrence, including dismissed groups, from the individual work suggestions.
@@ -1021,7 +1237,13 @@ function renderProgress(all, items) {
     items.append(a);
 }
 // One palette drives the actual buttons, swatches, and live custom color preview.
+function appleSourceInfo(name) { const d=$('task-dialog'); d.replaceChildren(el('h2',name),el('p','Open DayOS Settings on a paired Apple device to grant permissions and enable this integration. The browser displays the synchronized records but cannot access EventKit directly.'),action('Close',()=>d.close())); d.showModal(); }
 function renderSettings(items) {
+    const workspace = el('article'); workspace.append(el('h2','Workspace'), action('Conflicts',()=>{kind='conflict';render();},'git-merge'),action('Recovery',()=>{kind='recovery';render();},'rotate-ccw'),action('Recently Deleted',()=>{kind='trash';render();},'trash')); workspace.children[1].id='settings-conflicts'; workspace.children[2].id='settings-recovery'; items.append(workspace);
+    const imports = el('article'); imports.append(el('h2','Import & pairing'),action('TickTick',tickDialog,'list-todo'),action('ChatGPT',importChats,'inbox'),action('Image / Live Text',captureDialog,'inbox'),action('Apple Calendar',()=>appleSourceInfo('Apple Calendar'),'calendar-days'),action('Apple Reminders',()=>appleSourceInfo('Apple Reminders'),'list-todo')); items.append(imports);
+    const mac = el('article');
+    mac.append(el('h2', 'Mac Analysis'), el('p', 'Check Mac availability, view requests, cancel or retry.'), action('Mac analysis requests', macDialog));
+    items.append(mac);
     const profiles = el('article');
     profiles.append(el('h2', 'Profiles'), el('p', 'Filters affect this browser only. Unassigned records stay visible.'));
     const preference = profilePreferences();
@@ -1104,7 +1326,7 @@ function renderSettings(items) {
     panel.append(group, el('h3', 'Custom color'), custom, preview, status,
         el('small', 'Labels automatically switch between black and white for readability. Calendar categories and destructive warnings retain their meaning.'));
     refresh(current());
-    items.append(panel);
+    const themePage = el('details'); themePage.className='settings-detail'; themePage.append(el('summary','Theme color'),panel); items.append(themePage);
 }
 // Parent assignments and study sessions are independent tasks linked by stable record IDs.
 function renderAcademics(all, items) {
@@ -1267,6 +1489,11 @@ function makeTimeline(all, dates) {
 }
 function newEvent(d) { const a = new Date(d); a.setHours(9, 0, 0, 0); return { ...newRecord('event', '', '', ''), start: a.toISOString(), end: new Date(+a + 3600000).toISOString(), allDay: false }; }
 // Imported events can be overridden in DayOS without writing back to external calendars.
+function appleCopyFields(form,r) {
+    const label=el('label','Approve Apple copy'), approved=el('input'); approved.type='checkbox';approved.checked=r.appleApproved===true;label.prepend(approved);form.append(label);
+    const destinationLabel=el('label','Apple destination'),target=el('select');for(const [value,text] of [['calendar','Apple Calendar'],['reminders','Apple Reminders']]){const option=el('option',text);option.value=value;target.append(option);}target.value=r.appleTarget || (r.kind==='event'?'calendar':'reminders');target.disabled=!!r.appleLink;destinationLabel.append(target);form.append(destinationLabel,el('small','Requires the corresponding integration on a paired Apple device. Existing linked copies keep their destination.'));
+    return ()=>({appleApproved:approved.checked,appleTarget:target.value});
+}
 function eventDialog(r) {
     const dialog = $('task-dialog');
     dialog.replaceChildren();
@@ -1293,6 +1520,7 @@ function eventDialog(r) {
     toggle.onchange = () => { const x = validDate(start.value) || a, y = validDate(end.value) || b; start.type = end.type = toggle.checked ? 'date' : 'datetime-local'; start.value = toggle.checked ? dayKey(x) : local(x); end.value = toggle.checked ? dayKey(y > x && dayKey(y) !== dayKey(x) ? y : addDays(x, 1)) : local(y > x ? y : new Date(+x + 3600000)); };
     if (isImportedEvent(r))
         form.append(el('p', 'Edits apply to DayOS only. The original external calendar is unchanged. Future imports will preserve your local override.'));
+    const appleFields = appleCopyFields(form,r);
     const error = el('p');
     error.setAttribute('role', 'status');
     form.append(error);
@@ -1303,7 +1531,7 @@ function eventDialog(r) {
         error.textContent = 'Enter a title and an end after the start.';
         return;
     } save.disabled = true; try {
-        if (await mutate({ ...r, title: title.value.trim(), body: details.value, start: toggle.checked ? start.value : x.toISOString(), end: toggle.checked ? end.value : y.toISOString(), allDay: toggle.checked, ...(isImportedEvent(r) ? { calendarOverride: true } : {}) }))
+        if (await mutate({ ...r, ...appleFields(), title: title.value.trim(), body: details.value, start: toggle.checked ? start.value : x.toISOString(), end: toggle.checked ? end.value : y.toISOString(), allDay: toggle.checked, ...(isImportedEvent(r) ? { calendarOverride: true } : {}) }))
             dialog.close();
         else
             error.textContent = 'Edit not saved. Check sync or recovery.';
@@ -1330,7 +1558,8 @@ function taskDialog(r, postpone = false) {
     estimate.max = 10080;
     const project = el('select'), pl = el('label', 'Subject / project');
     for (const p of [{ id: '', title: 'None' }, ...[...records.values()].filter(p => !p.deleted && ['subject', 'project'].includes(p.kind))]) {
-        const o = el('option', p.title);
+        const duplicates = [...records.values()].filter(x=>!x.deleted && ['subject','project'].includes(x.kind) && x.title===p.title);
+        const o = el('option', duplicates.length>1 ? p.title+' · '+(p.source||p.kind)+' · '+p.id.slice(-6) : p.title);
         o.value = p.id;
         project.append(o);
     }
@@ -1339,13 +1568,15 @@ function taskDialog(r, postpone = false) {
     form.append(pl);
     const local = d => d ? dayKey(d) + 'T' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') : '';
     const start = field('Start', 'datetime-local', local(validDate(r.start))), end = field('End', 'datetime-local', local(validDate(r.end)));
+    const appleFields = postpone ? ()=>({}) : appleCopyFields(form,r);
     if (postpone) {
         title.readOnly = true;
         body.readOnly = true;
         due.readOnly = true;
         estimate.readOnly = true;
         project.disabled = true;
-        form.append(action('Extend +15 min', () => extend(15)), action('Extend +30 min', () => extend(30)), action('Extend +1 hour', () => extend(60)), action('Reschedule', () => { start.value = local(new Date()); end.value = local(new Date(Date.now() + Number(estimate.value || 60) * 60000)); }));
+        if (r.start) form.append(action('Extend +15 min', () => extend(15)), action('Extend +30 min', () => extend(30)), action('Extend +1 hour', () => extend(60)));
+        form.append(action('Reschedule', () => { start.value = local(new Date()); end.value = local(new Date(Date.now() + Number(estimate.value || 60) * 60000)); }));
     }
     function extend(n) { if (!start.value)
         start.value = local(new Date()); end.value = local(new Date(Math.max(Date.now(), +(validDate(end.value) || new Date())) + n * 60000)); }
@@ -1367,7 +1598,7 @@ function taskDialog(r, postpone = false) {
             return;
         save.disabled = true;
         try {
-            if (await mutate({ ...r, title: title.value.trim(), body: body.value, due: due.value, project: project.value, estimatedMinutes: Number(estimate.value), start: a ? a.toISOString() : '', end: b ? b.toISOString() : '' }))
+            if (await mutate({ ...r, ...appleFields(), title: title.value.trim(), body: body.value, due: due.value, project: project.value, estimatedMinutes: Number(estimate.value), start: a ? a.toISOString() : '', end: b ? b.toISOString() : '' }))
                 dialog.close();
             else
                 error.textContent = 'Edit not confirmed. Check sync or recovery.';

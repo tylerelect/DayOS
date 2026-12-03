@@ -25,6 +25,12 @@ struct RecordEditor: View {
         if draft.kind != "event" { return true }
         return allDay ? Calendar.current.startOfDay(for: end) > Calendar.current.startOfDay(for: start) : end > start
     }
+    private func projectLabel(_ p: Record) -> String {
+        let duplicates = store.records.filter { ["project", "subject"].contains($0.kind) && $0.title == p.title }
+        guard duplicates.count > 1 else { return p.title }
+        let origin = p.source.isEmpty ? p.kind.capitalized : p.source
+        return p.title + " · " + origin + (duplicates.filter { $0.source == p.source }.count > 1 ? " · " + String(p.id.suffix(6)) : "")
+    }
     var body: some View {
         NavigationStack {
             Form {
@@ -33,7 +39,7 @@ struct RecordEditor: View {
                 if ["task", "source"].contains(draft.kind) {
                     Picker("Project", selection: $draft.project) {
                         Text("None").tag("")
-                        ForEach(store.records.filter { ["project", "subject"].contains($0.kind) }.sorted { $0.title < $1.title }) { p in Text(p.title).tag(p.id) }
+                        ForEach(store.records.filter { ["project", "subject"].contains($0.kind) }.sorted { $0.title < $1.title }) { p in Text(projectLabel(p)).tag(p.id) }
                     }
                 }
                 Picker("Profile", selection: Binding(get: { draft.profile ?? "" }, set: { draft.profile = $0.isEmpty ? nil : $0 })) {
@@ -42,6 +48,11 @@ struct RecordEditor: View {
                 }
                 if draft.kind == "task" || draft.kind == "event" {
                     Toggle("Approve Apple copy", isOn: Binding(get: { draft.appleApproved == true }, set: { draft.appleApproved = $0 }))
+                    Picker("Apple destination", selection: Binding(get: { draft.appleTarget ?? (draft.kind == "event" ? "calendar" : "reminders") }, set: { draft.appleTarget = $0 })) {
+                        Text("Apple Calendar").tag("calendar")
+                        Text("Apple Reminders").tag("reminders")
+                    }.disabled(draft.appleLink != nil)
+                    if draft.appleLink != nil { Text("An existing Apple copy is linked. Its destination cannot be changed here.").font(.caption).foregroundStyle(.secondary) }
                 }
                 if draft.kind == "event" {
                     Toggle("All day", isOn: $allDay).onChange(of: allDay) { _, value in

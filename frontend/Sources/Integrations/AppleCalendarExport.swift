@@ -52,7 +52,7 @@ final class AppleCalendarExport {
             }
             for record in store.state.allRecords where record.deleted && ["event", "task"].contains(record.kind) && !blocked.contains(record.id) {
                 if !store.endpoint.isEmpty && (!store.connected || store.state.pending.contains(where: { $0.record.id == record.id })) { continue }
-                guard let event = record.appleLink.flatMap({ eventStore.calendarItem(withIdentifier: $0) as? EKEvent }),
+                guard record.appleApproved == true, let event = record.appleLink.flatMap({ eventStore.calendarItem(withIdentifier: $0) as? EKEvent }),
                       event.calendar.calendarIdentifier == calendar.calendarIdentifier,
                       event.url == URL(string: "dayos://event/\(record.id)") else { continue }
                 try eventStore.remove(event, span: record.recurrence?.isEmpty == false ? .futureEvents : .thisEvent, commit: true)

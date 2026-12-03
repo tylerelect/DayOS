@@ -20,7 +20,7 @@ public final class NativeNavigation {
     public enum Tab: Hashable, Sendable { case home, tasks, work, calendar, settings }
     public enum Lane: Hashable, Sendable { case home, tasks, work, calendar, settings, split }
     public enum SettingsPage: String, Hashable, Sendable {
-        case theme = "Theme color", pairing = "Server pairing", calendar = "Apple Calendar", ticktick = "TickTick", reminders = "Apple Reminders", chat = "ChatGPT", capture = "Scan & capture", notifications = "Notifications", intelligence = "Local intelligence", mail = "Apple Mail"
+        case theme = "Theme color", pairing = "Server pairing", calendar = "Apple Calendar", ticktick = "TickTick", reminders = "Apple Reminders", chat = "ChatGPT", capture = "Scan & capture", notifications = "Notifications", intelligence = "Local intelligence", macAnalysis = "Mac Analysis", mail = "Apple Mail"
     }
     public enum Route: Hashable, Sendable {
         case section(Section)
@@ -110,16 +110,19 @@ public final class NativeNavigation {
         saveError = nil
     }
 
+    public func suggestCategory(_ category: RecurrenceReviewDraft.Category) { review?.suggestCategory(category) }
+
     public func chooseCategory(_ category: RecurrenceReviewDraft.Category?) {
         review?.category = category
         saveError = nil
     }
-    public func editSeries(title: String? = nil, schedule: String? = nil, profile: RecurrenceReviewDraft.Profile? = nil, appleApproved: Bool? = nil, appleTarget: RecurrenceReviewDraft.AppleTarget? = nil) {
+    public func editSeries(title: String? = nil, schedule: String? = nil, profile: RecurrenceReviewDraft.Profile? = nil, appleApproved: Bool? = nil, appleTarget: RecurrenceReviewDraft.AppleTarget? = nil, dates: RecurrenceReviewDraft.Dates? = nil) {
         if let title { review?.title = title }
         if let schedule { review?.schedule = schedule }
         if let profile { review?.profile = profile }
         if let appleApproved { review?.appleApproved = appleApproved }
         if let appleTarget { review?.appleTarget = appleTarget }
+        if let dates { review?.dates = dates }
         saveError = nil
     }
 

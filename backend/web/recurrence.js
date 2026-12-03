@@ -48,11 +48,12 @@ function analyzeRecurrence(input, now = new Date()) {
         return r.done && done ? fromInstant(done, 'Recorded completion') : null;
     }
     const active = input.filter(r => !r.deleted && ['task', 'event'].includes(r.kind));
+    const isGeneratedSeries = r => !!r && r.id.startsWith('recurrence-review-') && r.id.endsWith('-series') && r.source === 'DayOS recurring series';
     const byID = new Map(active.map(r => [r.id, r])), labels = new Map(input.filter(r => !r.deleted && ['project', 'subject'].includes(r.kind)).map(r => [r.id, r.title]));
     const groups = new Map(), seen = new Set();
     const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
     for (const r of active.slice().sort((a, b) => compare(a.id, b.id))) {
-        if (seen.has(r.id))
+        if (isGeneratedSeries(r) || seen.has(r.id))
             continue;
         seen.add(r.id);
         const e = entry(r), name = normalize(r.title);
@@ -62,15 +63,16 @@ function analyzeRecurrence(input, now = new Date()) {
         if (original?.kind === 'event' && r.source === 'Calendar task · ' + original.id && normalize(original.title) === name && entry(original)?.instant === e.instant)
             continue;
         const source = (r.source || '').startsWith('Calendar task · ') ? 'Calendar-derived' : ['Manual', 'Web', ''].includes(r.source || '') ? 'DayOS' : r.source;
-        const scope = r.kind === 'event' ? 'Calendar · ' + (r.source || 'Unknown source') : 'Task · ' + source + ' · project: ' + (r.project || '') + ' · parent: ' + (r.parent || '');
-        const parts = [name, scope, e.basis, (r.body || '').trim()], groupKey = JSON.stringify(parts);
+        const linked = isGeneratedSeries(byID.get(r.parent)) ? r.parent.slice(0,-'-series'.length) : null;
+        const scope = r.kind === 'event' ? 'Calendar · ' + (r.source || 'Unknown source') : 'Task · ' + source + ' · project: ' + (r.project || '') + ' · parent: ' + (linked ? '' : r.parent || '');
+        const parts = [name, scope, e.basis, (r.body || '').trim()], groupKey = linked || recurrenceDecisionID(parts);
         if (!groups.has(groupKey))
-            groups.set(groupKey, { scope, basis: e.basis, parts, entries: [] });
+            groups.set(groupKey, { scope, basis: e.basis, entries: [] });
         groups.get(groupKey).entries.push(e);
     }
     const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], codes = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
     const results = [];
-    for (const { scope, basis, parts, entries } of groups.values()) {
+    for (const [id, { scope, basis, entries }] of groups) {
         const ordered = entries.sort((a, b) => a.instant - b.instant || compare(a.r.id, b.r.id));
         const allDays = new Set(ordered.map(e => e.day));
         if (new Set(ordered.map(e => e.instant)).size < 2)
@@ -171,9 +173,9 @@ function analyzeRecurrence(input, now = new Date()) {
             rule = null;
             next = null;
         }
-        const sample = ordered.at(-1).r, context = sample.kind === 'event' ? scope : 'Task · ' + (sample.source || 'DayOS') + (sample.project ? ' · ' + (labels.get(sample.project) || sample.project) : '') + (sample.parent ? ' · separate parent task' : '');
+        const sample = ordered.at(-1).r, context = sample.kind === 'event' ? scope : 'Task · ' + (sample.source || 'DayOS') + (sample.project ? ' · ' + (labels.get(sample.project) || sample.project) : '') + (sample.parent && sample.parent !== id+'-series' ? ' · separate parent task' : '');
         const occurrences = ordered.map((e, i) => ({ id: e.r.id, title: e.r.title, date: dayKey(e.day), time: e.time === null ? null : clock(e.time), future: e.instant > +now || (e.time === null && e.day === today), gapDays: i ? e.day - ordered[i - 1].day : null, kind: e.r.kind }));
-        results.push({ id: recurrenceDecisionID(parts), title: sample.title, variations: [...new Set(ordered.map(e => e.r.title))].sort(compare), context: context + ' · ' + basis, occurrences, historicalDays: count, pattern, confidence, irregularities, approximateTime, rule, nextDate: next === null ? null : dayKey(next) });
+        results.push({ id, title: isGeneratedSeries(byID.get(id+'-series')) ? byID.get(id+'-series').title : sample.title, variations: [...new Set(ordered.map(e => e.r.title))].sort(compare), context: context + ' · ' + basis, occurrences, historicalDays: count, pattern, confidence, irregularities, approximateTime, rule, nextDate: next === null ? null : dayKey(next) });
     }
     return results.sort((a, b) => b.historicalDays - a.historicalDays || compare(a.id, b.id));
 }

@@ -74,6 +74,7 @@ func (s *service) auth(r *http.Request) bool {
 // handler keeps the public static shell separate from token-authenticated workspace APIs.
 func (s *service) handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/mac-analysis", s.macHandler)
 	mux.HandleFunc("GET /api/ticktick/publish/projects", s.tickPublishHandler)
 	mux.HandleFunc("POST /api/ticktick/publish", s.tickPublishHandler)
 	mux.HandleFunc("POST /api/ticktick/refresh", func(w http.ResponseWriter, r *http.Request) {
@@ -138,6 +139,10 @@ func (s *service) handler() http.Handler {
 			return
 		}
 		if e != nil {
+			if errors.Is(e, errMacState) {
+				write(w, 400, map[string]string{"error": "Mac analysis requests must use the analysis API"})
+				return
+			}
 			if errors.Is(e, errDuplicateMutation) {
 				write(w, 409, map[string]string{"error": "mutation ID already used"})
 				return
@@ -171,6 +176,10 @@ func (s *service) handler() http.Handler {
 			return
 		}
 		if e != nil {
+			if errors.Is(e, errMacState) {
+				write(w, 400, map[string]string{"error": "Mac analysis requests must use the analysis API"})
+				return
+			}
 			if errors.Is(e, errMissing) {
 				write(w, 404, map[string]string{"error": "not found"})
 			} else {

@@ -85,7 +85,7 @@ import DayCore
             let item = items.first
             if record.deleted {
                 let pending = !store.endpoint.isEmpty && store.state.pending.contains { $0.record.id == id }
-                if let item, ReminderLink(url: item.url)?.id == id, canDelete, !pending {
+                if record.appleApproved == true, let item, ReminderLink(url: item.url)?.id == id, canDelete, !pending {
                     do { try eventStore.remove(item, commit: true) }
                     catch { issues.append("Could not remove \(record.title) from Apple Reminders: \(error.localizedDescription)") }
                 }

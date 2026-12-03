@@ -31,13 +31,28 @@ pipx install mlx-lm
 mlx_lm.server --model mlx-community/Qwen2.5-14B-Instruct-4bit --host 127.0.0.1 --port 8080
 ```
 
-Choose Deep analysis with MLX on the Mac. The app calls the loopback OpenAI-style chat-completion API, parses JSON, and syncs the finished result. The model above is an example, not benchmarked here. You may replace it with another compatible model (e.g. a 32B quantization after measuring RAM). Do not bind MLX LM to a LAN/public interface: the helper does not implement DayOS authentication. On iPhone or iPad, choose **Request analysis on Mac** in Today. Open Today on the Mac and choose **Run with local MLX** to approve the request. The Mac uses its current workspace, and the resulting overview and request status sync back. No request runs automatically.
+Choose Deep analysis with MLX on the Mac. The app calls the loopback OpenAI-style chat-completion API, parses JSON, and syncs the finished result. The model above is an example, not benchmarked here. You may replace it with another compatible model (e.g. a 32B quantization after measuring RAM). Do not bind MLX LM to a LAN/public interface: the helper does not implement DayOS authentication. On iPhone or iPad, choose **Request analysis on Mac** in Today. Open Today on the Mac and choose **Run with local MLX** to approve the request. The Mac uses its current workspace, and the resulting overview and request status sync back. No request runs automatically. The server owns queued, processing, completed, failed, timed-out and cancelled states. A foreground Mac reports a heartbeat every 30 seconds; availability expires after 90 seconds. Queued requests expire after 24 hours; processing is capped at five minutes with a renewable 90-second lease. Use Mac Analysis in Home or Settings (or the browser) to inspect history, check availability, cancel and retry. A cancelled or expired processing attempt cannot publish a late result. Remote analysis uses MLX as in the original integration, not paid/cloud APIs. A status check or subsequent analysis command triggers expiry evaluation.
 
 ### Background sync on iPhone and iPad
 
 Enable **Sync in the background** in DayOS Settings after pairing. iOS decides when to run a short refresh. It exchanges already queued changes with your DayOS server and resumes from the saved cursor if interrupted. Calendar and Mail import, OCR, and model generation still run in the foreground. Force quitting or disabling Background App Refresh can prevent scheduled runs.
 
 ### TickTick (optional)
+
+**Personal API token (preferred for a single-user DayOS installation).** In the TickTick web app, open Settings → Account → API Token (also labeled API Keys), create a token, and keep it private. TickTick documents personal tokens as Bearer credentials for the Open API; no OAuth app or Go helper is needed. Inside the existing DayOS LXC, as its administrator, run:
+
+```bash
+read -rsp "TickTick API key: " KEY; echo
+install -m 640 -o root -g dayos /dev/null /etc/dayos/ticktick.token
+printf '%s\n' "$KEY" > /etc/dayos/ticktick.token
+unset KEY
+sed -i '/^DAYOS_TICKTICK_TOKEN_FILE=/d' /etc/dayos/server.env
+printf '%s\n' 'DAYOS_TICKTICK_TOKEN_FILE=/etc/dayos/ticktick.token' >> /etc/dayos/server.env
+systemctl restart dayos.service
+```
+
+In paired DayOS Settings → TickTick, check status, then request an import. Personal tokens may authorize writes; DayOS still imports read-only unless the separate explicit publish setting is enabled. Revoke an exposed token immediately. The following OAuth instructions are an alternative for developer applications.
+
 
 DayOS uses only the official TickTick Open API. Register an application at https://developer.ticktick.com/ with redirect URI `http://127.0.0.1:8765/callback`. The included OAuth helper uses a state value, loopback callback and read-only `tasks:read` scope. It stores the access token in a file without printing it. DayOS uses the official read-only task filter to check for explicit completions among previously imported tasks. The filter is capped at 200 results and may be unavailable to some accounts. A missing task is preserved. Updates to existing TickTick tasks remain disabled because the documented update endpoint provides no conditional-write contract to stop a newer TickTick edit from being overwritten. See the [official Open API reference](https://developer.ticktick.com/docs/index.html#/openapi). A local edit and a changed provider task produce a conflict. Projects and currently returned tasks are checked on the server at startup and every five minutes. The provider OAuth flow must be tested with your account, and reauthorization is required if the access token expires/revokes.
 

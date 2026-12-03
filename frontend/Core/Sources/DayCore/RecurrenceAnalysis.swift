@@ -81,25 +81,31 @@ public enum RecurrenceAnalysis {
             return nil // Creation/import dates are not occurrence dates.
         }
         let active = records.filter { !$0.deleted && ["event", "task"].contains($0.kind) }
+        func isGeneratedSeries(_ record: Record) -> Bool {
+            record.id.hasPrefix("recurrence-review-") && record.id.hasSuffix("-series") && record.source == "DayOS recurring series"
+        }
         var byID: [String: Record] = [:]
         for r in active { byID[r.id] = r }
         let labels = Dictionary(records.filter { !$0.deleted && ["project", "subject"].contains($0.kind) }.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
-        var groups: [Key: [Entry]] = [:]
+        var groups: [String: (key: Key, entries: [Entry])] = [:]
         var seen = Set<String>()
         for r in active.sorted(by: { $0.id < $1.id }) {
-            guard seen.insert(r.id).inserted, let e = entry(r) else { continue }
+            guard !isGeneratedSeries(r), seen.insert(r.id).inserted, let e = entry(r) else { continue }
             let name = normalized(r.title); guard !name.isEmpty else { continue }
             if r.kind == "task", r.id.hasPrefix("work-"), let original = byID[String(r.id.dropFirst(5))], original.kind == "event", r.source == "Calendar task · " + original.id,
                normalized(original.title) == name, let event = entry(original), event.instant == e.instant {
                 continue // same linked occurrence; rescheduled or renamed tasks remain separate
             }
+            let linked = r.parent.flatMap { byID[$0] }.flatMap { isGeneratedSeries($0) ? String($0.id.dropLast("-series".count)) : nil }
             let scope: String
             if r.kind == "event" { scope = "Calendar · " + (r.source.isEmpty ? "Unknown source" : r.source) }
             else {
                 let source = r.source.hasPrefix("Calendar task · ") ? "Calendar-derived" : (["Manual", "Web", ""].contains(r.source) ? "DayOS" : r.source)
-                scope = "Task · " + source + " · project: " + r.project + " · parent: " + (r.parent ?? "")
+                scope = "Task · " + source + " · project: " + r.project + " · parent: " + (linked == nil ? (r.parent ?? "") : "")
             }
-            groups[Key(title: name, scope: scope, basis: e.basis, details: r.body.trimmingCharacters(in: .whitespacesAndNewlines)), default: []].append(e)
+            let key = Key(title: name, scope: scope, basis: e.basis, details: r.body.trimmingCharacters(in: .whitespacesAndNewlines))
+            let id = linked ?? decisionID(key)
+            groups[id, default: (key, [])].entries.append(e)
         }
         func gap(_ a: Date, _ b: Date) -> Int { cal.dateComponents([.day], from: a, to: b).day ?? 0 }
         func weekday(_ d: Date) -> Int { cal.component(.weekday, from: d) }
@@ -108,8 +114,9 @@ public enum RecurrenceAnalysis {
         let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], codes = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"]
         func clock(_ minutes: Int) -> String { String(format: "%02d:%02d", minutes / 60, minutes % 60) }
         var results: [Candidate] = []
-        for (key, entries) in groups {
-            let ordered = entries.sorted { $0.instant == $1.instant ? $0.record.id < $1.record.id : $0.instant < $1.instant }
+        for (id, group) in groups {
+            let key = group.key
+            let ordered = group.entries.sorted { $0.instant == $1.instant ? $0.record.id < $1.record.id : $0.instant < $1.instant }
             let allDays = Set(ordered.map(\.day)); guard Set(ordered.map(\.instant)).count >= 2 else { continue }
             let past = ordered.filter { $0.instant <= now && ($0.time != nil || $0.day < today) }
             let days = Array(Set(past.map(\.day))).sorted()
@@ -172,10 +179,10 @@ public enum RecurrenceAnalysis {
                 let item = Occurrence(id: e.record.id, title: e.record.title, date: PlannerDates.dayKey(e.day, calendar: cal), time: e.time.map(clock), future: e.instant > now || (e.time == nil && e.day == today), gapDays: previous.map { gap($0, e.day) }, kind: e.record.kind)
                 previous = e.day; return item
             }
-            let title = ordered.last!.record.title
+            let title = byID[id + "-series"].flatMap { isGeneratedSeries($0) ? $0.title : nil } ?? ordered.last!.record.title
             let sample = ordered.last!.record
-            let context = sample.kind == "event" ? key.scope : "Task · \(sample.source.isEmpty ? "DayOS" : sample.source)" + (sample.project.isEmpty ? "" : " · " + (labels[sample.project] ?? sample.project)) + ((sample.parent ?? "").isEmpty ? "" : " · separate parent task")
-            results.append(Candidate(id: decisionID(key), title: title, variations: Array(Set(ordered.map { $0.record.title })).sorted(), context: context + " · " + key.basis, occurrences: occurrences, historicalDays: count, pattern: pattern, confidence: confidence, irregularities: notes, approximateTime: time, rule: rule, nextDate: next.map { PlannerDates.dayKey($0, calendar: cal) }))
+            let context = sample.kind == "event" ? key.scope : "Task · \(sample.source.isEmpty ? "DayOS" : sample.source)" + (sample.project.isEmpty ? "" : " · " + (labels[sample.project] ?? sample.project)) + ((sample.parent ?? "").isEmpty || sample.parent == id + "-series" ? "" : " · separate parent task")
+            results.append(Candidate(id: id, title: title, variations: Array(Set(ordered.map { $0.record.title })).sorted(), context: context + " · " + key.basis, occurrences: occurrences, historicalDays: count, pattern: pattern, confidence: confidence, irregularities: notes, approximateTime: time, rule: rule, nextDate: next.map { PlannerDates.dayKey($0, calendar: cal) }))
         }
         return results.sorted { $0.historicalDays == $1.historicalDays ? $0.id < $1.id : $0.historicalDays > $1.historicalDays }
     }

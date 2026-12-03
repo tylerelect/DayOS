@@ -31,9 +31,10 @@ struct RecordList: View {
                         if kind == "overview", store.activeOverview?.id == r.id { Text("Active").font(.caption).foregroundStyle(.secondary) }
                     }
                     if !r.body.isEmpty && kind != "overview" { Text(r.body).font(.subheadline).textSelection(.enabled) }
-                    if !r.due.isEmpty { Text("Due \(r.due)").font(.caption) }
-                    if !r.start.isEmpty { Text(r.start).font(.caption) }
-                    Text([r.source, r.model].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                    if !r.due.isEmpty { Text("Due \(PlannerDates.display(r.due))").font(.caption) }
+                    if !r.start.isEmpty { Text(PlannerDates.display(r.start, dateOnly: PlannerDates.isAllDay(r))).font(.caption) }
+                    let sourceLabel = [r.source, r.model].filter { !$0.isEmpty }.joined(separator: " · ")
+                    if !sourceLabel.isEmpty { Text(sourceLabel).font(.caption).foregroundStyle(.secondary) }
                     if let project = store.records.first(where: { $0.id == r.project && ["project", "subject"].contains($0.kind) }) { Label(project.title, systemImage: "folder").font(.caption).foregroundStyle(.secondary) }
                     if kind == "project" {
                         let linked = store.records.filter { $0.project == r.id }

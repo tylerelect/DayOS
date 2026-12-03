@@ -36,6 +36,32 @@ public struct GenerationProvenance: Codable, Equatable, Sendable {
 
 public enum MacAnalysisRequest {
     private static let prefix = "mlx-request-"
+    public enum Status: String, Codable, Sendable { case queued, processing, completed, failed, timedOut, cancelled
+        public var active: Bool { self == .queued || self == .processing }
+        public var label: String { switch self {
+        case .queued: "Queued"
+        case .processing: "Processing"
+        case .completed: "Completed"
+        case .failed: "Failed"
+        case .timedOut: "Timed out"
+        case .cancelled: "Cancelled"
+        } }
+    }
+    public struct State: Codable, Sendable {
+        public let status: Status
+        public let updated: String
+        public var worker: String? = nil
+        public var attempt: String? = nil
+        public var deadline: String? = nil
+        public var result: String? = nil
+        public var error: String? = nil
+        public var retryOf: String? = nil
+    }
+    public static func state(_ record: Record) -> State {
+        if let value = try? JSONDecoder().decode(State.self, from: Data(record.body.utf8)) { return value }
+        return State(status: record.done ? (record.body.isEmpty ? .cancelled : .completed) : .queued,
+                     updated: record.created, result: record.done && !record.body.isEmpty ? record.body : nil)
+    }
 
     public static func make(regenerating overviewID: String?) -> Record {
         Record(id: prefix + UUID().uuidString.lowercased(), kind: "setting",

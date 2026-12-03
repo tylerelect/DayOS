@@ -38,6 +38,7 @@ struct TodayView: View {
     var openPlan: ((String) -> Void)? = nil
     var phoneHome = false
     @State private var details: Record?
+    @State private var showMacRequests = false
     @State private var now = Date()
     @State private var recurrenceCandidates: [RecurrenceAnalysis.Candidate] = []
     @State private var showDismissedRecurrences = false
@@ -53,8 +54,8 @@ struct TodayView: View {
     var body: some View {
         List {
             Section { ProgressDashboard(store: store, records: profileRecords, showsHeatmap: true) }
-            Section {
-                if let category = expandedPlan {
+            if let category = expandedPlan {
+                Section {
                     let records = category.records(in: plan)
                     VStack(alignment: .leading, spacing: 10) {
                         Text(category.title).font(.headline)
@@ -65,7 +66,7 @@ struct TodayView: View {
                                     Text(record.title)
                                     if PlannerDates.isAllDay(record) { Text("All day").font(.caption).foregroundStyle(.secondary) }
                                     else if let date = PlannerDates.instant(record.start) { Text(date.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary) }
-                                    else if !record.due.isEmpty { Text("Due \(record.due)").font(.caption).foregroundStyle(.secondary) }
+                                    else if !record.due.isEmpty { Text("Due \(PlannerDates.display(record.due))").font(.caption).foregroundStyle(.secondary) }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             }
@@ -75,14 +76,17 @@ struct TodayView: View {
                     .padding(.top, 8)
                 }
             }
-            Section("Completion checks") {
-                ForEach(store.reminderRecords.filter { store.profileIsVisible($0) && (PlannerDates.followUp($0) ?? .distantFuture) <= now }) { r in
-                    VStack(alignment: .leading) {
-                        Text("Did you finish \(r.title)?")
-                        AdaptiveActions {
-                            Button("Yes") { var t = r; t.done = true; _ = store.edit(t) }.buttonStyle(.borderless)
-                            Button("Postpone") { store.postponeID = r.id }.buttonStyle(.borderless)
-                            Button("Delete", role: .destructive) { var t = r; t.deleted = true; _ = store.edit(t) }.buttonStyle(.borderless)
+            let completionChecks = store.reminderRecords.filter { store.profileIsVisible($0) && (PlannerDates.followUp($0) ?? .distantFuture) <= now }
+            if !completionChecks.isEmpty {
+                Section("Completion checks") {
+                    ForEach(completionChecks) { r in
+                        VStack(alignment: .leading) {
+                            Text("Did you finish \(r.title)?")
+                            AdaptiveActions {
+                                Button("Yes") { var t = r; t.done = true; _ = store.edit(t) }.buttonStyle(.borderless)
+                                Button("Postpone") { store.postponeID = r.id }.buttonStyle(.borderless)
+                                Button("Delete", role: .destructive) { var t = r; t.deleted = true; _ = store.edit(t) }.buttonStyle(.borderless)
+                            }
                         }
                     }
                 }
@@ -95,7 +99,7 @@ struct TodayView: View {
                     RecurrenceRow(candidate: candidate, decision: RecurrenceAnalysis.decision(for: candidate, records: store.records))
                 }
                 if !dismissedCandidates.isEmpty {
-                    DisclosureGroup("Dismissed repeating tasks (\(dismissedCandidates.count))", isExpanded: $showDismissedRecurrences) {
+                    DisclosureGroup("Ignored suggestions (\(dismissedCandidates.count))", isExpanded: $showDismissedRecurrences) {
                         ForEach(dismissedCandidates) { candidate in
                             RecurrenceRow(candidate: candidate, decision: "dismissed")
                         }
@@ -132,45 +136,30 @@ struct TodayView: View {
                 Button("Generate with Apple Intelligence", systemImage: "sparkles") { Task { await store.generate(deep: false) } }.disabled(store.generating)
                 #if os(macOS)
                 Button("Deep analysis with MLX", systemImage: "cpu") { Task { await store.generate(deep: true) } }.disabled(store.generating)
-                #else
-                Button("Request analysis on Mac", systemImage: "laptopcomputer") {
-                    store.requestMacAnalysis(regenerating: store.activeOverview)
-                }
                 #endif
-                if store.generating { ProgressView("Generating locally…") }
-                if phoneHome { NavigationLink(value: NativeNavigation.Route.section(.overviews)) { Label("All overviews", image: "layout-dashboard") } }
-            } header: { Text("Saved AI analysis") }
-            if !store.macAnalysisRequests.isEmpty {
-                Section("Mac analysis requests") {
-                    ForEach(store.macAnalysisRequests.prefix(10)) { request in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(request.created).font(.caption).foregroundStyle(.secondary)
-                            if request.done {
-                                if request.body.isEmpty {
-                                    Text("Cancelled")
-                                } else if let result = store.records.first(where: { $0.id == request.body && $0.kind == "overview" }) {
-                                    Button("View result") { details = result }.buttonStyle(.borderless)
-                                } else {
-                                    Text("Result unavailable on this device")
-                                }
-                            } else {
-                                Text(request.source.isEmpty ? "New briefing" : "Regenerate using the Mac’s current workspace")
-                                #if os(macOS)
-                                Button("Run with local MLX") {
-                                    Task { await store.generate(deep: true, request: request) }
-                                }
-                                .disabled(store.generating)
-                                .buttonStyle(.borderless)
-                                #endif
-                                Button("Cancel request", role: .destructive) {
-                                    store.cancelMacAnalysis(request)
-                                }
-                                .buttonStyle(.borderless)
-                            }
+                if let request = store.activeMacRequest {
+                    Button { showMacRequests = true } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label("Mac analysis · " + MacRequestStatus.title(request, store: store), systemImage: "laptopcomputer")
+                            Text(MacRequestStatus.message(request, store: store)).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                } else {
+                    #if !os(macOS)
+                    Button("Request analysis on Mac", systemImage: "laptopcomputer") {
+                        store.requestMacAnalysis(regenerating: store.activeOverview)
+                        showMacRequests = true
+                    }
+                    #endif
+                    if let last = store.macAnalysisRequests.first, MacAnalysisRequest.state(last).status != .completed {
+                        Button { showMacRequests = true } label: {
+                            Label("Last Mac request · " + MacAnalysisRequest.state(last).status.label, systemImage: "laptopcomputer")
                         }
                     }
                 }
-            }
+                if store.generating { ProgressView("Generating locally…") }
+                if phoneHome { NavigationLink(value: NativeNavigation.Route.section(.overviews)) { Label("All overviews", image: "layout-dashboard") } }
+            } header: { Text("Saved AI analysis") }
             Section("Suggested actions") {
                 let isCurrent = store.activeOverview.flatMap { PlannerDates.instant($0.created) }.map { Calendar.current.isDate($0, inSameDayAs: now) } ?? false
                 let suggestions = store.records.filter { isCurrent && $0.kind == "suggestion" && !$0.done && $0.source == store.activeOverview?.id }
@@ -178,7 +167,7 @@ struct TodayView: View {
                 ForEach(suggestions) { r in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(r.title).font(.headline); Text(r.body).font(.subheadline)
-                        if !r.due.isEmpty { Text("Suggested due: \(r.due)").font(.caption) }
+                        if !r.due.isEmpty { Text("Suggested due: \(PlannerDates.display(r.due))").font(.caption) }
                         AdaptiveActions {
                             Button("Add task") { store.acceptSuggestion(r) }.buttonStyle(.borderless)
                             Button("Dismiss") { var v = r; v.done = true; _ = store.edit(v) }.buttonStyle(.borderless)
@@ -191,7 +180,7 @@ struct TodayView: View {
                 ForEach(tasks.prefix(12)) { r in
                     HStack {
                         Button("Complete", systemImage: "circle") { var v = r; v.done = true; _ = store.edit(v) }.labelStyle(.iconOnly).buttonStyle(.plain)
-                        Button { edit(r) } label: { VStack(alignment: .leading) { Text(r.title); if !r.due.isEmpty { Text(r.due).font(.caption).foregroundStyle(.secondary) } } }.buttonStyle(.plain)
+                        Button { edit(r) } label: { VStack(alignment: .leading) { Text(r.title); if !r.due.isEmpty { Text("Due " + PlannerDates.display(r.due)).font(.caption).foregroundStyle(.secondary) } } }.buttonStyle(.plain)
                     }
                 }
                 Button("New task", systemImage: "plus") { edit(Record(kind: "task", title: "")) }
@@ -213,13 +202,27 @@ struct TodayView: View {
                     ForEach(PlanCategory.allCases.filter { $0 != .overdue || !$0.records(in: plan).isEmpty }, id: \.self) { category in
                         Button { if let openPlan { openPlan(category.rawValue) } else { expandedPlan = category } } label: {
                             Label("\(category.title) · \(category.records(in: plan).count)", systemImage: category.symbol)
-                        }
+                        }.accessibilityIdentifier("home-plan-\(category.rawValue)")
                     }
                 } label: {
-                    Label("Your plan today", systemImage: "chevron.down").labelStyle(.titleAndIcon)
-                        .font(.headline)
+                    HStack(spacing: 7) {
+                        ForEach(PlanCategory.allCases.filter { $0 != .overdue || !$0.records(in: plan).isEmpty }, id: \.self) { category in
+                            HStack(spacing: 3) {
+                                Image(systemName: category.symbol)
+                                Text(category.records(in: plan).count, format: .number).monospacedDigit()
+                                if category == .overdue { Text("Overdue").font(.caption2) }
+                            }
+                            .foregroundStyle(category == .overdue ? Color.red : Color.primary)
+                        }
+                        Image(systemName: "chevron.down").font(.caption2)
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .contentShape(Rectangle())
                 }
-                .accessibilityLabel("Your plan today. Show today’s task and calendar counts.")
+                .accessibilityLabel("Your plan today")
+                .accessibilityValue(PlanCategory.allCases.filter { $0 != .overdue || !$0.records(in: plan).isEmpty }.map { "\($0.title): \($0.records(in: plan).count)" }.joined(separator: ", "))
+                .accessibilityHint("Opens labeled plan shortcuts")
+                .accessibilityIdentifier("home-plan-menu")
             }
         }
         .task {
@@ -235,6 +238,10 @@ struct TodayView: View {
             recurrenceCandidates = result
         }
         .sheet(item: $details) { GenerationDetailsView(store: store, overview: $0) }
+        .sheet(isPresented: $showMacRequests) {
+            NavigationStack { MacRequestList(store: store, presented: true) }
+                .modifier(ThemeTint())
+        }
     }
 }
 
@@ -253,10 +260,126 @@ struct DailyPlanDetail: View {
                         Text(record.title).foregroundStyle(.primary)
                         if PlannerDates.isAllDay(record) { Text("All day").font(.caption).foregroundStyle(.secondary) }
                         else if let date = PlannerDates.instant(record.start) { Text(date.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary) }
-                        else if !record.due.isEmpty { Text("Due \(record.due)").font(.caption).foregroundStyle(.secondary) }
+                        else if !record.due.isEmpty { Text("Due \(PlannerDates.display(record.due))").font(.caption).foregroundStyle(.secondary) }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.buttonStyle(.plain)
             }
         }.navigationTitle(category.title)
+    }
+}
+
+
+// Request state is server-owned; connectivity and local outbox are distinct from the job lifecycle.
+@MainActor enum MacRequestStatus {
+    static func title(_ request: Record, store: AppStore) -> String {
+        if store.state.pending.contains(where: { $0.record.id == request.id }) { return "Waiting to sync" }
+        let job = MacAnalysisRequest.state(request)
+        if job.status == .queued && store.connected && store.macStatusError == nil && store.macStatusChecked != nil && !store.macWorkerAvailable { return "Waiting for Mac" }
+        return job.status.label
+    }
+    static func message(_ request: Record, store: AppStore) -> String {
+        if store.state.pending.contains(where: { $0.record.id == request.id }) { return "Saved on this device. Connect to the DayOS server to send it." }
+        let job = MacAnalysisRequest.state(request)
+        switch job.status {
+        case .queued: return store.macConnectionDescription
+        case .processing: return store.connected ? "Mac is generating with local MLX. Results appear after server confirmation." : "Last known state: processing. Reconnect to check the result."
+        case .completed: return "The saved overview is ready."
+        case .cancelled: return job.error ?? "This request was cancelled."
+        case .failed: return job.error ?? "Generation failed. Check MLX on the Mac and retry."
+        case .timedOut: return job.error ?? "The request expired. Retry when your Mac is ready."
+        }
+    }
+    static func date(_ value: String) -> String { PlannerDates.instant(value)?.formatted(date: .abbreviated, time: .shortened) ?? "Unknown" }
+}
+
+struct MacRequestList: View {
+    let store: AppStore
+    var presented = false
+    @Environment(\.dismiss) private var dismiss
+    @State private var result: Record?
+    @State private var cancellation: Record?
+    @State private var approval: Record?
+    var body: some View {
+        List {
+            Section("Connection") {
+                Label(store.macConnectionDescription, systemImage: "laptopcomputer")
+                Button("Check connection", systemImage: "arrow.clockwise") { Task { await store.sync(); await store.refreshMacStatus() } }
+                #if os(macOS)
+                Toggle("Allow remote analysis requests", isOn: Binding(get: { store.macRemoteEnabled }, set: { store.setMacRemoteEnabled($0) }))
+                Text("Each request must be approved here. MLX must be running on this Mac at 127.0.0.1:8080.").font(.caption).foregroundStyle(.secondary)
+                #endif
+                DisclosureGroup("Connection diagnostics") {
+                    LabeledContent("Server", value: store.connected ? "Connected" : "Unavailable")
+                    LabeledContent("Last check", value: store.macStatusChecked?.formatted(date: .abbreviated, time: .shortened) ?? "Not checked")
+                    LabeledContent("Mac workers", value: String(store.macWorkers.count))
+                    ForEach(store.macWorkers) { worker in
+                        LabeledContent(worker.capability == "ready" ? (worker.busy ? "Busy" : "MLX ready") : worker.capability == "disabled" ? "Disabled" : "MLX unavailable", value: MacRequestStatus.date(worker.seen))
+                    }
+                }
+                if let error = store.macActionError { Text(error).foregroundStyle(.red).font(.caption).textSelection(.enabled) }
+            }
+            Section("Active requests") {
+                let active = store.macAnalysisRequests.filter { MacAnalysisRequest.state($0).status.active }
+                if active.isEmpty {
+                    Text("No active Mac requests.").foregroundStyle(.secondary)
+                    Button("Request analysis on Mac") { store.requestMacAnalysis(regenerating: store.activeOverview) }
+                        .disabled(store.endpoint.isEmpty || store.state.recoveryRequired == true)
+                }
+                ForEach(active) { request in requestRow(request) }
+            }
+            Section("Request history") {
+                let finished = store.macAnalysisRequests.filter { !MacAnalysisRequest.state($0).status.active }
+                if finished.isEmpty { Text("No previous requests.").foregroundStyle(.secondary) }
+                ForEach(finished) { request in requestRow(request) }
+            }
+        }
+        .navigationTitle("Mac Analysis")
+        .toolbar { if presented { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } } }
+        .refreshable { await store.sync(); await store.refreshMacStatus() }
+        .task { await store.sync(); await store.refreshMacStatus() }
+        .sheet(item: $result) { GenerationDetailsView(store: store, overview: $0) }
+        .alert("Cancel analysis?", isPresented: Binding(get: { cancellation != nil }, set: { if !$0 { cancellation = nil } })) {
+            Button("Cancel request", role: .destructive) { if let request = cancellation { Task { await store.changeMacRequest(request, retry: false) } }; cancellation = nil }
+            Button("Keep request", role: .cancel) { cancellation = nil }
+        } message: { Text("Late results from this attempt will not be saved.") }
+        .alert("Run local MLX analysis?", isPresented: Binding(get: { approval != nil }, set: { if !$0 { approval = nil } })) {
+            Button("Run analysis") { if let request = approval { Task { await store.generate(deep: true, request: request) } }; approval = nil }
+            Button("Not now", role: .cancel) { approval = nil }
+        } message: { Text("Uses the Mac’s current DayOS workspace. No tasks or calendar events are changed automatically.") }
+    }
+    private func requestRow(_ request: Record) -> some View {
+        let job = MacAnalysisRequest.state(request)
+        let pending = store.state.pending.contains { $0.record.id == request.id }
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(MacRequestStatus.title(request, store: store)).font(.headline)
+            Text(MacRequestStatus.message(request, store: store)).font(.subheadline).foregroundStyle(.secondary)
+            LabeledContent("Requested", value: MacRequestStatus.date(request.created)).font(.caption)
+            if let date = PlannerDates.instant(request.created), job.status.active {
+                Text(date, style: .relative).font(.caption).foregroundStyle(.secondary)
+            }
+            LabeledContent("Updated", value: MacRequestStatus.date(job.updated)).font(.caption)
+            if job.status == .processing {
+                if let deadline = job.deadline { LabeledContent("Deadline", value: MacRequestStatus.date(deadline)).font(.caption) }
+                ProgressView()
+            }
+            if job.status.active {
+                #if os(macOS)
+                if job.status == .queued {
+                    Button("Run with local MLX") { approval = request }
+                        .disabled(store.generating || pending || !store.connected || !store.macRemoteEnabled || !store.macWorkerAvailable).buttonStyle(.borderless)
+                }
+                #endif
+                Button("Cancel request", role: .destructive) { cancellation = request }
+                    .disabled(pending || !store.connected || store.macActionBusy).buttonStyle(.borderless)
+                if pending { Text("Cancellation is available after the request syncs.").font(.caption).foregroundStyle(.secondary) }
+            } else if job.status == .completed {
+                if let overview = store.records.first(where: { $0.id == job.result && $0.kind == "overview" }) {
+                    Button("View result") { result = overview }.buttonStyle(.borderless)
+                } else { Text("Result not available on this device. Refresh sync.").font(.caption).foregroundStyle(.secondary) }
+            } else {
+                Button("Retry request") { Task { await store.changeMacRequest(request, retry: true) } }
+                    .disabled(!store.connected || store.macActionBusy).buttonStyle(.borderless)
+            }
+        }.padding(.vertical, 4)
     }
 }

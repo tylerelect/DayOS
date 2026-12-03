@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-appearance="dark">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -13,7 +13,9 @@
     <header>
       <strong>DayOS</strong>
       <div class="header-actions">
+        <button id="appearance-toggle" type="button" class="header-control">Light mode</button>
         <span id="status" role="status">Not connected</span>
+        <button id="refresh-sync" type="button" class="header-control" hidden>Refresh</button>
         <button id="logout" type="button" hidden>
           <svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" >
             <path d="m16 17 5-5-5-5" />
@@ -47,7 +49,7 @@
               <path d="M20 12h2" />
               <path d="m6.34 17.66-1.41 1.41" />
               <path d="m19.07 4.93-1.41 1.41" />
-            </svg>Today</button>
+            </svg>Home</button>
           <button type="button" data-kind="task">
             <svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" >
               <path d="M13 5h8" />
@@ -126,7 +128,7 @@
             </svg>Recently Deleted</button>
         </nav>
         <div id="workspace-content">
-          <h1 id="heading">Today</h1>
+          <div class="page-heading"><h1 id="heading">Home</h1><div id="home-plan" hidden></div></div>
           <p id="date">
           </p>
           <div id="summary">

@@ -11,7 +11,7 @@ public struct ReminderProjection: Codable, Equatable, Sendable {
     public var date: Date? { minute.map { Date(timeIntervalSince1970: Double($0) * 60) } }
     public init(_ record: Record) {
         var task = record; task.done = false
-        self.init(done: record.done, date: record.kind == "event" ? PlannerDates.instant(record.start) : PlannerDates.followUp(task))
+        self.init(done: record.done, date: record.kind == "event" ? PlannerDates.calendarInstant(record.start) : PlannerDates.followUp(task))
     }
 }
 
@@ -61,7 +61,13 @@ public struct ReminderLink: Equatable, Sendable {
             if let start = PlannerDates.instant(record.start), let oldEnd, oldEnd > start { duration = oldEnd.timeIntervalSince(start) }
             else { duration = Double(max(1, record.estimatedMinutes ?? 60)) * 60 }
             if record.kind == "event" {
-                r.start = end.ISO8601Format(); r.end = end.addingTimeInterval(duration).ISO8601Format()
+                if PlannerDates.isAllDay(record), let oldStart = PlannerDates.calendarInstant(record.start), let oldEnd = PlannerDates.calendarInstant(record.end) {
+                    let calendar = Calendar.current
+                    let days = max(1, calendar.dateComponents([.day], from: oldStart, to: oldEnd).day ?? 1)
+                    r.start = PlannerDates.dayKey(end)
+                    r.end = PlannerDates.dayKey(calendar.date(byAdding: .day, value: days, to: end) ?? end.addingTimeInterval(86400))
+                    r.allDay = true
+                } else { r.start = end.ISO8601Format(); r.end = end.addingTimeInterval(duration).ISO8601Format() }
             } else {
                 r.start = end.addingTimeInterval(-duration).ISO8601Format(); r.end = end.ISO8601Format()
             }

@@ -12,6 +12,11 @@ public enum PlannerDates {
         if value.count == 10, let date = try? Date(value, strategy: Date.ISO8601FormatStyle(timeZone: calendar.timeZone).year().month().day().dateSeparator(.dash)), dayKey(date, calendar: calendar) == value { return date }
         return instant(value)
     }
+    public static func display(_ value: String, dateOnly: Bool = false) -> String {
+        guard !value.isEmpty else { return "Not set" }
+        guard let date = calendarInstant(value) else { return "Invalid date" }
+        return date.formatted(date: .abbreviated, time: dateOnly || value.count == 10 ? .omitted : .shortened)
+    }
     public static func isAllDay(_ r: Record, calendar: Calendar = .current) -> Bool {
         guard r.kind == "event" else { return false }
         if let flag = r.allDay { return flag }

@@ -50,11 +50,11 @@ struct SettingsView: View {
                     }.badge(store.unresolved.count)
                     NavigationLink(value: NativeNavigation.Route.section(.recovery)) {
                         Label("Recovery", image: "rotate-ccw")
-                    }.badge(store.state.recoveryRequired == true ? 1 : 0)
+                    }.badge(store.recoveryBadgeCount)
                     NavigationLink(value: NativeNavigation.Route.section(.trash)) { Label("Recently Deleted", image: "trash") }
                 } else {
                     NavigationLink { ConflictView(store: store).navigationTitle("Conflicts") } label: { Label("Conflicts", image: "git-merge") }.badge(store.unresolved.count)
-                    NavigationLink { RecoveryView(store: store).navigationTitle("Recovery") } label: { Label("Recovery", image: "rotate-ccw") }.badge(store.state.recoveryRequired == true ? 1 : 0)
+                    NavigationLink { RecoveryView(store: store).navigationTitle("Recovery") } label: { Label("Recovery", image: "rotate-ccw") }.badge(store.recoveryBadgeCount)
                     NavigationLink { RecentlyDeletedView(store: store).navigationTitle("Recently Deleted") } label: { Label("Recently Deleted", image: "trash") }
                 }
             }
@@ -78,19 +78,22 @@ struct SettingsView: View {
                 }
                 link(.notifications, icon: "cog")
                 link(.intelligence, icon: "layout-dashboard")
+                link(.macAnalysis, icon: "layout-dashboard")
             }
         }
         .navigationTitle("Settings")
-        .navigationDestination(for: Page.self) { page in detail(page).modifier(SyncToolbar(store: store)) }
+        .navigationDestination(for: Page.self) { page in detail(page) }
         .toolbar {
             if !embedded { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
     }
 
     // Keep import state on the hub so asynchronous work survives page navigation.
-    private func detail(_ page: Page) -> some View {
+    @ViewBuilder private func detail(_ page: Page) -> some View {
+        if page == .macAnalysis { MacRequestList(store: store) } else {
         Form {
             switch page {
+            case .macAnalysis: EmptyView()
             case .theme: ThemeSettings()
             case .pairing:
                 Section {
@@ -122,7 +125,7 @@ struct SettingsView: View {
                     Text("TickTick: " + store.tickStatusText).font(.caption)
                     Button("Check TickTick status") { Task { await store.refreshTickStatus() } }
                     Button("Import TickTick now") { Task { await store.refreshTickNow() } }
-                    Text("Pair DayOS with your server first. TickTick uses a server-side OAuth token. Move Inbox tasks to a regular list if they are not visible.").font(.caption)
+                    Text("Pair DayOS with your server first. TickTick uses a server-side personal API token or OAuth token. Move Inbox tasks to a regular list if they are not visible.").font(.caption)
                 }
             case .reminders:
                 Section {
@@ -196,6 +199,7 @@ struct SettingsView: View {
                 return try await capture(data)
             } }
         }
+    }
     }
     @MainActor private func run(_ operation: () async throws -> String) async {
         guard !working else { return }; working = true; defer { working = false }

@@ -1,0 +1,15 @@
+appId: local.dayos.ios
+---
+- launchApp
+- tapOn:
+    text: Home
+    optional: true
+- tapOn:
+    id: home-plan-menu
+- assertVisible: "Due today.*"
+- assertVisible: "Scheduled work.*"
+- assertVisible: "Remaining calendar.*"
+- tapOn:
+    id: home-plan-dueToday
+- assertVisible: "Due today"
+- takeScreenshot: home-due-today

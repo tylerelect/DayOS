@@ -118,6 +118,18 @@ enum PlanningEngine {
         return PlanResult(summary: result.summary, actions: result.suggestions.map { .init(title: $0.title, reason: $0.reason, due: $0.due, sourceID: $0.sourceID, evidence: $0.evidence) }, model: "Apple Intelligence · on device")
     }
     #if os(macOS)
+    static func mlxAvailable() async -> Bool {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 3; config.timeoutIntervalForResource = 5
+        config.httpShouldSetCookies = false
+        config.connectionProxyDictionary = ["HTTPEnable": 0, "HTTPSEnable": 0, "SOCKSEnable": 0]
+        let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        do {
+            let (_, response) = try await session.bytes(from: URL(string: "http://127.0.0.1:8080/v1/models")!)
+            return (response as? HTTPURLResponse)?.statusCode == 200
+        } catch { return false }
+    }
     static func mlx(_ prompt: String) async throws -> PlanResult {
         guard let endpoint = URL(string: "http://127.0.0.1:8080/v1/chat/completions") else { throw AppError(message: "Invalid local MLX URL") }
         let body: [String: Any] = ["messages": [["role": "system", "content": instructions + " Return JSON only: {\"summary\":\"...\",\"suggestions\":[{\"title\":\"...\",\"reason\":\"...\",\"due\":\"YYYY-MM-DD or empty\",\"sourceID\":\"exact source ID\",\"evidence\":\"verbatim quote\"}]}"], ["role": "user", "content": prompt]], "max_tokens": 1600, "temperature": 0.2, "stream": false]

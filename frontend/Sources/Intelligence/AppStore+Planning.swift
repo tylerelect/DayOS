@@ -12,22 +12,29 @@ extension AppStore {
         }
     }
 
+    var activeMacRequest: Record? { macAnalysisRequests.first { MacAnalysisRequest.state($0).status.active } }
+
     func requestMacAnalysis(regenerating overview: Record?) {
-        guard !macAnalysisRequests.contains(where: { !$0.done && $0.source == (overview?.id ?? "") }) else {
-            notice = "There is already a pending Mac analysis request."
-            return
-        }
-        if edit(MacAnalysisRequest.make(regenerating: overview?.id)) {
-            notice = "Request queued. Open DayOS on your Mac to review and run it."
-        }
+        guard activeMacRequest == nil, state.recoveryRequired != true else { return }
+        guard !endpoint.isEmpty else { macActionError = "Pair DayOS with your server first."; return }
+        macActionError = nil
+        _ = edit(MacAnalysisRequest.make(regenerating: overview?.id))
     }
 
-    func cancelMacAnalysis(_ request: Record) {
-        guard let current = macAnalysisRequests.first(where: { $0.id == request.id }), current == request,
-              !current.done else { return }
-        var cancelled = current
-        cancelled.done = true
-        _ = edit(cancelled)
+    func changeMacRequest(_ request: Record, retry: Bool) async {
+        guard !macActionBusy else { return }
+        macActionBusy = true; defer { macActionBusy = false }
+        macActionError = nil
+        let command = MacCommand(action: retry ? "retry" : "cancel", id: request.id,
+                                 attempt: retry ? MacAnalysisRequest.make(regenerating: nil).id : nil)
+        do {
+            await sync()
+            _ = try await sendMacCommand(command)
+            await sync()
+        } catch {
+            macActionError = "Could not \(retry ? "retry" : "cancel") the request: \(error.localizedDescription). Check the connection and refresh."
+            await sync()
+        }
     }
 
     func provenance(for overview: Record) -> GenerationProvenance? {
@@ -45,10 +52,17 @@ extension AppStore {
         if !syncing { await sync() }
         let workspace = workspaceVersion
         guard state.recoveryRequired != true else { return }
-        let initialRequest = request.flatMap { candidate in macAnalysisRequests.first { $0.id == candidate.id && !$0.done } }
-        if request != nil && initialRequest == nil { return }
+        var initialRequest: Record?
+        if let request {
+            do { initialRequest = try await claimMacRequest(request) }
+            catch { macActionError = "Could not start analysis: \(error.localizedDescription). Refresh the request and try again."; await sync(); return }
+        }
         let selected = focused.flatMap { candidate in records.first { $0.id == candidate.id } }
-        if focused != nil && selected == nil { notice = "The source is no longer available."; return }
+        if focused != nil && selected == nil {
+            if let initialRequest { try? await finishMacRequest(initialRequest, error: "The source is no longer available.") }
+            else { notice = "The source is no longer available." }
+            return
+        }
         let snapshot = records
         let input = PlanningEngine.context(records: snapshot, deep: deep, focused: selected)
         let prompt = input.text
@@ -63,9 +77,6 @@ extension AppStore {
             try Task.checkCancellation()
             guard workspace == workspaceVersion, state.recoveryRequired != true else {
                 throw AppError(message: "The workspace changed while generating. Review recovery and try again.")
-            }
-            if let initialRequest, !macAnalysisRequests.contains(initialRequest) {
-                throw AppError(message: "This Mac request changed while generating.")
             }
             let rawSummary = result.summary.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !rawSummary.isEmpty else { throw AppError(message: "The model returned an empty overview.") }
@@ -100,13 +111,20 @@ extension AppStore {
                 let reason = String(action.reason.prefix(3000)) + "\n\nSource: " + source.title + "\nEvidence: “" + String(action.evidence.prefix(500)) + "”"
                 additions.append(Record(kind: "suggestion", title: title, body: reason, due: date, source: overview.id, model: overview.model))
             }
-            if var completed = initialRequest {
-                completed.done = true
-                completed.body = overview.id
-                additions.append(completed)
-            }
-            try saveGeneration(additions, overview: overview)
-        } catch is CancellationError { } catch { notice = "Generation failed: \(error.localizedDescription). Existing overviews were preserved." }
+            if let initialRequest {
+                for i in additions.indices { additions[i].fitImportedTextToWireLimits() }
+                try await finishMacRequest(initialRequest, additions: additions)
+            } else { try saveGeneration(additions, overview: overview) }
+        } catch {
+            if let initialRequest {
+                let message = error is CancellationError ? "Generation interrupted." : String(error.localizedDescription.prefix(450))
+                if workspace == workspaceVersion && state.recoveryRequired != true {
+                    do { try await finishMacRequest(initialRequest, error: message) }
+                    catch { macActionError = "Could not confirm the analysis outcome. Refresh request status; an unfinished attempt expires automatically." }
+                }
+                await sync()
+            } else if !(error is CancellationError) { notice = "Generation failed: \(error.localizedDescription). Existing overviews were preserved." }
+        }
     }
     func acceptSuggestion(_ suggestion: Record) {
         let id = "task-" + suggestion.id

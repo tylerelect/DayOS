@@ -50,3 +50,6 @@ Three review stages were rerun after the network/input hardening changes: Go tes
 ## Current deployment evidence (2026-12-02)
 
 The operator reported successful Go 1.27.4 deployment, Go tests, two clean vulnerability scans, TLS and HTTPS health, and confirmed the compiled binary version. Exact deployed commit not supplied. See [STATUS.md](../STATUS.md) for remaining work and [DEPLOYMENT.md](../DEPLOYMENT.md) for repeatable verification. Historical test records above are not fresh tests of the documentation-only archive.
+
+
+For native UI changes follow [MAESTRO_TESTING.md](../MAESTRO_TESTING.md), including real simulator build/install, focused local Maestro flows and synthetic fixtures. No production data. User-requested test skips take precedence.

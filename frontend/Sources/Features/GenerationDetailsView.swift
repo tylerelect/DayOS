@@ -22,7 +22,7 @@ struct GenerationDetailsView: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(suggestion.title).font(.headline)
                                 Text(suggestion.body).textSelection(.enabled)
-                                if !suggestion.due.isEmpty { Text("Suggested due: \(suggestion.due)").font(.caption) }
+                                if !suggestion.due.isEmpty { Text("Suggested due: \(PlannerDates.display(suggestion.due))").font(.caption) }
                                 AdaptiveActions {
                                     Button("Add task") { store.acceptSuggestion(suggestion) }.buttonStyle(.borderless)
                                     Button("Dismiss") { var r = suggestion; r.done = true; _ = store.edit(r) }.buttonStyle(.borderless)
