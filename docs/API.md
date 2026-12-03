@@ -1,6 +1,6 @@
 # DayOS API and storage contract (restore-safe sync)
 
-Canonical implementation: `backend/main.go`, `backend/db.go`, `frontend/Core/Sources/DayCore/Record.swift`, `SyncState.swift`, `frontend/Sources/Data/APIClient.swift`, and `backend/web/app.js`. All clients share the same JSON contract. There is no public MCP server or API version prefix yet.
+Canonical implementation: `backend/main.go`, `backend/sync.go`, `backend/db.go`, `frontend/Core/Sources/DayCore/Record.swift`, `SyncState.swift`, `frontend/Sources/Data/APIClient.swift`, and `backend/web/app.js`. All clients share the same JSON contract. There is no public MCP server or API version prefix yet.
 
 ## Transport
 
@@ -53,4 +53,4 @@ The API serves the latest records and conflicts, with no historical record feed.
 
 ## Storage
 
-`/var/lib/dayos/dayos.db` contains tables `records`, `conflicts`, `receipts`, `sequence`, `sync_history`, and `tick_shadow`, and `tick_publish`. Schema creation happens in `openDB`. Server sequence numbers power `changes`. SQLite operations use parameter binding; WAL and FULL synchronous commits protect acknowledged writes. Preserve this protocol when introducing migrations; don't drop or reinitialize existing user data. Device cache is private SwiftData with no CloudKit; web state is online-only memory. See [architecture](ARCHITECTURE.md) for client functions and [operations](OPERATIONS.md) for safe restore.
+`/var/lib/dayos/dayos.db` contains tables `records`, `conflicts`, `receipts`, `sequence`, `sync_history`, and `tick_shadow`, and `tick_publish`. Schema creation happens in `openDB`. Server sequence numbers power `changes`. SQLite operations use parameter binding; WAL and FULL synchronous commits protect acknowledged writes. Preserve this protocol when introducing migrations; don't drop or reinitialize existing user data. Device cache is private SwiftData with no CloudKit; the browser holds its replica in memory and can persist queued edits and recovery evidence for a remembered HTTPS session. See [architecture](ARCHITECTURE.md) for client functions and [operations](OPERATIONS.md) for safe restore.

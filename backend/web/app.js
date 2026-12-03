@@ -34,6 +34,8 @@ function pencilIcon() {
     return svg;
 }
 let retryAfter = 0, lastRenderDay = '', lastPlanSignature = '';
+// A failed paged pull can advance the cursor before rendering its changes.
+let lastRenderedCursor = -1;
 let history = null, recoveryRequired = false, recovery = [];
 // Appearance preferences are browser-local, independent of login and the edit journal.
 const BUTTON_THEME_KEY = 'dayos.buttonTheme';
@@ -137,7 +139,15 @@ async function openJournal(value) {
 }
 function queued(id) { return outbox.some(m => m.record.id === id); }
 function queueLabel() { return outbox.length ? ' · ' + outbox.length + ' pending ' + (journalKey ? '(saved on this browser)' : '(this tab only)') : ''; }
-function syncStatus(message) { $('status').textContent = message + queueLabel(); $('retry').hidden = !outbox.length; }
+function syncStatus(message) {
+    const status = $('status'), label = message + queueLabel();
+    // Keep an unchanged heartbeat from replacing the live region's text node.
+    if (status.textContent !== label)
+        status.textContent = label;
+    const retry = $('retry'), hideRetry = outbox.length === 0;
+    if (retry.hidden !== hideRetry)
+        retry.hidden = hideRetry;
+}
 function visibleRecords() { const result = new Map(records); for (const m of outbox)
     result.set(m.record.id, m.record); return [...result.values()]; }
 
@@ -190,8 +200,8 @@ async function sync() {
     busy = true;
     try {
         let p;
-        const previous = cursor, previousHistory = history;
         do {
+            const previousHistory = history;
             p = await api('changes?after=' + cursor);
             history = p.history;
             for (const c of p.changes) {
@@ -201,16 +211,16 @@ async function sync() {
                     applyConflict(c.conflict);
             }
             cursor = p.cursor;
+            // A later page can fail. Keep the checkpoint for every page already applied.
+            if ((previousHistory !== history || journalError) && !persistJournal())
+                return;
         } while (p.more);
-        if ((previousHistory !== history || journalError) && !persistJournal())
-            return;
         syncStatus('Synced');
-        if (previous !== cursor || !$('items').children.length || lastRenderDay !== dayKey(new Date()))
+        if (lastRenderedCursor !== cursor || !$('items').children.length || lastRenderDay !== dayKey(new Date()))
             render();
-        if (kind === 'today' && !document.querySelector('dialog[open]')) {
-            const all = visibleRecords().filter(r => !r.deleted), now = new Date();
-            const p = livePlan(all.filter(r => r.kind === 'task' && !r.done), all.filter(r => r.kind === 'event' && onDay(r, now)), now);
-            if (planSignature(p) !== lastPlanSignature)
+        else if (kind === 'today' && !document.querySelector('dialog[open]')) {
+            const now = new Date(), { tasks, events } = todayRecords(visibleRecords(), now);
+            if (planSignature(dailyPlan(tasks, events, now)) !== lastPlanSignature)
                 render();
         }
         refreshPrompts();
@@ -536,6 +546,7 @@ function activeOverview(all) {
 }
 // Render from the server snapshot plus optimistic pending edits. Network polling does not recreate the DOM unless a revision or relevant date changes.
 function render() {
+    lastRenderedCursor = cursor;
     lastRenderDay = dayKey(new Date());
     const visible = visibleRecords(), all = visible.filter(r => !r.deleted), items = $('items');
     items.replaceChildren();
@@ -630,8 +641,8 @@ function render() {
         return;
     }
     if (kind === 'today') {
-        const tasks = all.filter(r => r.kind === 'task' && !r.done).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
-        const events = all.filter(r => r.kind === 'event' && onDay(r, new Date())).sort((a, b) => a.start.localeCompare(b.start));
+        const now = new Date();
+        const { tasks, events } = todayRecords(all, now);
         for (const [n, t] of [[tasks.length, 'open tasks'], [all.filter(r => r.kind === 'project').length, 'projects'], [events.length, 'events today']])
             $('summary').append(el('span', n + ' ' + t));
         const dashboard = el('div');
@@ -644,7 +655,7 @@ function render() {
         renderRecurrenceEntry(all, activity, candidates);
         renderDetected(all, activity, candidates);
         const active = activeOverview(all);
-        renderDailyPlan(all, tasks, events, planning);
+        renderDailyPlan(active, dailyPlan(tasks, events, now), now, planning);
         const suggestions = all.filter(r => r.kind === 'suggestion' && !r.done && r.source === active?.id && dayKey(validDate(active?.created) || new Date(0)) === dayKey(new Date()));
         if (suggestions.length) {
             planning.append(el('h2', 'Saved suggestions · review evidence'));
@@ -696,10 +707,25 @@ function timeLabel(r) { if (isAllDay(r))
     return 'All day'; const a = validDate(r.start), b = validDate(r.end), fmt = d => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); return a ? fmt(a) + (b && b > a ? ' – ' + fmt(b) : '') : (r.due ? 'Due ' + r.due : 'Unscheduled'); }
 function isImportedEvent(r) { return r.kind === 'event' && r.source.startsWith('Calendar:'); }
 function planSignature(p) { return JSON.stringify(Object.values(p).map(rows => rows.map(r => r.id + ':' + r.revision).sort())); }
-// The live daily plan is deterministic and independent of saved AI snapshots.
-function livePlan(tasks, events, now = new Date()) {
-    const today = dayKey(now), overdue = tasks.filter(r => r.due && r.due < today), due = tasks.filter(r => r.due === today), scheduled = tasks.filter(r => onDay(r, now) && validDate(r.start)), upcoming = events.filter(r => isAllDay(r) || (validDate(r.end) || validDate(r.start)) >= now);
-    return { overdue, due, scheduled, upcoming };
+function todayRecords(records, now) {
+    const tasks = records.filter(r => r.kind === 'task' && !r.deleted && !r.done)
+        .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') ||
+            a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+    const events = records.filter(r => r.kind === 'event' && !r.deleted && onDay(r, now))
+        .sort((a, b) => a.start.localeCompare(b.start) || a.title.localeCompare(b.title));
+    return { tasks, events };
+}
+
+// Match the native DailyPlan priority: scheduled tasks with a current or overdue
+// deadline already appear in a deadline group.
+function dailyPlan(tasks, events, now) {
+    const today = dayKey(now);
+    return {
+        overdue: tasks.filter(r => r.due && r.due < today),
+        due: tasks.filter(r => r.due === today),
+        scheduled: tasks.filter(r => (!r.due || r.due > today) && validDate(r.start) && onDay(r, now)),
+        upcoming: events.filter(r => isAllDay(r) || (validDate(r.end) || validDate(r.start)) >= now)
+    };
 }
 // Saved model output is untrusted plain text. Suggestions remain advisory until individually approved.
 function viewOverview(r) { const dialog = $('task-dialog'); dialog.replaceChildren(); dialog.append(el('h2', r.title), el('small', new Date(r.created).toLocaleString() + ' · ' + r.model), el('p', 'Saved analysis, not a live schedule. Verify recommendations before acting.')); const body = el('div'); body.className = 'overview-text'; body.textContent = r.body; dialog.append(body); const details = generationDetails(r); if (details)
@@ -720,12 +746,12 @@ function viewOverview(r) { const dialog = $('task-dialog'); dialog.replaceChildr
         dialog.append(a);
     }
 } dialog.append(action('Close', () => dialog.close())); dialog.showModal(); }
-function renderDailyPlan(all, tasks, events, planning) {
-    const now = new Date(), p = livePlan(tasks, events, now), panel = el('article');
+function renderDailyPlan(active, p, now, planning) {
+    const panel = el('article');
     lastPlanSignature = planSignature(p);
     panel.className = 'daily-plan';
     panel.append(el('h2', 'Your plan today'), el('small', now.toLocaleDateString(undefined, { dateStyle: 'full' })));
-    const groups = [['Overdue', p.overdue], ['Due today', p.due.filter(r => !p.overdue.includes(r))], ['Scheduled work', p.scheduled.filter(r => !p.due.includes(r) && !p.overdue.includes(r))], ['Remaining calendar', p.upcoming]];
+    const groups = [['Overdue', p.overdue], ['Due today', p.due], ['Scheduled work', p.scheduled], ['Remaining calendar', p.upcoming]];
     for (const [label, rows] of groups) {
         const section = el('section');
         section.append(el('h3', label + ' · ' + rows.length));
@@ -742,7 +768,6 @@ function renderDailyPlan(all, tasks, events, planning) {
         panel.append(section);
     }
     planning.append(panel);
-    const active = activeOverview(all);
     planning.append(el('h2', 'Saved AI analysis'));
     if (active) {
         const a = el('article');

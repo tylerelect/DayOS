@@ -1,0 +1,352 @@
+package main
+
+import (
+	"crypto/sha256"
+
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Record struct {
+	ID               string `json:"id"`
+	Kind             string `json:"kind"`
+	Title            string `json:"title"`
+	Body             string `json:"body"`
+	Project          string `json:"project"`
+	Due              string `json:"due"`
+	Start            string `json:"start"`
+	End              string `json:"end"`
+	Done             bool   `json:"done"`
+	CompletedAt      string `json:"completedAt,omitempty"`
+	Parent           string `json:"parent,omitempty"`
+	EstimatedMinutes int    `json:"estimatedMinutes,omitempty"`
+	AllDay           *bool  `json:"allDay,omitempty"`
+	CalendarOverride bool   `json:"calendarOverride,omitempty"`
+	Deleted          bool   `json:"deleted"`
+	Source           string `json:"source"`
+	Model            string `json:"model"`
+	Created          string `json:"created"`
+	Revision         int64  `json:"revision"`
+}
+type Mutation struct {
+	ID     string `json:"id"`
+	Base   int64  `json:"base"`
+	Record Record `json:"record"`
+}
+type Conflict struct {
+	ID       string `json:"id"`
+	Local    Record `json:"local"`
+	Server   Record `json:"server"`
+	Resolved bool   `json:"resolved"`
+}
+type Result struct {
+	History  string    `json:"history,omitempty"`
+	Record   *Record   `json:"record,omitempty"`
+	Conflict *Conflict `json:"conflict,omitempty"`
+}
+type Change struct {
+	Record   *Record   `json:"record,omitempty"`
+	Conflict *Conflict `json:"conflict,omitempty"`
+}
+type Page struct {
+	History string   `json:"history"`
+	Cursor  int64    `json:"cursor"`
+	Changes []Change `json:"changes"`
+	More    bool     `json:"more"`
+	Reset   bool     `json:"reset,omitempty"`
+}
+type service struct {
+	mu     sync.Mutex
+	db     *database
+	tokens []string
+	tick   *tickConnector
+}
+
+var idPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
+
+func validRecord(r Record) bool {
+	if (r.AllDay != nil || r.CalendarOverride) && r.Kind != "event" {
+		return false
+	}
+	if r.AllDay != nil && *r.AllDay {
+		a, ae := time.Parse("2006-01-02", r.Start)
+		b, be := time.Parse("2006-01-02", r.End)
+		if ae != nil || be != nil || !b.After(a) {
+			return false
+		}
+	}
+	switch r.Kind {
+	case "task", "subject", "project", "event", "source", "overview", "setting", "suggestion":
+	default:
+		return false
+	}
+	return idPattern.MatchString(r.ID) && len(r.Title) <= 1000 && len(r.Body) <= 200000 && len(r.Project) <= 256 && len(r.Source) <= 1000 && len(r.Model) <= 256 && len(r.Due) <= 100 && len(r.Start) <= 100 && len(r.End) <= 100 && len(r.Created) <= 100 && len(r.CompletedAt) <= 100 && (r.Parent == "" || idPattern.MatchString(r.Parent)) && r.EstimatedMinutes >= 0 && r.EstimatedMinutes <= 525600
+}
+func encode(v any) string {
+	b, e := json.Marshal(v)
+	if e != nil {
+		panic(e)
+	}
+	return string(b)
+}
+func decode[T any](v string) (T, error) { var t T; e := json.Unmarshal([]byte(v), &t); return t, e }
+func (s *service) next() (int64, error) {
+	r, e := s.db.query("UPDATE sequence SET n=n+1 RETURNING n")
+	if e != nil {
+		return 0, e
+	}
+	n, e := strconv.ParseInt(r[0][0], 10, 64)
+	if e != nil {
+		return 0, e
+	}
+	_, e = s.db.query("INSERT INTO sync_history(seq, token) VALUES(?, lower(hex(randomblob(16))))", r[0][0])
+	return n, e
+}
+
+var errHistoryMismatch = errors.New("workspace history changed")
+
+func (s *service) checkHistory(history string) error {
+	if history == "" {
+		return nil // Bootstrap reads and internal callers already operating on this database.
+	}
+	seq, token, ok := strings.Cut(history, ":")
+	n, err := strconv.ParseInt(seq, 10, 64)
+	if !ok || err != nil || n < 0 || len(token) != 32 {
+		return errHistoryMismatch
+	}
+	rows, err := s.db.query("SELECT 1 FROM sync_history WHERE seq=CAST(? AS INTEGER) AND token=?", seq, token)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return errHistoryMismatch
+	}
+	return nil
+}
+
+func (s *service) history() (int64, string, error) {
+	rows, err := s.db.query("SELECT n, token FROM sequence JOIN sync_history ON seq=n")
+	if err != nil {
+		return 0, "", err
+	}
+	if len(rows) != 1 {
+		return 0, "", errors.New("missing workspace history")
+	}
+	n, err := strconv.ParseInt(rows[0][0], 10, 64)
+	return n, rows[0][0] + ":" + rows[0][1], err
+}
+func (s *service) record(id string) (Record, error) {
+	r, e := s.db.query("SELECT payload FROM records WHERE id=?", id)
+	if e != nil {
+		return Record{}, e
+	}
+	if len(r) == 0 {
+		return Record{ID: id}, nil
+	}
+	return decode[Record](r[0][0])
+}
+func (s *service) saveRecord(r Record) (Record, error) {
+	old, e := s.record(r.ID)
+	if e != nil {
+		return r, e
+	}
+	// Completion time is server-owned; older clients can omit the field.
+	r.CompletedAt = ""
+	if r.Kind == "task" && r.Done {
+		if old.Done {
+			r.CompletedAt = old.CompletedAt
+		} else {
+			r.CompletedAt = time.Now().UTC().Format(time.RFC3339)
+		}
+	}
+	n, e := s.next()
+	if e != nil {
+		return r, e
+	}
+	r.Revision = n
+	_, e = s.db.query("INSERT INTO records(id,seq,payload) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET seq=excluded.seq,payload=excluded.payload", r.ID, strconv.FormatInt(n, 10), encode(r))
+	return r, e
+}
+func (s *service) saveConflict(c Conflict) error {
+	n, e := s.next()
+	if e != nil {
+		return e
+	}
+	_, e = s.db.query("INSERT INTO conflicts(id,seq,payload) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET seq=excluded.seq,payload=excluded.payload", c.ID, strconv.FormatInt(n, 10), encode(c))
+	return e
+}
+
+// transaction keeps revision increments, records, and mutation receipts atomic.
+func (s *service) transaction(f func() error) error {
+	if _, e := s.db.query("BEGIN IMMEDIATE"); e != nil {
+		return e
+	}
+	if e := f(); e != nil {
+		s.db.query("ROLLBACK")
+		return e
+	}
+	if _, e := s.db.query("COMMIT"); e != nil {
+		s.db.query("ROLLBACK")
+		return e
+	}
+	return nil
+}
+
+// mutate checks the database history and base revision before accepting an edit.
+// Replaying an identical mutation returns its receipt; stale edits are preserved as conflicts.
+func (s *service) mutate(m Mutation, history string) (res Result, e error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e = s.transaction(func() error {
+		if err := s.checkHistory(history); err != nil {
+			return err
+		}
+		hash := sha256.Sum256([]byte(encode(m)))
+		fingerprint := hex.EncodeToString(hash[:])
+		r, err := s.db.query("SELECT payload,request_hash FROM receipts WHERE id=?", m.ID)
+		if err != nil {
+			return err
+		}
+		if len(r) > 0 {
+			if r[0][1] != fingerprint {
+				return errDuplicateMutation
+			}
+			res, err = decode[Result](r[0][0])
+			return err
+		}
+		old, err := s.record(m.Record.ID)
+		if err != nil {
+			return err
+		}
+		if old.Revision != m.Base {
+			c := Conflict{ID: m.ID, Local: m.Record, Server: old}
+			if err = s.saveConflict(c); err != nil {
+				return err
+			}
+			res.Conflict = &c
+		} else {
+			v, err := s.saveRecord(m.Record)
+			if err != nil {
+				return err
+			}
+			res.Record = &v
+		}
+		_, err = s.db.query("INSERT INTO receipts(id,payload,request_hash) VALUES(?,?,?)", m.ID, encode(res), fingerprint)
+		return err
+	})
+	if e == nil {
+		_, res.History, e = s.history()
+	}
+	return
+}
+
+var errMissing = errors.New("conflict not found")
+var errDuplicateMutation = errors.New("mutation ID already used for another payload")
+
+// resolve revalidates the server revision before applying an explicit conflict choice.
+func (s *service) resolve(id, choice string, expected int64, history string) (res Result, e error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e = s.transaction(func() error {
+		if err := s.checkHistory(history); err != nil {
+			return err
+		}
+		rows, err := s.db.query("SELECT payload FROM conflicts WHERE id=?", id)
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return errMissing
+		}
+		c, err := decode[Conflict](rows[0][0])
+		if err != nil {
+			return err
+		}
+		if c.Resolved {
+			res.Conflict = &c
+			return nil
+		}
+		current, err := s.record(c.Local.ID)
+		if err != nil {
+			return err
+		}
+		if current.Revision != expected || current.Revision != c.Server.Revision {
+			c.Server = current
+			res.Conflict = &c
+			return s.saveConflict(c)
+		}
+		if choice == "local" {
+			v, err := s.saveRecord(c.Local)
+			if err != nil {
+				return err
+			}
+			res.Record = &v
+		}
+		c.Resolved = true
+		res.Conflict = &c
+		return s.saveConflict(c)
+	})
+	if e == nil {
+		_, res.History, e = s.history()
+	}
+	return
+}
+
+// changes returns a bounded revision-ordered page; the history identifier detects restores.
+func (s *service) changes(after int64, history string) (Page, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := Page{Cursor: after, Changes: []Change{}}
+	if e := s.checkHistory(history); e != nil {
+		return p, e
+	}
+	maxSeq, latest, e := s.history()
+	if e != nil {
+		return p, e
+	}
+	p.History = latest
+	if after > maxSeq {
+		p.Cursor = 0
+		p.Reset = true
+		return p, nil
+	}
+	rows, e := s.db.query("SELECT seq,payload,kind FROM (SELECT seq,payload,'r' AS kind FROM records UNION ALL SELECT seq,payload,'c' AS kind FROM conflicts) WHERE seq>CAST(? AS INTEGER) ORDER BY seq LIMIT 51", strconv.FormatInt(after, 10))
+	if e != nil {
+		return p, e
+	}
+	if len(rows) > 50 {
+		p.More = true
+		rows = rows[:50]
+	}
+	bytes := 0
+	for _, r := range rows {
+		if bytes+len(r[1]) > 1<<20 && len(p.Changes) > 0 {
+			p.More = true
+			break
+		}
+		bytes += len(r[1])
+		p.Cursor, _ = strconv.ParseInt(r[0], 10, 64)
+		var c Change
+		if r[2] == "r" {
+			v, e := decode[Record](r[1])
+			if e != nil {
+				return p, e
+			}
+			c.Record = &v
+		} else {
+			v, e := decode[Conflict](r[1])
+			if e != nil {
+				return p, e
+			}
+			c.Conflict = &v
+		}
+		p.Changes = append(p.Changes, c)
+	}
+	return p, nil
+}

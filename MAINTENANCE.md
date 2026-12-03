@@ -20,3 +20,15 @@ This update starts from the 0.2.5 web icons/theme source archive. The focus is m
 ## Deploy
 
 After committing the reviewed source to GitHub main, run `/usr/local/sbin/dayos-daily-update` inside the DayOS container, then hard-refresh the browser. Existing TLS, tokens, database and cron configuration are unchanged. Native changes are comments only relative to the preceding 0.2.5 source.
+
+
+## Follow-up audit and verification
+
+- Split wire types and synchronization logic into `backend/sync.go`. HTTP routing, TLS setup, and process lifecycle remain in `backend/main.go`. The move keeps the existing API, storage schema, transaction boundaries, and mutation receipt format.
+- Fixed browser sync when a later page fails. Each applied page saves its checkpoint in the remembered session's journal. On retry, the view renders changes from earlier pages even if the cursor does not advance again. Unchanged sync heartbeats avoid replacing the status live region's text.
+- Fixed the macOS VisionKit selection preview build by passing the image orientation required by the NSImage overload.
+- Updated the HTTPS browser suite to assert exclusive journal ownership, use a tab-only second login, and hold the simulated offline write until the restore is detected.
+
+Verified on macOS with Xcode 27.2 and checksum-verified Go 1.27.4. Both unsigned Release SDK builds passed. The portable suite passed all 41 Swift core tests, Go tests and race detection, Go vet, Swift/JS/shell checks, browser unit checks, and real loopback TLS and database restore checks. The SwiftData restart smoke test and both Playwright browser suites passed. Browser TLS trust rejection was exercised by the Python API suite. Chrome used a disposable certificate exception for the test server. Govulncheck v1.10.0 reported no known vulnerabilities in the Go source or the rebuilt macOS binary.
+
+Physical device layouts, VoiceOver, notification delivery, EventKit and iCloud behavior, real OCR, live TickTick, and local model behavior still need acceptance testing. Native memory use and UI frame timing were not profiled. The browser checks exercised responsive rendering, themes and SVG icons without measuring accessibility or rendering performance across all devices. Deployment scripts passed shell syntax checks. The Debian binary, Debian advisories, and the live 05:00 updater were outside this run.

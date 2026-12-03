@@ -35,16 +35,19 @@ DayOS is a personal planning workspace, not a multi-tenant SaaS. The reference d
 | `Intelligence/PlanningEngine.swift` | Bounded context and fingerprint, Apple model, Mac MLX loopback |
 | `Intelligence/AppStore+Planning.swift` | `generate` creates overview/suggestions, `acceptSuggestion` creates a task after approval |
 | `Integrations/` | `CalendarImport.read`, `MailImport.read`, `Capture.recognize`, `Capture.chatGPT` |
-| `backend/main.go` | `mutate`, `resolve`, `changes`, `transaction`, HTTP handlers |
+| `backend/main.go` | HTTP routes, TLS and process lifecycle |
+| `backend/sync.go` | Wire types, validation, revisions, mutation receipts, conflict resolution and paging |
 | `backend/db.go` | `openDB`, `query`, schema and SQLite boundary |
 | `backend/ticktick.go` | Official API `pull`, `importTick`, shadow comparisons, status and periodic refresh |
-| `backend/web/` | Responsive vanilla HTML/CSS/JS; browser state and pending retries in memory |
+| `backend/web/` | Responsive vanilla HTML/CSS/JS; in-memory workspace, plus a durable edit journal for remembered HTTPS sessions |
 
 ## Synchronization invariants
 
 The server is authoritative; the client remains useful offline. Before a send, persist the operation and attempted ID. A mutation has a stable operation UUID and the original server revision; once attempted, its payload must never change. The server records the mutation receipt and data change in one transaction. Retried identical operations receive the same response; reused IDs with different content are rejected. Pull before and after sends, retain unsent local changes and apply only monotonic record revisions. Use the server cursor, never device time, for conflict detection. Distinct record IDs coexist; **any** stale update to the same record becomes a conflict in this release, even non-overlapping edits. No field-level automatic merge yet. Native drafts based on different server revisions retain separate pending mutations. An old mutation receipt cannot reopen a conflict the client already knows was resolved. Deletes are tombstones. Conflict choices are revalidated against the server revision. Preserve both versions in history.
 
 Overview generations are immutable-by-convention distinct records, linked to generated suggestions by source ID. The record with ID `active-overview` and kind `setting` points to the chosen overview. Two devices generating offline create separate versions; a disagreement over the selection can be resolved through the same conflict mechanism. Suggestions do not become real tasks until accepted. New generations include a synced companion record with the source IDs, observed revisions and content fingerprints, capture time, device type, and fingerprint of the prompt. Native Generation Details identifies sources whose content changed, including edits still pending with an unchanged server revision. Existing overviews keep their original metadata. Failed generations preserve the previous overview.
+
+The native and web Today plans prioritize overdue and due-today tasks before scheduled work. A task appears in at most one plan group, and an all-day event stops appearing on its exclusive end date. The browser uses the same plan calculation for the dashboard and polling checks.
 
 ## Reliability and performance
 

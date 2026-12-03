@@ -21,6 +21,8 @@ Documentation baseline: DayOS 0.2.5 maintenance source archive, updated 2026-12-
 
 ## Verification evidence
 
+- Follow-up audit: both unsigned Xcode 27.2 Release builds, 41 Swift core tests, SwiftData restart, Go 1.27.4 tests/race/vet, synthetic HTTPS and planner browser suites, and Go source and macOS binary vulnerability scans passed. See [maintenance notes](MAINTENANCE.md#follow-up-audit-and-verification) for the fixes, coverage and outstanding device checks.
+
 - 0.2.5 maintenance: 41 Swift core tests and portable Go/Swift/JS/TLS checks passed in a disposable Go 1.23.2 compatibility checkout; the shipped Go minimum is unchanged. Theme persistence and synthetic browser UI tests with icon and light/dark assertions passed. See [maintenance notes](MAINTENANCE.md) for exact limitations.
 
 - 0.2.4: 41 Swift core tests, Swift syntax and API-client typecheck, synthetic Chromium planner tests including editable events, all-day strip and historical overview viewer, JS recurrence/outbox/token/OCR tests. Go tests, race checks, vet and process-level TLS/recovery smoke passed in a disposable Go 1.23.2 compatibility checkout only; the distributed module still requires Go 1.27.4. Actual current-toolchain scans and Apple SDK builds are pending.
@@ -28,6 +30,6 @@ Documentation baseline: DayOS 0.2.5 maintenance source archive, updated 2026-12-
 - Historical UI/OCR source checks: 37 portable Swift core tests, Go unit/race/vet tests, Swift/JS/shell syntax, mocked OCR, browser outbox/replay, recurrence and token checks, HTTPS/recovery integration and synthetic browser UI checks. These results predate the final Go minimum bump; they are not a fresh test of this documentation archive.
 - Go security source change: shell/version enforcement and archive integrity checks; new compiler download was unavailable in the original build environment.
 - Operator-confirmed live deployment: Go 1.27.4 compiled server, Go tests and both vulnerability scans successful, TLS and health successful on December 2. Exact Git commit not established. See [deployment](DEPLOYMENT.md).
-- Still unverified: current native Apple SDK build, real-device UI/notifications, iCloud, live TickTick, model quality, actual Tesseract engine and full real browser TLS login flow. No dependency scan of all optional components or live penetration test has been demonstrated.
+- Still unverified: real-device UI/notifications, iCloud, live TickTick, model quality, actual Tesseract engine, and login from a browser and phone using the live server CA. No dependency scan of all optional components or live penetration test has been demonstrated.
 
 No live tasks, credentials, calendar records or server configuration were changed. This maintenance pass changes web behavior and adds backend/native comments. Rebuild the backend for web changes; if upgrading from before 0.2.4, rebuild both native schemes too. See [calendar and overview release](CALENDAR_OVERVIEW_RELEASE.md).

@@ -120,7 +120,7 @@ struct CaptureReviewView: View {
             overlay.preferredInteractionTypes = .textSelection
             let analyzer = context.coordinator.analyzer
             context.coordinator.task = Task { @MainActor in
-                guard let analysis = try? await analyzer.analyze(image, configuration: .init([.text])), !Task.isCancelled else { return }
+                guard let analysis = try? await analyzer.analyze(image, orientation: .up, configuration: .init([.text])), !Task.isCancelled else { return }
                 overlay.analysis = analysis
             }
         }

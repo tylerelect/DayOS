@@ -24,6 +24,20 @@ with sync_playwright() as p:
     }''')
     page.add_script_tag(content=(ROOT/'recurrence.js').read_text());page.add_script_tag(content=(ROOT/'app.js').read_text());page.locator('#token').fill('fixture');page.locator('#connect').click()
     expect(page.locator('#workspace')).to_be_visible();expect(page.get_by_role('heading',name='Did you finish Finish homework?')).to_be_visible();expect(page.locator('.heatmap span')).to_have_count(84)
+    # Match the native Today plan even when input is unsorted and includes completed work.
+    assert page.evaluate('''() => {
+      const now = new Date(2026, 11, 2, 12), today = '2026-12-02';
+      const start = new Date(2026, 11, 2, 13).toISOString(), end = new Date(2026, 11, 2, 14).toISOString();
+      const task = (id, title, due, extra = {}) => ({id, title, due, start, end, kind: 'task', ...extra});
+      const {tasks, events} = todayRecords([
+        task('z', 'Zulu', today), task('a', 'Alpha', today),
+        task('late', 'Late', '2026-12-01'), task('later', 'Later', '2026-12-03'),
+        task('done', 'Done', today, {done:true}), task('deleted', 'Deleted', today, {deleted:true}),
+        {id:'event', kind:'event', start, end},
+        {id:'past', kind:'event', start:'2026-12-01', end:today, allDay:true}
+      ], now);
+      return JSON.stringify(Object.values(dailyPlan(tasks, events, now)).map(rows => rows.map(r => r.id)));
+    }''') == '[["late"],["a","z"],["later"],["event"]]'
     # Settings uses semantic button states and the uploaded icons, not fallback glyphs.
     page.get_by_role('button',name='Settings',exact=True).click()
     expect(page.locator('#heading')).to_have_text('Settings')
