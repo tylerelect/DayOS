@@ -1,0 +1,128 @@
+/* Native GTK CSS. Only DayOS content is themed; the window frame and cursor are untouched. */
+.dayos { font-size: 0.95em; }
+.dayos .menu-strip { padding: 1px 4px; }
+.dayos .toolbar { padding: 4px 6px; }
+.dayos:not(.desktop) button { border-radius: 3px; padding: 2px 8px; min-height: 18px; min-width: 0; }
+.dayos:not(.desktop) button:focus-visible, .dayos:not(.desktop) entry:focus-visible, .dayos:not(.desktop) searchentry:focus-visible, .dayos:not(.desktop) checkbutton:focus-visible { outline: 1px dotted currentColor; outline-offset: -3px; }
+.dayos:not(.desktop) button:disabled { opacity: 0.55; }
+.dayos:not(.desktop) .menu-strip button { background: transparent; border: 1px solid transparent; box-shadow: none; padding: 1px 6px; min-height: 17px; }
+.dayos:not(.desktop) .menu-strip popover button { padding: 3px 12px; border-radius: 0; }
+.dayos .sidebar { padding: 7px 6px; min-width: 154px; }
+.dayos .sidebar-card { border-radius: 0; }
+.dayos .group-header { font-weight: bold; padding: 3px 5px; border-radius: 0; }
+.dayos:not(.desktop) .nav-button { margin: 0 2px; padding: 2px 4px; border: 1px solid transparent; background: transparent; box-shadow: none; border-radius: 2px; }
+.dayos .content { padding: 8px 10px; }
+.dayos .banner { padding: 5px 7px; border-radius: 0; }
+.dayos .page-title { font-size: 1.25em; font-weight: bold; }
+.dayos .muted { opacity: 0.83; }
+.dayos .panel { border-radius: 0; }
+.dayos .panel-title { padding: 3px 6px; font-weight: bold; border-radius: 0; }
+.dayos .panel-body { padding: 5px 7px; }
+.dayos .record-list .panel-body { padding: 0 3px; }
+.dayos .record-row { padding: 2px 3px; }
+.dayos:not(.desktop) .record-link { background: transparent; border: 1px solid transparent; box-shadow: none; padding: 2px 4px; border-radius: 0; }
+.dayos .record-title { font-weight: normal; }
+.dayos .stat { padding: 5px 7px; border-radius: 0; }
+.dayos .stat-number { font-size: 1.25em; font-weight: bold; }
+.dayos .statusbar { padding: 3px 5px; }
+.dayos.dialog-content { padding: 10px; }
+.dayos .dialog-actions { padding: 7px 0 0; }
+.dayos:not(.desktop) entry, .dayos:not(.desktop) searchentry, .dayos:not(.desktop) passwordentry { min-height: 19px; padding: 1px 4px; border-radius: 0; }
+.dayos:not(.desktop) dropdown button { min-height: 19px; padding: 1px 4px; border-radius: 2px; }
+.dayos:not(.desktop) checkbutton check { min-width: 12px; min-height: 12px; border-radius: 2px; }
+.dayos:not(.desktop) progressbar trough, .dayos:not(.desktop) progressbar progress { min-height: 12px; border-radius: 2px; }
+.dayos:not(.desktop) scrollbar slider { min-width: 12px; min-height: 12px; border-radius: 2px; }
+.dayos:not(.desktop) calendar { padding: 4px; border-radius: 0; }
+.dayos.compact .record-row { padding: 0 2px; }
+.dayos.compact .nav-button { padding: 0 3px; }
+.dayos.compact .content { padding: 5px 7px; }
+.dayos.light { background-color: #ece9d8; color: #171717; }
+.dayos.light .menu-strip, .dayos.light .toolbar, .dayos.light .statusbar { background-color: #ece9d8; border-bottom: 1px solid #aca899; box-shadow: inset 0 1px #ffffff; }
+.dayos.light .statusbar { border-top: 1px solid #aca899; border-bottom: 0; }
+.dayos.light button { color: #171717; background-image: linear-gradient(to bottom,#ffffff 0%,#f7f7f2 47%,#e1e0d9 90%,#d5d6d2 100%); border: 1px solid #003c74; box-shadow: inset 0 0 0 1px #ffffff; text-shadow: none; }
+.dayos.light button:hover { background-image: linear-gradient(to bottom,#fffdf7,#f8efd4); border-color: #e3a023; box-shadow: inset 0 0 0 1px #e3a023; }
+.dayos.light button:active { background-image: linear-gradient(to bottom,#d5d6d0,#f8f8f4); border-color: #003c74; box-shadow: inset 1px 1px 2px #aca899; }
+.dayos.light .menu-strip button, .dayos.light .nav-button, .dayos.light .record-link { color: #171717; background: transparent; border-color: transparent; box-shadow: none; }
+.dayos.light .menu-strip button:hover, .dayos.light .nav-button:hover, .dayos.light .record-link:hover { background-image: linear-gradient(to bottom,#fffdf7,#f8efd4); border-color: #e3a023; box-shadow: inset 0 0 0 1px #e3a023; }
+.dayos.light .nav-button.selected { background-image: linear-gradient(to bottom,#ffffff,#dceaff); border-color: #7899c5; color: #171717; font-weight: bold; box-shadow: none; }
+.dayos.light .sidebar { background-color: #ece9d8; border-right: 1px solid #aca899; }
+.dayos.light .sidebar-card, .dayos.light .panel, .dayos.light .stat { background-color: #ece9d8; border: 1px solid #aca899; box-shadow: inset 1px 1px #ffffff; }
+.dayos.light .group-header, .dayos.light .panel-title { background-image: linear-gradient(to bottom,#ffffff,#e1dece); border-bottom: 1px solid #aca899; color: #171717; }
+.dayos.light .banner { background-color: #ece9d8; border-bottom: 1px solid #aca899; }
+.dayos.light .page-title { color: #123b72; }
+.dayos.light .record-list .panel-body { background-color: #ffffff; }
+.dayos.light .record-row { border-bottom: 1px solid #d4d0c5; }
+.dayos.light entry, .dayos.light searchentry, .dayos.light passwordentry, .dayos.light calendar, .dayos.light textview, .dayos.light textview text { background-color: #ffffff; color: #171717; background-image: none; }
+.dayos.light entry, .dayos.light searchentry, .dayos.light passwordentry, .dayos.light calendar, .dayos.light textview { border: 1px solid #aca899; box-shadow: inset 1px 1px #d4d0c5; }
+.dayos.light checkbutton check { background-image: linear-gradient(to bottom,#ffffff,#e1dece); border: 1px solid #003c74; color: #31951d; }
+.dayos.light checkbutton check:checked { background-color: #ffffff; color: #31951d; }
+.dayos.light checkbutton check:hover { border-color: #e3a023; }
+.dayos.light progressbar trough { background-color: #f8f8f5; border: 1px solid #aca899; box-shadow: inset 1px 1px #d4d0c5; }
+.dayos.light progressbar progress { background-image: linear-gradient(to bottom,#91d34a,#31951d); border: 1px solid #31951d; }
+.dayos.light scrollbar trough { background-color: #ece9d8; }
+.dayos.light scrollbar slider { background-image: linear-gradient(to right,#ffffff,#dceaff); border: 1px solid #7899c5; }
+.dayos.light popover contents { background-color: #ece9d8; color: #171717; border: 1px solid #aca899; border-radius: 0; }
+.dayos.light calendar grid label:selected, .dayos.light listview row:selected, .dayos.light entry selection, .dayos.light searchentry selection, .dayos.light textview text selection { background-color: #dceaff; color: #171717; }
+.dayos.dark { background-color: #2d2e2a; color: #f0eee5; }
+.dayos.dark .menu-strip, .dayos.dark .toolbar, .dayos.dark .statusbar { background-color: #2d2e2a; border-bottom: 1px solid #77786c; box-shadow: inset 0 1px #505149; }
+.dayos.dark .statusbar { border-top: 1px solid #77786c; border-bottom: 0; }
+.dayos.dark button { color: #f0eee5; background-image: linear-gradient(to bottom,#555750 0%,#474942 47%,#383a35 90%,#30322e 100%); border: 1px solid #8296a6; box-shadow: inset 0 0 0 1px #505149; text-shadow: none; }
+.dayos.dark button:hover { background-image: linear-gradient(to bottom,#625b44,#48402c); border-color: #e4ad4e; box-shadow: inset 0 0 0 1px #e4ad4e; }
+.dayos.dark button:active { background-image: linear-gradient(to bottom,#252722,#45473f); border-color: #8296a6; box-shadow: inset 1px 1px 2px #77786c; }
+.dayos.dark .menu-strip button, .dayos.dark .nav-button, .dayos.dark .record-link { color: #f0eee5; background: transparent; border-color: transparent; box-shadow: none; }
+.dayos.dark .menu-strip button:hover, .dayos.dark .nav-button:hover, .dayos.dark .record-link:hover { background-image: linear-gradient(to bottom,#625b44,#48402c); border-color: #e4ad4e; box-shadow: inset 0 0 0 1px #e4ad4e; }
+.dayos.dark .nav-button.selected { background-image: linear-gradient(to bottom,#494b42,#374d69); border-color: #799ac2; color: #f0eee5; font-weight: bold; box-shadow: none; }
+.dayos.dark .sidebar { background-color: #2d2e2a; border-right: 1px solid #77786c; }
+.dayos.dark .sidebar-card, .dayos.dark .panel, .dayos.dark .stat { background-color: #33342f; border: 1px solid #77786c; box-shadow: inset 1px 1px #505149; }
+.dayos.dark .group-header, .dayos.dark .panel-title { background-image: linear-gradient(to bottom,#494b42,#37382f); border-bottom: 1px solid #77786c; color: #f0eee5; }
+.dayos.dark .banner { background-color: #2d2e2a; border-bottom: 1px solid #77786c; }
+.dayos.dark .page-title { color: #bcd7ff; }
+.dayos.dark .record-list .panel-body { background-color: #20211f; }
+.dayos.dark .record-row { border-bottom: 1px solid #45463f; }
+.dayos.dark entry, .dayos.dark searchentry, .dayos.dark passwordentry, .dayos.dark calendar, .dayos.dark textview, .dayos.dark textview text { background-color: #20211f; color: #f0eee5; background-image: none; }
+.dayos.dark entry, .dayos.dark searchentry, .dayos.dark passwordentry, .dayos.dark calendar, .dayos.dark textview { border: 1px solid #77786c; box-shadow: inset 1px 1px #45463f; }
+.dayos.dark checkbutton check { background-image: linear-gradient(to bottom,#20211f,#37382f); border: 1px solid #8296a6; color: #83b85e; }
+.dayos.dark checkbutton check:checked { background-color: #20211f; color: #83b85e; }
+.dayos.dark checkbutton check:hover { border-color: #e4ad4e; }
+.dayos.dark progressbar trough { background-color: #20211f; border: 1px solid #77786c; box-shadow: inset 1px 1px #45463f; }
+.dayos.dark progressbar progress { background-image: linear-gradient(to bottom,#83b85e,#407d2c); border: 1px solid #407d2c; }
+.dayos.dark scrollbar trough { background-color: #2d2e2a; }
+.dayos.dark scrollbar slider { background-image: linear-gradient(to right,#494b42,#374d69); border: 1px solid #799ac2; }
+.dayos.dark popover contents { background-color: #33342f; color: #f0eee5; border: 1px solid #77786c; border-radius: 0; }
+.dayos.dark calendar grid label:selected, .dayos.dark listview row:selected, .dayos.dark entry selection, .dayos.dark searchentry selection, .dayos.dark textview text selection { background-color: #374d69; color: #f0eee5; }
+.dayos.light.blue .group-header { background-image: linear-gradient(to bottom,#fcfcff,#c8d9f0); color: #174679; border-bottom-color: #7899c5; }
+.dayos.light.blue .page-title { color: #174679; }
+.dayos.light.blue button { border-color: #003c74; }
+.dayos.light.blue .menu-strip button, .dayos.light.blue .nav-button, .dayos.light.blue .record-link { border-color: transparent; }
+.dayos.light.blue .nav-button.selected { background-image: linear-gradient(to bottom,#fcfcff,#c8d9f0); border-color: #7899c5; }
+.dayos.light.blue button:hover { border-color: #e3a023; }
+.dayos.light.olive .group-header { background-image: linear-gradient(to bottom,#fafbef,#d8dfb8); color: #475322; border-bottom-color: #91976a; }
+.dayos.light.olive .page-title { color: #475322; }
+.dayos.light.olive button { border-color: #646e39; }
+.dayos.light.olive .menu-strip button, .dayos.light.olive .nav-button, .dayos.light.olive .record-link { border-color: transparent; }
+.dayos.light.olive .nav-button.selected { background-image: linear-gradient(to bottom,#fafbef,#d8dfb8); border-color: #91976a; }
+.dayos.light.olive button:hover { border-color: #e3a023; }
+.dayos.light.silver .group-header { background-image: linear-gradient(to bottom,#fafaff,#d5d7e3); color: #43465e; border-bottom-color: #9497ae; }
+.dayos.light.silver .page-title { color: #43465e; }
+.dayos.light.silver button { border-color: #575d7b; }
+.dayos.light.silver .menu-strip button, .dayos.light.silver .nav-button, .dayos.light.silver .record-link { border-color: transparent; }
+.dayos.light.silver .nav-button.selected { background-image: linear-gradient(to bottom,#fafaff,#d5d7e3); border-color: #9497ae; }
+.dayos.light.silver button:hover { border-color: #e3a023; }
+.dayos.dark.blue .group-header { background-image: linear-gradient(to bottom,#455a73,#32465d); color: #c2d9ff; border-bottom-color: #799ac2; }
+.dayos.dark.blue .page-title { color: #c2d9ff; }
+.dayos.dark.blue button { border-color: #8296a6; }
+.dayos.dark.blue .menu-strip button, .dayos.dark.blue .nav-button, .dayos.dark.blue .record-link { border-color: transparent; }
+.dayos.dark.blue .nav-button.selected { background-image: linear-gradient(to bottom,#455a73,#32465d); border-color: #799ac2; }
+.dayos.dark.blue button:hover { border-color: #e3a023; }
+.dayos.dark.olive .group-header { background-image: linear-gradient(to bottom,#4c543b,#383e2c); color: #dce5b7; border-bottom-color: #91976a; }
+.dayos.dark.olive .page-title { color: #dce5b7; }
+.dayos.dark.olive button { border-color: #a1aa7a; }
+.dayos.dark.olive .menu-strip button, .dayos.dark.olive .nav-button, .dayos.dark.olive .record-link { border-color: transparent; }
+.dayos.dark.olive .nav-button.selected { background-image: linear-gradient(to bottom,#4c543b,#383e2c); border-color: #91976a; }
+.dayos.dark.olive button:hover { border-color: #e3a023; }
+.dayos.dark.silver .group-header { background-image: linear-gradient(to bottom,#555665,#3e404c); color: #dadceb; border-bottom-color: #9296ad; }
+.dayos.dark.silver .page-title { color: #dadceb; }
+.dayos.dark.silver button { border-color: #a2a7bc; }
+.dayos.dark.silver .menu-strip button, .dayos.dark.silver .nav-button, .dayos.dark.silver .record-link { border-color: transparent; }
+.dayos.dark.silver .nav-button.selected { background-image: linear-gradient(to bottom,#555665,#3e404c); border-color: #9296ad; }
+.dayos.dark.silver button:hover { border-color: #e3a023; }
