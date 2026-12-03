@@ -79,3 +79,7 @@ bash tests/native_cache_smoke.sh
 ```
 
 The full suite needs supported Go, Swift, Node, Python 3, OpenSSL and SQLite headers. Native cache/device tests require Apple SDKs. See [checks](docs/CHECKS.md), [current status](STATUS.md), and [security](docs/SECURITY.md). Do not bypass a failed vulnerability gate or label untested native behavior as verified.
+
+## Web source maintenance
+
+`backend/web/app.js` groups transport, recovery, planning, recurrence, calendar editors and import functions with section comments. `style.css` owns all button palette values; `data-button-theme` selects them. Appearance preferences are independent of authentication. Run `node tests/theme_web_test.cjs` and `python3 tests/planner_ui_smoke.py` for theme and icon regressions in addition to `bash tests/check.sh`. No formatter/runtime package is required.

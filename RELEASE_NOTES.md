@@ -1,3 +1,15 @@
+# 0.2.5 — Web appearance and maintenance
+
+See [MAINTENANCE.md](MAINTENANCE.md) for the cleanup, preference fixes and verification scope. Existing deployment and database schema are unchanged.
+
+---
+
+# 0.2.4 — Calendar and daily overview
+
+See [CALENDAR_OVERVIEW_RELEASE.md](CALENDAR_OVERVIEW_RELEASE.md) for the changes, test scope and remaining limitations. Existing data, pairing and server deployment procedure are retained.
+
+---
+
 # DayOS 0.2 planner source preview (historical release)
 
 For current cumulative status, see [STATUS.md](STATUS.md), [UI/OCR release](UI_OCR_RELEASE.md), [Go security update](GO_SECURITY_UPDATE.md) and [deployment](DEPLOYMENT.md).

@@ -49,7 +49,8 @@ extension AppStore {
         if request != nil && initialRequest == nil { return }
         let selected = focused.flatMap { candidate in records.first { $0.id == candidate.id } }
         if focused != nil && selected == nil { notice = "The source is no longer available."; return }
-        let input = PlanningEngine.context(records: records, deep: deep, focused: selected)
+        let snapshot = records
+        let input = PlanningEngine.context(records: snapshot, deep: deep, focused: selected)
         let prompt = input.text
         do {
             let result: PlanResult
@@ -86,12 +87,17 @@ extension AppStore {
                                   title: "Generation sources", body: provenanceBody, source: overview.id)
             guard provenanceBody.utf8.count <= 200000 else { throw AppError(message: "Generation metadata exceeds the sync limit.") }
             var additions = [overview, metadata]
-            var known = Set(records.filter { $0.kind == "task" }.map { $0.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+            var known = Set(records.filter { ["task", "event", "suggestion"].contains($0.kind) }.map { SuggestionEvidence.normalized($0.title) })
             for action in result.actions.prefix(5) {
                 let title = String(action.title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240))
-                guard !title.isEmpty, known.insert(title.lowercased()).inserted else { continue }
-                let date = action.due.count == 10 && (try? Date(action.due, strategy: .iso8601.year().month().day().dateSeparator(.dash))) != nil ? action.due : ""
-                additions.append(Record(kind: "suggestion", title: title, body: String(action.reason.prefix(4000)), due: date, source: overview.id, model: overview.model))
+                guard let source = snapshot.first(where: { $0.id == action.sourceID && $0.kind == "source" }),
+                      input.sources.contains(where: { $0.id == source.id }),
+                      records.contains(source),
+                      SuggestionEvidence.isSupported(title: title, quote: action.evidence, source: source),
+                      known.insert(SuggestionEvidence.normalized(title)).inserted else { continue }
+                let date = SuggestionEvidence.explicitDue(action.due, source: source)
+                let reason = String(action.reason.prefix(3000)) + "\n\nSource: " + source.title + "\nEvidence: “" + String(action.evidence.prefix(500)) + "”"
+                additions.append(Record(kind: "suggestion", title: title, body: reason, due: date, source: overview.id, model: overview.model))
             }
             if var completed = initialRequest {
                 completed.done = true

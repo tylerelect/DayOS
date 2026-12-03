@@ -12,12 +12,19 @@ public struct CalendarBlock: Sendable, Identifiable, Equatable {
 public enum CalendarLayout {
     public static func blocks(_ records: [Record], day: Date, calendar: Calendar = .current) -> [CalendarBlock] {
         guard let interval = calendar.dateInterval(of: .day, for: day) else { return [] }
-        let scale = 1440 / interval.duration
+        func minute(_ date: Date) -> Double {
+            if date <= interval.start { return 0 }
+            if date >= interval.end { return 1440 }
+            let parts = calendar.dateComponents([.hour, .minute, .second], from: date)
+            return Double((parts.hour ?? 0) * 60 + (parts.minute ?? 0)) + Double(parts.second ?? 0) / 60
+        }
         let entries = records.compactMap { r -> (Record, Double, Double)? in
-            guard !r.deleted, ["event", "task"].contains(r.kind), let a = PlannerDates.instant(r.start) else { return nil }
+            guard !r.deleted, !PlannerDates.isAllDay(r, calendar: calendar), ["event", "task"].contains(r.kind), let a = PlannerDates.instant(r.start) else { return nil }
             let b = PlannerDates.instant(r.end) ?? a.addingTimeInterval(1800)
-            guard b > a, a < interval.end, b > interval.start else { return nil }
-            return (r, max(0, a.timeIntervalSince(interval.start) * scale), min(1440, b.timeIntervalSince(interval.start) * scale))
+            guard b >= a, a < interval.end, b > interval.start || a == interval.start else { return nil }
+            let start = minute(a), end = minute(b)
+            // A repeated fall-back hour uses a single wall-clock lane. Show zero-length and folded intervals as a small marker.
+            return (r, start, min(1440, max(start + 5, end)))
         }.sorted { ($0.1, $0.2, $0.0.id) < ($1.1, $1.2, $1.0.id) }
         var blocks: [CalendarBlock] = [], group: [(Record, Double, Double, Int)] = [], laneEnds: [Double] = []
         var groupEnd = -1.0

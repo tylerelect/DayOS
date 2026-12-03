@@ -50,6 +50,8 @@ type Record struct {
 	CompletedAt      string `json:"completedAt,omitempty"`
 	Parent           string `json:"parent,omitempty"`
 	EstimatedMinutes int    `json:"estimatedMinutes,omitempty"`
+	AllDay           *bool  `json:"allDay,omitempty"`
+	CalendarOverride bool   `json:"calendarOverride,omitempty"`
 	Deleted          bool   `json:"deleted"`
 	Source           string `json:"source"`
 	Model            string `json:"model"`
@@ -93,6 +95,16 @@ type service struct {
 var idPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
 func validRecord(r Record) bool {
+	if (r.AllDay != nil || r.CalendarOverride) && r.Kind != "event" {
+		return false
+	}
+	if r.AllDay != nil && *r.AllDay {
+		a, ae := time.Parse("2006-01-02", r.Start)
+		b, be := time.Parse("2006-01-02", r.End)
+		if ae != nil || be != nil || !b.After(a) {
+			return false
+		}
+	}
 	switch r.Kind {
 	case "task", "subject", "project", "event", "source", "overview", "setting", "suggestion":
 	default:
@@ -193,6 +205,8 @@ func (s *service) saveConflict(c Conflict) error {
 	_, e = s.db.query("INSERT INTO conflicts(id,seq,payload) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET seq=excluded.seq,payload=excluded.payload", c.ID, strconv.FormatInt(n, 10), encode(c))
 	return e
 }
+
+// transaction keeps revision increments, records, and mutation receipts atomic.
 func (s *service) transaction(f func() error) error {
 	if _, e := s.db.query("BEGIN IMMEDIATE"); e != nil {
 		return e
@@ -207,6 +221,9 @@ func (s *service) transaction(f func() error) error {
 	}
 	return nil
 }
+
+// mutate checks the database history and base revision before accepting an edit.
+// Replaying an identical mutation returns its receipt; stale edits are preserved as conflicts.
 func (s *service) mutate(m Mutation, history string) (res Result, e error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -256,6 +273,7 @@ func (s *service) mutate(m Mutation, history string) (res Result, e error) {
 var errMissing = errors.New("conflict not found")
 var errDuplicateMutation = errors.New("mutation ID already used for another payload")
 
+// resolve revalidates the server revision before applying an explicit conflict choice.
 func (s *service) resolve(id, choice string, expected int64, history string) (res Result, e error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -303,6 +321,8 @@ func (s *service) resolve(id, choice string, expected int64, history string) (re
 	}
 	return
 }
+
+// changes returns a bounded revision-ordered page; the history identifier detects restores.
 func (s *service) changes(after int64, history string) (Page, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -389,6 +409,8 @@ func (s *service) auth(r *http.Request) bool {
 	}
 	return ok == 1
 }
+
+// handler keeps the public static shell separate from token-authenticated workspace APIs.
 func (s *service) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/ticktick/publish/projects", s.tickPublishHandler)

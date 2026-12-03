@@ -12,11 +12,33 @@ struct TodayView: View {
     private var tasks: [Record] { store.records.filter { $0.kind == "task" && !$0.done }.sorted { ($0.due.isEmpty ? "9999" : $0.due) < ($1.due.isEmpty ? "9999" : $1.due) } }
     private var events: [Record] {
         store.records.filter { r in
-            return PlannerDates.onDay(r, day: Date())
+            return r.kind == "event" && PlannerDates.onDay(r, day: now)
         }.sorted { $0.start < $1.start }
+    }
+    @ViewBuilder private func planGroup(_ title: String, records: [Record]) -> some View {
+        DisclosureGroup("\(title) · \(records.count)") {
+            if records.isEmpty { Text("None").foregroundStyle(.secondary) }
+            ForEach(records) { record in
+                Button { edit(record) } label: {
+                    VStack(alignment: .leading) {
+                        Text(record.title)
+                        if PlannerDates.isAllDay(record) { Text("All day").font(.caption).foregroundStyle(.secondary) }
+                        else if let date = PlannerDates.instant(record.start) { Text(date.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary) }
+                        else if !record.due.isEmpty { Text("Due \(record.due)").font(.caption).foregroundStyle(.secondary) }
+                    }
+                }.buttonStyle(.plain)
+            }
+        }
     }
     var body: some View {
         List {
+            let plan = DailyPlan(records: store.records, now: now)
+            Section("Your plan today") {
+                planGroup("Overdue", records: plan.overdue)
+                planGroup("Due today", records: plan.dueToday)
+                planGroup("Scheduled work", records: plan.scheduled)
+                planGroup("Remaining calendar", records: plan.remainingEvents)
+            }
             Section("Progress") { ProgressDashboard(store: store) }
             Section("Completion checks") {
                 ForEach(store.reminderRecords.filter { (PlannerDates.followUp($0) ?? .distantFuture) <= now }) { r in
@@ -72,9 +94,12 @@ struct TodayView: View {
                 Text(Date().formatted(date: .complete, time: .omitted)).foregroundStyle(.secondary)
                 HStack { Label("\(tasks.count) open", systemImage: "checklist"); Spacer(); Label("\(events.count) events", systemImage: "calendar") }.font(.subheadline)
                 if let active = store.activeOverview {
-                    Text(active.body).textSelection(.enabled)
-                    Button("Generation details") { details = active }.buttonStyle(.borderless)
-                    Text("\(active.model) · \(active.created) · \(active.source)").font(.caption).foregroundStyle(.secondary)
+                    Text(active.title).font(.headline)
+                    if let generated = PlannerDates.instant(active.created), !Calendar.current.isDate(generated, inSameDayAs: now) {
+                        Text("Older snapshot — not today's live plan.").font(.caption).foregroundStyle(.secondary)
+                    } else { Text("Saved analysis. It may not include later changes.").font(.caption).foregroundStyle(.secondary) }
+                    Button("View overview") { details = active }.buttonStyle(.borderless)
+                    Text("\(active.model) · \(PlannerDates.instant(active.created)?.formatted(date: .abbreviated, time: .shortened) ?? active.created)").font(.caption).foregroundStyle(.secondary)
                 } else { Text("Generate your first overview from the records on this device.").foregroundStyle(.secondary) }
                 Button("Generate with Apple Intelligence", systemImage: "sparkles") { Task { await store.generate(deep: false) } }.disabled(store.generating)
                 #if os(macOS)
@@ -85,7 +110,7 @@ struct TodayView: View {
                 }
                 #endif
                 if store.generating { ProgressView("Generating locally…") }
-            } header: { Text("Daily briefing") }
+            } header: { Text("Saved AI analysis") }
             if !store.macAnalysisRequests.isEmpty {
                 Section("Mac analysis requests") {
                     ForEach(store.macAnalysisRequests.prefix(10)) { request in
@@ -118,8 +143,9 @@ struct TodayView: View {
                 }
             }
             Section("Suggested actions · review before adding") {
-                let suggestions = store.records.filter { $0.kind == "suggestion" && !$0.done && $0.source == store.activeOverview?.id }
-                if suggestions.isEmpty { Text("No new suggestions in the active overview.").foregroundStyle(.secondary) }
+                let isCurrent = store.activeOverview.flatMap { PlannerDates.instant($0.created) }.map { Calendar.current.isDate($0, inSameDayAs: now) } ?? false
+                let suggestions = store.records.filter { isCurrent && $0.kind == "suggestion" && !$0.done && $0.source == store.activeOverview?.id }
+                if suggestions.isEmpty { Text("No current suggestions. Older suggestions are available inside saved overviews.").foregroundStyle(.secondary) }
                 ForEach(suggestions) { r in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(r.title).font(.headline); Text(r.body).font(.subheadline)
@@ -143,7 +169,7 @@ struct TodayView: View {
             }
             Section("Calendar today") {
                 if events.isEmpty { Text("No calendar items today.").foregroundStyle(.secondary) }
-                ForEach(events) { r in VStack(alignment: .leading) { Text(r.title); if let d = try? Date(r.start, strategy: .iso8601) { Text(d.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary) } } }
+                ForEach(events) { r in Button { edit(r) } label: { VStack(alignment: .leading) { Text(r.title); if PlannerDates.isAllDay(r) { Text("All day").font(.caption) } else if let d = PlannerDates.instant(r.start) { Text(d.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary) } } }.buttonStyle(.plain) }
             }
         }
         .task {

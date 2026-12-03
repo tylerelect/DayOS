@@ -13,6 +13,7 @@ node --check web/recurrence.js
 node --check web/ocr.js
 node "$root/tests/recurrence_web_test.cjs"
 node "$root/tests/token_storage_test.cjs"
+node "$root/tests/theme_web_test.cjs"
 node "$root/tests/outbox_web_test.cjs"
 node "$root/tests/ocr_web_test.cjs"
 for f in "$root"/deploy/*.sh; do bash -n "$f"; done

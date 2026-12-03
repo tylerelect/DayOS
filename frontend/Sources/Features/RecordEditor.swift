@@ -16,10 +16,15 @@ struct RecordEditor: View {
     @State private var hasDue = false
     @State private var date = Date()
     @State private var scheduled = false
+    @State private var allDay = false
     @State private var start = Date()
     @State private var end = Date().addingTimeInterval(3600)
     @State private var estimate = 60
     private var overlaps: [Record] { scheduled ? PlannerDates.overlaps(store.records, excluding: draft.id, start: start, end: end) : [] }
+    private var validEventRange: Bool {
+        if draft.kind != "event" { return true }
+        return allDay ? Calendar.current.startOfDay(for: end) > Calendar.current.startOfDay(for: start) : end > start
+    }
     var body: some View {
         NavigationStack {
             Form {
@@ -30,6 +35,18 @@ struct RecordEditor: View {
                         Text("None").tag("")
                         ForEach(store.records.filter { ["project", "subject"].contains($0.kind) }.sorted { $0.title < $1.title }) { p in Text(p.title).tag(p.id) }
                     }
+                }
+                if draft.kind == "event" {
+                    Toggle("All day", isOn: $allDay).onChange(of: allDay) { _, value in
+                        if value && Calendar.current.isDate(start, inSameDayAs: end) {
+                            end = Calendar.current.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86400)
+                        }
+                    }
+                    DatePicker("Start", selection: $start, displayedComponents: allDay ? .date : [.date, .hourAndMinute])
+                    DatePicker(allDay ? "End (exclusive)" : "End", selection: $end, displayedComponents: allDay ? .date : [.date, .hourAndMinute])
+                    if allDay { Text("The end date is the first day not included.").font(.caption).foregroundStyle(.secondary) }
+                    if draft.source.hasPrefix("Calendar:") { Text("Edits apply only in DayOS. The original calendar remains unchanged; later imports preserve this override.").font(.caption).foregroundStyle(.secondary) }
+                    if !validEventRange { Text("End must be after start.").foregroundStyle(.red) }
                 }
                 if draft.kind == "task" {
                     Toggle("Due date", isOn: $hasDue)
@@ -56,13 +73,20 @@ struct RecordEditor: View {
                         draft.end = scheduled ? end.ISO8601Format() : ""
                         draft.estimatedMinutes = estimate
                     }
+                    if draft.kind == "event" {
+                        draft.allDay = allDay
+                        draft.start = allDay ? PlannerDates.dayKey(start) : start.ISO8601Format()
+                        draft.end = allDay ? PlannerDates.dayKey(end) : end.ISO8601Format()
+                        if draft.source.hasPrefix("Calendar:") { draft.calendarOverride = true }
+                    }
                     if onSave?(draft) ?? store.saveDraft(draft, workspaceVersion: workspaceVersion) { dismiss() }
-                }.disabled(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.title.utf8.count > 1000 || draft.body.utf8.count > 200000 || (scheduled && end <= start)) }
+                }.disabled(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.title.utf8.count > 1000 || draft.body.utf8.count > 200000 || (draft.kind == "task" && scheduled && end <= start) || !validEventRange) }
             }
             .onAppear {
                 hasDue = !draft.due.isEmpty
                 estimate = max(5, min(10080, draft.estimatedMinutes ?? 60))
-                if let a = PlannerDates.instant(draft.start) { scheduled = true; start = a; end = PlannerDates.instant(draft.end) ?? a.addingTimeInterval(3600) }
+                if let a = PlannerDates.calendarInstant(draft.start) { scheduled = true; start = a; end = PlannerDates.calendarInstant(draft.end) ?? a.addingTimeInterval(3600) }
+                allDay = PlannerDates.isAllDay(draft)
                 if let parsed = try? Date(draft.due, strategy: Date.ISO8601FormatStyle(timeZone: .current).year().month().day().dateSeparator(.dash)) { date = parsed }
             }
         }

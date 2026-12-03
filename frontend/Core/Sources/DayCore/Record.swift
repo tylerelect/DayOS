@@ -13,6 +13,8 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
     public var completedAt: String? = nil
     public var parent: String? = nil
     public var estimatedMinutes: Int? = nil
+    public var allDay: Bool? = nil
+    public var calendarOverride: Bool? = nil
     public var deleted: Bool
     public var source: String
     public var model: String
@@ -48,7 +50,7 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
         if body != other.body { result.append("Details differ") }
         if project != other.project { result.append("Project differs") }
         if parent != other.parent || estimatedMinutes != other.estimatedMinutes { result.append("Study plan differs") }
-        if start != other.start || end != other.end { result.append("Event time differs") }
+        if start != other.start || end != other.end || allDay != other.allDay || calendarOverride != other.calendarOverride { result.append("Event time differs") }
         if done != other.done { result.append(done ? "Marked complete" : "Reopened") }
         if deleted != other.deleted { result.append(deleted ? "Deleted" : "Restored") }
         if source != other.source || model != other.model { result.append("Source or model differs") }

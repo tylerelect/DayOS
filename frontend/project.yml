@@ -13,8 +13,8 @@ settings:
     ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: NO
     SWIFT_STRICT_CONCURRENCY: complete
     GENERATE_INFOPLIST_FILE: YES
-    CURRENT_PROJECT_VERSION: 5
-    MARKETING_VERSION: 0.2.3
+    CURRENT_PROJECT_VERSION: 6
+    MARKETING_VERSION: 0.2.4
     INFOPLIST_KEY_CFBundleDisplayName: DayOS
     INFOPLIST_KEY_NSRemindersFullAccessUsageDescription: DayOS syncs task completion and scheduled follow-ups with your selected Apple Reminders list.
     INFOPLIST_KEY_NSRemindersUsageDescription: DayOS syncs task completion and scheduled follow-ups with Apple Reminders.

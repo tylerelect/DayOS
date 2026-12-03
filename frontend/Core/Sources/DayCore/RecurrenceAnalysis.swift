@@ -68,9 +68,9 @@ public enum RecurrenceAnalysis {
             return cal.startOfDay(for: date)
         }
         func entry(_ r: Record) -> Entry? {
-            if let d = PlannerDates.instant(r.start) {
+            if let d = PlannerDates.calendarInstant(r.start, calendar: cal) {
                 let c = cal.dateComponents([.hour, .minute], from: d)
-                return Entry(record: r, day: cal.startOfDay(for: d), instant: d, time: (c.hour ?? 0) * 60 + (c.minute ?? 0), basis: "Scheduled start")
+                return Entry(record: r, day: cal.startOfDay(for: d), instant: d, time: PlannerDates.isAllDay(r, calendar: cal) ? nil : (c.hour ?? 0) * 60 + (c.minute ?? 0), basis: "Scheduled start")
             }
             guard r.kind == "task" else { return nil }
             if let d = parseDay(r.due) { return Entry(record: r, day: d, instant: d, time: nil, basis: "Due date") }

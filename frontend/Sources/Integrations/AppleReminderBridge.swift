@@ -49,6 +49,7 @@ import DayCore
             }
         }
     }
+    // Reconcile only linked reminders. Pending DayOS writes and competing schedule edits are not overwritten.
     func refresh(store: AppStore, force: Bool = false) async {
         guard mode != .off, !busy, force || Date() >= nextCheck else { return }
         guard store.state.recoveryRequired != true else { status = "Paused for workspace recovery"; return }

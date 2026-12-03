@@ -34,3 +34,25 @@ func TestAcademicAndCompletionRecords(t *testing.T) {
 		t.Fatal("reopened task retained completion stamp")
 	}
 }
+
+func TestAllDayEventRoundTrip(t *testing.T) {
+	s := testService(t)
+	yes := true
+	event := Record{ID: "all-day", Kind: "event", Title: "Holiday", Start: "2026-12-02", End: "2026-12-03", AllDay: &yes, CalendarOverride: true}
+	if !validRecord(event) {
+		t.Fatal("valid all-day event rejected")
+	}
+	saved := submit(t, s, Mutation{ID: "all-day-create", Record: event}).Record
+	if saved.AllDay == nil || !*saved.AllDay || !saved.CalendarOverride || saved.Start != event.Start {
+		t.Fatal(saved)
+	}
+	event.End = event.Start
+	if validRecord(event) {
+		t.Fatal("zero-day event accepted")
+	}
+	event.End = "2026-12-03"
+	event.Kind = "task"
+	if validRecord(event) {
+		t.Fatal("all-day flag accepted on task")
+	}
+}

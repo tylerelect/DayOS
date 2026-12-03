@@ -30,7 +30,7 @@ struct RecordList: View {
                         Spacer()
                         if kind == "overview", store.activeOverview?.id == r.id { Text("Active").font(.caption).foregroundStyle(.secondary) }
                     }
-                    if !r.body.isEmpty { Text(r.body).font(.subheadline).textSelection(.enabled) }
+                    if !r.body.isEmpty && kind != "overview" { Text(r.body).font(.subheadline).textSelection(.enabled) }
                     if !r.due.isEmpty { Text("Due \(r.due)").font(.caption) }
                     if !r.start.isEmpty { Text(r.start).font(.caption) }
                     Text([r.source, r.model].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
@@ -48,7 +48,7 @@ struct RecordList: View {
                         if kind == "source" { Button("Analyze locally") { Task { await store.generate(deep: false, focused: r) } }.disabled(store.generating).buttonStyle(.borderless) }
                         if kind == "overview" {
                             Button("Make active") { store.selectOverview(r) }.buttonStyle(.borderless)
-                            Button("Generation details") { generationDetails = r }.buttonStyle(.borderless)
+                            Button("View overview") { generationDetails = r }.buttonStyle(.borderless)
                         }
                         if kind == "task", store.tickPublishEnabled, !r.done, r.source != "TickTick" {
                             Button("Copy to TickTick") { tickCopy = r }.buttonStyle(.borderless)
@@ -61,7 +61,10 @@ struct RecordList: View {
         .sheet(item: $tickCopy) { TickPublishView(store: store, record: $0) }
         .sheet(item: $generationDetails) { GenerationDetailsView(store: store, overview: $0) }
         .searchable(text: $search)
-        .toolbar { if ["task", "project", "source"].contains(kind) { Button("Add", systemImage: "plus") { edit(Record(kind: kind, title: "")) } } }
+        .toolbar {
+            if ["task", "project", "source"].contains(kind) { Button("Add", systemImage: "plus") { edit(Record(kind: kind, title: "")) } }
+            if kind == "overview" { Button("Generate", systemImage: "sparkles") { Task { await store.generate(deep: false) } }.disabled(store.generating) }
+        }
         .confirmationDialog("Delete record?", isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }), titleVisibility: .visible) {
             Button("Delete", role: .destructive) { if var r = deletion { r.deleted = true; _ = store.edit(r) }; deletion = nil }
         }

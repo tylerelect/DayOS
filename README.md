@@ -2,7 +2,7 @@
 
 **Your day, your devices, your data.** A private, single-user planning workspace for iPhone, iPad, Mac and a browser. Native clients work offline, generate summaries locally and sync to a lightweight Go/SQLite server on Proxmox.
 
-> DayOS 0.2.3 Go-security source preview. The operator reported a successful Go 1.27.4 deployment and two clean Go vulnerability scans on 2026-12-02. Historical portable Swift and synthetic browser checks passed; native Xcode, device notification and live-provider testing remain required. See [current status](STATUS.md) and [release notes](RELEASE_NOTES.md). No live accounts or personal data are included.
+> DayOS 0.2.5 maintenance source preview (web icons, button themes and code cleanup). The operator reported a successful Go 1.27.4 deployment and two clean Go vulnerability scans on 2026-12-02. Historical portable Swift and synthetic browser checks passed; native Xcode, device notification and live-provider testing remain required. See [current status](STATUS.md) and [release notes](RELEASE_NOTES.md). No live accounts or personal data are included.
 
 ## Start here
 
@@ -20,6 +20,14 @@ Detailed guides cover [self-hosting](docs/SELF-HOSTING.md), [integrations](docs/
 ## Engineering priorities
 
 Reliability and privacy first, then responsiveness and measured performance, then convenience. No cloud inference by default, no public exposure, no silent overwrite of a conflicting edit, no unapproved external task writes (opt-in linked Apple Reminders sync is supported). Keep the backend simple enough to run in the existing LXC without an AI runtime.
+
+## 0.2.5 maintenance update
+
+Website Settings provides four locally remembered button palettes. Source files are formatted and documented; the supplied book-search, pencil and cog icons use foreground colors. See [maintenance notes](MAINTENANCE.md).
+
+## 0.2.4 update
+
+See [CALENDAR_OVERVIEW_RELEASE.md](CALENDAR_OVERVIEW_RELEASE.md) for editable calendars, date-only all-day events, live daily planning, overview viewing and evidence-gated model suggestions.
 
 ## 0.2.3 update
 

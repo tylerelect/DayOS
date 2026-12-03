@@ -40,12 +40,14 @@ public struct SyncState: Codable, Equatable, Sendable {
     // IDs that may already have reached the server. Never reuse an attempted ID with changed payload.
     public var attempted: Set<String> = []
     public init() {}
+    /// Overlay queued edits on the server replica so offline changes remain visible.
     public var allRecords: [Record] {
         var result = records
         for m in pending { result[m.record.id] = m.record }
         return Array(result.values)
     }
     public var visible: [Record] { allRecords.filter { !$0.deleted } }
+    /// Coalesce only unsent edits with the same base revision. Attempted mutations are immutable.
     public mutating func edit(_ record: Record) {
         if let last = pending.lastIndex(where: { $0.record.id == record.id }), !attempted.contains(pending[last].id),
            pending[last].base == record.revision {
@@ -55,6 +57,7 @@ public struct SyncState: Codable, Equatable, Sendable {
         }
     }
     public mutating func markAttempted(_ id: String) { attempted.insert(id) }
+    /// Acknowledge a receipt without rebasing edits onto an unrelated remote revision.
     public mutating func accept(_ mutation: Mutation, result: SyncResult) {
         guard let index = pending.firstIndex(where: { $0.id == mutation.id }) else { return }
         pending.remove(at: index); attempted.remove(mutation.id)

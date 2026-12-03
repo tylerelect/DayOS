@@ -8,11 +8,21 @@ public enum PlannerDates {
     public static func instant(_ value: String) -> Date? {
         (try? Date(value, strategy: .iso8601)) ?? (try? Date(value, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
     }
+    public static func calendarInstant(_ value: String, calendar: Calendar = .current) -> Date? {
+        if value.count == 10, let date = try? Date(value, strategy: Date.ISO8601FormatStyle(timeZone: calendar.timeZone).year().month().day().dateSeparator(.dash)), dayKey(date, calendar: calendar) == value { return date }
+        return instant(value)
+    }
+    public static func isAllDay(_ r: Record, calendar: Calendar = .current) -> Bool {
+        guard r.kind == "event" else { return false }
+        if let flag = r.allDay { return flag }
+        guard let a = calendarInstant(r.start, calendar: calendar), let b = calendarInstant(r.end, calendar: calendar) else { return false }
+        return b > a && a == calendar.startOfDay(for: a) && b == calendar.startOfDay(for: b)
+    }
     public static func onDay(_ record: Record, day: Date, calendar: Calendar = .current) -> Bool {
         guard !record.deleted else { return false }
         if record.kind == "task" && record.due == dayKey(day, calendar: calendar) { return true }
-        guard ["event", "task"].contains(record.kind), let start = instant(record.start), let interval = calendar.dateInterval(of: .day, for: day) else { return false }
-        let end = instant(record.end) ?? start
+        guard ["event", "task"].contains(record.kind), let start = calendarInstant(record.start, calendar: calendar), let interval = calendar.dateInterval(of: .day, for: day) else { return false }
+        let end = calendarInstant(record.end, calendar: calendar) ?? start
         return end > start ? start < interval.end && end > interval.start : interval.contains(start)
     }
     public static func followUp(_ record: Record, calendar: Calendar = .current) -> Date? {
@@ -26,7 +36,7 @@ public enum PlannerDates {
     }
     public static func overlaps(_ records: [Record], excluding id: String, start: Date, end: Date) -> [Record] {
         records.filter { r in
-            guard r.id != id, !r.deleted, !r.done, ["task", "event"].contains(r.kind), let a = instant(r.start), let b = instant(r.end) else { return false }
+            guard r.id != id, !r.deleted, !r.done, ["task", "event"].contains(r.kind), !isAllDay(r), let a = instant(r.start), let b = instant(r.end) else { return false }
             return a < end && b > start
         }
     }

@@ -144,6 +144,7 @@ final class AppStore {
         token = try Keychain.read()
         if state.recoveryRequired == true { status = "Sync paused · review workspace recovery" }
     }
+    // Persist the complete next state before publishing it to SwiftUI.
     private func commit(_ next: SyncState) throws { try cache.save(next); state = next }
     private func requestSync() {
         Task { await sync() }
@@ -182,6 +183,7 @@ final class AppStore {
             var next = state; next.edit(record); try commit(next); requestSync(); return true
         } catch { notice = "Could not save: \(error.localizedDescription)"; return false }
     }
+    // An editor opened before recovery must not overwrite the restored workspace.
     func saveDraft(_ record: Record, workspaceVersion: UUID) -> Bool {
         guard self.workspaceVersion != workspaceVersion else { return edit(record) }
         do {
@@ -195,11 +197,13 @@ final class AppStore {
             return false
         }
     }
+    // Stable import IDs preserve local revisions, calendar overrides and deletion tombstones.
     func importRecords(_ incoming: [Record]) throws -> Int {
         var next = state; let existing = Dictionary(uniqueKeysWithValues: next.visible.map { ($0.id, $0) }); var count = 0
         for var r in incoming {
             r.fitImportedTextToWireLimits()
             if let old = existing[r.id] {
+                if old.kind == "event" && old.calendarOverride == true { continue }
                 r.revision = old.revision; r.created = old.created; r.completedAt = old.completedAt
                 if r.kind == "source" { r.project = old.project }
                 guard r != old else { continue }
@@ -228,6 +232,7 @@ final class AppStore {
         var setting = records.first { $0.id == "active-overview" } ?? Record(id: "active-overview", kind: "setting", title: "Active overview")
         setting.body = r.id; _ = edit(setting)
     }
+    // Pull first, persist attempted IDs, flush a bounded batch, then pull remote changes again.
     func sync(writeLimit: Int = 100) async {
         guard !syncing, state.recoveryRequired != true, !endpoint.isEmpty, !token.isEmpty else { return }
         syncing = true; defer { syncing = false }

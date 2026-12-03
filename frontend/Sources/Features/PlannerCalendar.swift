@@ -20,7 +20,8 @@ struct PlannerCalendar: View {
             return (0..<count).compactMap { calendar.date(byAdding: .day, value: $0, to: week.start) }
         }
         let count = mode == "Day" ? 1 : mode == "3 days" ? 3 : mode == "Week" ? 7 : 30
-        return (0..<count).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+        let first = mode == "Week" ? calendar.dateInterval(of: .weekOfYear, for: date)?.start ?? start : start
+        return (0..<count).compactMap { calendar.date(byAdding: .day, value: $0, to: first) }
     }
     private func records(_ day: Date) -> [Record] {
         store.records.filter { PlannerDates.onDay($0, day: day) }.sorted { ($0.start, $0.title) < ($1.start, $1.title) }
@@ -88,13 +89,20 @@ struct PlannerCalendar: View {
                     } else { Image(systemName: "calendar").foregroundStyle(.secondary) }
                     VStack(alignment: .leading) {
                         Text(record.title).strikethrough(record.done)
-                        if let start = PlannerDates.instant(record.start) { Text(start.formatted(date: .omitted, time: .shortened) + (PlannerDates.instant(record.end).map { " – " + $0.formatted(date: .omitted, time: .shortened) } ?? "")).font(.caption).foregroundStyle(.secondary) }
+                        if PlannerDates.isAllDay(record) { Text("All day").font(.caption).foregroundStyle(.secondary) }
+                        else if let start = PlannerDates.instant(record.start) { Text(start.formatted(date: .omitted, time: .shortened) + (PlannerDates.instant(record.end).map { " – " + $0.formatted(date: .omitted, time: .shortened) } ?? "")).font(.caption).foregroundStyle(.secondary) }
                     }
                     Spacer(minLength: 0)
-                    if record.kind == "task" { Button("Edit", systemImage: "pencil") { edit(record) }.labelStyle(.iconOnly) }
+                    Button("Edit", systemImage: "pencil") { edit(record) }.labelStyle(.iconOnly)
                 }
             }
-            Button("Add task", systemImage: "plus") { edit(Record(kind: "task", title: "", due: PlannerDates.dayKey(day))) }.font(.caption)
+            AdaptiveActions {
+                Button("Add task", systemImage: "plus") { edit(Record(kind: "task", title: "", due: PlannerDates.dayKey(day))) }.font(.caption)
+                Button("Add event", systemImage: "calendar.badge.plus") {
+                    let a = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day) ?? day
+                    edit(Record(kind: "event", title: "", start: a.ISO8601Format(), end: a.addingTimeInterval(3600).ISO8601Format()))
+                }.font(.caption)
+            }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(12).background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
     }
 }

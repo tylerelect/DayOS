@@ -1,18 +1,18 @@
 # Current implementation and verification status
 
-Documentation baseline: DayOS 0.2.3 Go-security source archive, updated 2026-12-02. Distinguish source implementation, historical automated checks, and live operator/device evidence. No percentage implies bug-free operation.
+Documentation baseline: DayOS 0.2.5 maintenance source archive, updated 2026-12-02. Distinguish source implementation, historical automated checks, and live operator/device evidence. No percentage implies bug-free operation.
 
 | Area | Current source status | Remaining acceptance / work |
 |---|---|---|
-| Calendar | Month, day, 3-day, week, agenda, responsive hourly lanes | Extend EventKit history beyond seven days; reconcile deleted external events; correct DST-day timeline; verify layouts |
+| Calendar | Month, day, 3-day, week, agenda, responsive hourly lanes, separate all-day rows and event creation/editing | Extend EventKit history beyond seven days; reconcile deleted external events; verify native layouts; repeated DST hour uses one wall-clock lane |
 | Academics | Subjects, tasks, deadlines, estimates and independent study sessions | Native SDK/device testing and scheduling UX |
 | Tasks / progress | Completion timestamps, home progress, completed filters, 84-day adaptive heatmap | Device rendering, legacy completion dates not fabricated |
 | Recurrence | Review cards, dates/gaps/confidence, web whole-group removal, three-second Undo and trash restoration | Improve matching; confirmation records decision only, no actual repeating schedule creation |
-| Task generation | On-device model suggestions and actionable calendar keyword rules | Improve relevance/context, verify Apple Intelligence/MLX; explicit acceptance only |
+| Task generation | Live daily plan plus separate saved AI viewer; local-time prompts, source-quote validation and actionable calendar keyword rules | Verify Apple Intelligence/MLX; explicit acceptance only; semantic hallucinations still possible |
 | Notifications | Native actionable Yes/Postpone/Delete, browser in-page prompts | Dismissed unchanged task follow-up, persistent browser alert deduplication; no ActivityKit/APNs/Web Push |
 | Apple Reminders | Linked two-way completion/reopening/date sync, primary writer, OS alerts | EventKit/iCloud/device tests; changes reach backend when bridge runs; temporary snooze not guaranteed to change due date |
 | Sync | One-second active polling, native durable outbox, same-record conflict review, browser durable remembered-session journal | Full offline browser startup not implemented; no guaranteed iOS background cadence |
-| Web | Responsive viewport layout, remembered token opt-in default, logout, automatic foreground/focus/network refresh | Real browser HTTPS integration; security of local token storage; logout is not token revocation |
+| Web | Responsive viewport layout, remembered token opt-in default, logout, automatic foreground/focus/network refresh, local button themes and custom web icons | Real browser HTTPS integration; security of local token storage; logout is not token revocation |
 | Native UI | Adaptive heatmap and actions, stable sync indicator using SF Symbols | Five custom SVGs not integrated; Xcode and physical-device validation of flicker, scaling, accessibility |
 | Capture/OCR | Vision/VisionKit reviewed native text, web paste and optional Tesseract.js adapter | Engine assets not bundled; install and test real OCR; never upload image for recognition |
 | ChatGPT | Exported conversation text import, chunked long chats | No official direct account-history API integration; no attachments/alternate branches |
@@ -21,9 +21,13 @@ Documentation baseline: DayOS 0.2.3 Go-security source archive, updated 2026-12-
 
 ## Verification evidence
 
+- 0.2.5 maintenance: 41 Swift core tests and portable Go/Swift/JS/TLS checks passed in a disposable Go 1.23.2 compatibility checkout; the shipped Go minimum is unchanged. Theme persistence and synthetic browser UI tests with icon and light/dark assertions passed. See [maintenance notes](MAINTENANCE.md) for exact limitations.
+
+- 0.2.4: 41 Swift core tests, Swift syntax and API-client typecheck, synthetic Chromium planner tests including editable events, all-day strip and historical overview viewer, JS recurrence/outbox/token/OCR tests. Go tests, race checks, vet and process-level TLS/recovery smoke passed in a disposable Go 1.23.2 compatibility checkout only; the distributed module still requires Go 1.27.4. Actual current-toolchain scans and Apple SDK builds are pending.
+
 - Historical UI/OCR source checks: 37 portable Swift core tests, Go unit/race/vet tests, Swift/JS/shell syntax, mocked OCR, browser outbox/replay, recurrence and token checks, HTTPS/recovery integration and synthetic browser UI checks. These results predate the final Go minimum bump; they are not a fresh test of this documentation archive.
 - Go security source change: shell/version enforcement and archive integrity checks; new compiler download was unavailable in the original build environment.
 - Operator-confirmed live deployment: Go 1.27.4 compiled server, Go tests and both vulnerability scans successful, TLS and health successful on December 2. Exact Git commit not established. See [deployment](DEPLOYMENT.md).
 - Still unverified: current native Apple SDK build, real-device UI/notifications, iCloud, live TickTick, model quality, actual Tesseract engine and full real browser TLS login flow. No dependency scan of all optional components or live penetration test has been demonstrated.
 
-No live tasks, credentials, calendar records or server configuration were changed by this documentation revision. Application code is unchanged from the input archive.
+No live tasks, credentials, calendar records or server configuration were changed. This maintenance pass changes web behavior and adds backend/native comments. Rebuild the backend for web changes; if upgrading from before 0.2.4, rebuild both native schemes too. See [calendar and overview release](CALENDAR_OVERVIEW_RELEASE.md).

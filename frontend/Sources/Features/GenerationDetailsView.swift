@@ -13,7 +13,23 @@ struct GenerationDetailsView: View {
                     Text(overview.title).font(.headline)
                     Text(overview.body).textSelection(.enabled)
                     LabeledContent("Model", value: overview.model)
-                    LabeledContent("Generated", value: overview.created)
+                    LabeledContent("Generated", value: PlannerDates.instant(overview.created)?.formatted(date: .abbreviated, time: .shortened) ?? overview.created)
+                }
+                let suggestions = store.records.filter { $0.kind == "suggestion" && !$0.done && $0.source == overview.id }
+                if !suggestions.isEmpty {
+                    Section("Suggestions from this analysis") {
+                        ForEach(suggestions) { suggestion in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(suggestion.title).font(.headline)
+                                Text(suggestion.body).textSelection(.enabled)
+                                if !suggestion.due.isEmpty { Text("Suggested due: \(suggestion.due)").font(.caption) }
+                                AdaptiveActions {
+                                    Button("Add task") { store.acceptSuggestion(suggestion) }.buttonStyle(.borderless)
+                                    Button("Dismiss") { var r = suggestion; r.done = true; _ = store.edit(r) }.buttonStyle(.borderless)
+                                }
+                            }
+                        }
+                    }
                 }
                 if let provenance = store.provenance(for: overview) {
                     Section("Generation details") {
@@ -46,7 +62,7 @@ struct GenerationDetailsView: View {
                     Text("Source version details are unavailable for this overview.").foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("Generation details")
+            .navigationTitle("Overview")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         #if os(macOS)
