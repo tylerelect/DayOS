@@ -26,10 +26,12 @@ fn client(endpoint: &str, token: &str) -> Result<(Url, Client), String> {
         .connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(15)).build().map_err(|_| "Could not initialize HTTPS client.".to_string())?;
     Ok((base, client))
 }
-pub fn snapshot(endpoint: &str, token: &str, proof: &str) -> Result<Snapshot, String> {
+pub fn snapshot(endpoint: &str, token: &str, proof: &str, base_snapshot: &Snapshot) -> Result<Snapshot, String> {
     let (base, client) = client(endpoint,token)?;
-    let mut records = BTreeMap::new(); let mut conflicts = BTreeMap::new();
-    let mut cursor = 0; let mut history = if proof.is_empty(){None}else{Some(proof.to_string())}; let mut total_bytes = 0usize;
+    let mut records = if proof.is_empty(){BTreeMap::new()}else{base_snapshot.records.iter().cloned().map(|r|(r.id.clone(),r)).collect::<BTreeMap<_,_>>()};
+    let mut conflicts = if proof.is_empty(){BTreeMap::new()}else{base_snapshot.conflicts.iter().cloned().map(|c|(c.id.clone(),c)).collect::<BTreeMap<_,_>>()};
+    let mut cursor = if proof.is_empty(){0}else{base_snapshot.cursor.max(0)};
+    let mut history = if proof.is_empty(){None}else{Some(proof.to_string())}; let mut total_bytes = 0usize;
     for _ in 0..1000 {
         let mut url = base.join("api/sync/changes").map_err(|_| "Invalid server URL.".to_string())?;
         url.query_pairs_mut().append_pair("after", &cursor.to_string());
@@ -48,7 +50,7 @@ pub fn snapshot(endpoint: &str, token: &str, proof: &str) -> Result<Snapshot, St
             if let Some(r) = c.record { records.insert(r.id.clone(), r); }
             if let Some(c) = c.conflict { conflicts.insert(c.id.clone(), c); }
         }
-        if !page.more { return Ok(Snapshot { records: records.into_values().collect(), conflicts: conflicts.into_values().collect(), history: history.unwrap_or_default() }); }
+        if !page.more { return Ok(Snapshot { records: records.into_values().collect(), conflicts: conflicts.into_values().collect(), history: history.unwrap_or_default(), cursor }); }
     }
     Err("Snapshot exceeded the preview's page limit.".into())
 }
@@ -93,12 +95,12 @@ pub fn save_journal(j:&Journal)->Result<(),String>{
 }
 pub fn sync(endpoint:&str,token:&str,mut j:Journal)->Result<Journal,String>{
     if !j.endpoint.is_empty() && j.endpoint!=endpoint {return Err("Different server: preserve or explicitly reset the local workspace first.".into());}
-    j.endpoint=endpoint.into(); j.snapshot=snapshot(endpoint,token,&j.snapshot.history)?; save_journal(&j)?;
+    j.endpoint=endpoint.into(); let baseline=j.snapshot.clone(); j.snapshot=snapshot(endpoint,token,&baseline.history,&baseline)?; save_journal(&j)?;
     while let Some(m)=j.outbox.first().cloned(){
         if j.snapshot.records.iter().any(|r|r.id==m.record.id&&r.purged){return Err("A queued record was permanently removed. Review Recovery before discarding the edit.".into());}
         let result=write(endpoint,token,&j.snapshot.history,"api/sync/mutations",&serde_json::to_value(&m).map_err(|_|"Cannot encode mutation")?)?;
         if result.record.is_none()&&result.conflict.is_none(){return Err("Missing mutation receipt".into());}
-        j.snapshot=snapshot(endpoint,token,&result.history)?;j.outbox.remove(0);save_journal(&j)?;
+        let baseline=j.snapshot.clone();j.snapshot=snapshot(endpoint,token,&result.history,&baseline)?;j.outbox.remove(0);save_journal(&j)?;
     } Ok(j)
 }
 

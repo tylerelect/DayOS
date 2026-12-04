@@ -26,6 +26,12 @@ public enum RecurrenceAnalysis {
         public let rule: String?
         public let nextDate: String?
     }
+    public struct ActivityGroup: Identifiable, Hashable, Sendable {
+        public let id: String
+        public let title: String
+        public let candidates: [Candidate]
+        public let occurrenceCount: Int
+    }
     private struct Key: Hashable {
         let title: String, scope: String, basis: String, details: String
     }
@@ -59,6 +65,16 @@ public enum RecurrenceAnalysis {
         return value.replacingOccurrences(of: #"\bwork out\b"#, with: "workout", options: .regularExpression)
             .replacingOccurrences(of: #"\bhome work\b"#, with: "homework", options: .regularExpression)
             .replacingOccurrences(of: #"\bstudying\b"#, with: "study", options: .regularExpression)
+    }
+    /// Groups display rows by activity title without merging their review identities.
+    public static func activityGroups(_ candidates: [Candidate]) -> [ActivityGroup] {
+        Dictionary(grouping: candidates, by: { normalized($0.title) })
+            .map { key, values in
+                let ordered = values.sorted { $0.id < $1.id }
+                return ActivityGroup(id: key, title: ordered[0].title, candidates: ordered,
+                                     occurrenceCount: Set(ordered.flatMap { $0.occurrences.map(\.id) }).count)
+            }
+            .sorted { $0.id < $1.id }
     }
     public static func analyze(_ records: [Record], now: Date = Date(), timeZone: TimeZone = .current) -> [Candidate] {
         var cal = Calendar(identifier: .gregorian); cal.timeZone = timeZone

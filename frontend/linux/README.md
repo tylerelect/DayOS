@@ -8,7 +8,7 @@ Ubuntu 24.04 LTS or newer is the intended target. Install a current stable Rust 
 
 ```bash
 sudo apt update
-sudo apt install build-essential pkg-config libgtk-4-dev libssl-dev librsvg2-common
+sudo apt install build-essential pkg-config libgtk-4-dev libssl-dev librsvg2-common tesseract-ocr tesseract-ocr-eng coreutils util-linux
 cd frontend/linux
 cargo build --release
 cargo run --release
@@ -35,7 +35,7 @@ This installs the binary and icon to `~/.local` (or appropriate XDG data directo
 
 Settings → Server connection connects to the DayOS HTTPS server. Install the public DayOS CA in the Linux trust store; never disable certificate checks. Enter the device token each session. Real workspace creation, editing, completion, project assignment, scheduling, priority, soft deletion, restore, conflict choice and permanent removal now have native controls and revision-checked API writes. Apple copy approval/destination is stored for an authorized Apple device to process. The private XDG data directory contains `dayos-linux/workspace.json` (mode 0600) with the snapshot and durable mutation outbox; tokens are not saved. Queued changes survive restart, retry with the same mutation ID, and are not replayed onto a different server or restored history. One outstanding edit per record is allowed until sync confirms it. Recovery can archive the prior journal before reconnecting; archived edits must be reviewed/reapplied manually. Sync is manual or triggered by edits; no automatic background polling. Purged records cannot be resurrected. Settings offers age-based retention and server compaction.
 
-**Verification boundary:** native Rust/GTK compilation and interactive testing were not available in the packaging environment. This is a substantial write-capable revision, not verified complete feature parity. Local AI, OCR, advanced recurrence review/expansion, and full time-zone-aware calendar layouts are not ported. Apple provider actions still require an authorized Apple device.
+**Verification boundary:** native Rust/GTK compilation and interactive testing were not available in the packaging environment. This is a substantial write-capable revision, not verified complete feature parity. Recurring records now appear once per title in an expandable Today panel; advanced recurrence editing/occurrence actions, local AI, and full time-zone-aware calendar layouts are not ported. Apple provider actions still require an authorized Apple device.
 
 ## Checks
 
@@ -57,3 +57,11 @@ Delivery environment: asset XML/render checks and generic CSS syntax checks perf
 ### Shared protocol compatibility
 
 The client recognizes `purged: true` and hides permanently removed tombstones. Editing is enabled; Apple operations are mediated by an authorized Apple device.
+
+## Project workload planning
+
+Projects and Today include progress bars for enabled workload plans. Open a project to edit the deadline, study settings, and import TSV rows. Use Preview workload / update progress to update section counts; Save queues the project edit. See [project planning release](../../PROJECT_PLANNING_RELEASE.md) for input data, limitations and test instructions. Linux project planning source is not yet Cargo/GTK build-tested in the release environment.
+
+### Study planning and direct screenshot OCR
+
+Open a workload-tracked project. Log study minutes and review credited workload, edit the daily history TSV, or find calendar study blocks using the saved settings. Select one or approve all reviewed blocks. For screenshot import, choose a local PNG/JPEG/WebP in the native project editor, recognize it with Tesseract and review the text before choosing Merge or Replace. See [completion update](../../PROJECT_PLANNING_COMPLETION.md) for scope and verification.

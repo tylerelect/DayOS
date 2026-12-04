@@ -4,29 +4,44 @@ import Foundation
 public struct ReminderProjection: Codable, Equatable, Sendable {
     public var done: Bool
     public var minute: Int64?
+    /// Snooze is separate from the task's scheduled follow-up time.
+    public var snoozeMinute: Int64? = nil
     public init(done: Bool, date: Date?) {
         self.done = done
         minute = date.map { Int64(floor($0.timeIntervalSince1970 / 60)) }
     }
+    public init(done: Bool, date: Date?, snoozedUntil: Date?) {
+        self.init(done: done, date: date)
+        snoozeMinute = snoozedUntil.map { Int64(floor($0.timeIntervalSince1970 / 60)) }
+    }
     public var date: Date? { minute.map { Date(timeIntervalSince1970: Double($0) * 60) } }
     public init(_ record: Record) {
-        var task = record; task.done = false
-        self.init(done: record.done, date: record.kind == "event" ? PlannerDates.calendarInstant(record.start) : PlannerDates.followUp(task))
+        var task = record; task.done = false; task.reminderSnoozedUntil = nil
+        let snooze = Self.snoozeDate(record.reminderSnoozedUntil)
+        self.init(done: record.done, date: record.kind == "event" ? PlannerDates.calendarInstant(record.start) : PlannerDates.followUp(task), snoozedUntil: snooze)
+    }
+    private static func snoozeDate(_ value: String?) -> Date? {
+        guard let value, !value.isEmpty else { return nil }
+        return PlannerDates.instant(value)
     }
 }
 
 public struct ReminderLink: Equatable, Sendable {
     public var id: String
     public var baseline: ReminderProjection
-    public init(id: String, baseline: ReminderProjection) { self.id = id; self.baseline = baseline }
+    public var hasSnoozeBaseline: Bool
+    public init(id: String, baseline: ReminderProjection) { self.id = id; self.baseline = baseline; hasSnoozeBaseline = true }
     public var url: URL? {
+        if let snooze = baseline.snoozeMinute, !(-100_000_000...100_000_000).contains(snooze) { return nil }
         var c = URLComponents(); c.scheme = "dayos-reminder"; c.host = "task"
         c.queryItems = [.init(name: "id", value: id), .init(name: "done", value: baseline.done ? "1" : "0"), .init(name: "minute", value: baseline.minute.map(String.init) ?? "none")]
+        c.path = "/v2/snooze/" + (baseline.snoozeMinute.map(String.init) ?? "none")
         return c.url
     }
     public init?(url: URL?) {
         guard let url, let c = URLComponents(url: url, resolvingAgainstBaseURL: false), c.scheme == "dayos-reminder", c.host == "task",
               let items = c.queryItems, items.count == 3,
+              Set(items.map(\.name)) == ["id", "done", "minute"],
               let id = items.first(where: { $0.name == "id" })?.value, !id.isEmpty,
               let done = items.first(where: { $0.name == "done" })?.value, ["0", "1"].contains(done),
               let minute = items.first(where: { $0.name == "minute" })?.value else { return nil }
@@ -34,9 +49,33 @@ public struct ReminderLink: Equatable, Sendable {
             guard let n = Int64(minute), (-100_000_000...100_000_000).contains(n) else { return nil }
             baseline = ReminderProjection(done: done == "1", date: Date(timeIntervalSince1970: Double(n) * 60))
         } else { baseline = ReminderProjection(done: done == "1", date: nil) }
+        if !c.path.isEmpty {
+            let parts = c.path.split(separator: "/")
+            guard parts.count == 3, parts[0] == "v2", parts[1] == "snooze" else { return nil }
+            hasSnoozeBaseline = true
+            let snooze = String(parts[2])
+            if snooze != "none" {
+                guard let n = Int64(snooze), (-100_000_000...100_000_000).contains(n) else { return nil }
+                baseline.snoozeMinute = n
+            }
+        } else {
+            hasSnoozeBaseline = false
+        }
         self.id = id
     }
     public enum Merge: Equatable, Sendable { case merged(ReminderProjection), conflict }
+    public enum AlarmSnooze: Equatable, Sendable { case snooze(Int64?), unsupported }
+    /// Legacy links may identify a canonical scheduled alarm, but cannot prove that a divergent alarm is a snooze.
+    public func snoozeFromAlarm(alarmMinute: Int64?, scheduleMinute: Int64?) -> AlarmSnooze {
+        guard let alarmMinute else {
+            return scheduleMinute == nil ? .snooze(nil) : .unsupported
+        }
+        if alarmMinute == scheduleMinute { return .snooze(nil) }
+        guard hasSnoozeBaseline else { return .unsupported }
+        let expected = baseline.snoozeMinute ?? baseline.minute
+        if alarmMinute == expected { return .snooze(baseline.snoozeMinute) }
+        return .snooze(alarmMinute)
+    }
     /// Merge independent changes; never silently resolve simultaneous incompatible date changes.
     public func merge(dayOS: ReminderProjection, apple: ReminderProjection) -> Merge {
         func field<T: Equatable>(_ old: T, _ local: T, _ remote: T) -> T? {
@@ -45,15 +84,17 @@ public struct ReminderLink: Equatable, Sendable {
             return nil
         }
         guard let done = field(baseline.done, dayOS.done, apple.done),
-              let minute = field(baseline.minute, dayOS.minute, apple.minute) else { return .conflict }
+              let minute = field(baseline.minute, dayOS.minute, apple.minute),
+              let snoozeMinute = field(baseline.snoozeMinute, dayOS.snoozeMinute, apple.snoozeMinute) else { return .conflict }
         // Removing a reminder date is ambiguous: do not erase a deadline or schedule.
         if minute == nil && dayOS.minute != nil { return .conflict }
-        var result = dayOS; result.done = done; result.minute = minute
+        var result = dayOS; result.done = done; result.minute = minute; result.snoozeMinute = snoozeMinute
         return .merged(result)
     }
     /// Postponing a Reminders due date moves the work session, preserving duration and academic deadline.
     public static func apply(_ projection: ReminderProjection, to record: Record) -> Record {
         var r = record; r.done = projection.done
+        r.reminderSnoozedUntil = projection.snoozeMinute.map { Date(timeIntervalSince1970: Double($0) * 60).ISO8601Format() } ?? ""
         if projection.minute != ReminderProjection(record).minute, let end = projection.date {
             var original = record; original.done = false
             let oldEnd = PlannerDates.instant(record.end) ?? PlannerDates.followUp(original)

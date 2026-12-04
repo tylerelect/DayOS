@@ -1,0 +1,18 @@
+---
+name: dayos-project-planning
+description: Implement and review optional project workload plans, course imports, progress, deadline calculations, and cross-client synchronization in DayOS.
+---
+
+# DayOS project planning
+
+Read `AGENTS.md`, `PROJECT_PLANNING_RELEASE.md`, `docs/API.md`, and the native navigation skills. Keep Projects the primary surface; Home can show compact active-project summaries. Respect the native theme, independent tab paths and normal pushed Apple project details; preserve the existing Linux GTK theme. Do not add a CCNA-only navigation tab.
+
+Workload plans are optional project record metadata, not new global tasks. Support exact rows and aggregate section rows. Use stable project IDs, preserve completed progress and avoid counting both a section aggregate and the individual lessons it represents. Do not fabricate missing lesson lengths; identify proportional partial-runtime estimates. Keep additional study time separate from listed runtime; group extras are credited only when the section completes. Never label a workload estimate as proof of exam readiness.
+
+Use deterministic local calculations, not AI, for progress and deadline targets. Mirror the wire contract and tests in Swift, JavaScript, Go validation and Rust. Always show completed item count as well as workload fraction. Date-only calculations are inclusive and DST-safe; no hidden calendar changes, network calls or AI writes. Existing clients omit the plan, so preserve plan and target metadata on legacy writes; explicit disabled plans keep imported data. Use the existing durable outbox and conflict flow. Imports are user-reviewed replacement drafts, never silent merges. New per-item completion controls require an explicit action; drafts are saved through existing mutation APIs. Do not purge active workload history through task cleanup.
+
+Run `tests/check.sh`, `tests/project_plan_browser_smoke.py`, `cargo test` and `cargo check` from `frontend/linux/` on an equipped machine, plus focused Apple device/simulator checks. Record exact failures, skipped checks, and judgment estimates. Do not claim native parity merely from Swift parsing or Rust source edits. Do not deploy automatically.
+
+Custom weekday masks and daily capacity are optional wire fields; preserve them on legacy writes, and validate masks against `studyDays`. Capacity forecasts assume the same capacity per selected day; never call that historical pace or a calendar booking. Recognized curriculum text is parsed only into section aggregates; do not silently merge conflicting duplicate sections or invent missing runtimes. Require review before replacing a draft. Apple Vision and optional same-origin web OCR stay local; Linux accepts copied OCR text and local screenshot selection through bounded system Tesseract. The notification-opened postpone sheet must use the durable store for complete, confirmed delete and reschedule, reject stale/recovery/conflict states, and refresh reminders.
+
+Study history is a distinct optional daily log, preserved when older clients omit it. Do not infer actual time or mark lesson progress from scheduled time. Calendar allocation uses materialized commitments across profiles, local civil dates, daily capacity and prior reservations; only book reviewed slots via durable record edits. Revalidate at approval and keep Go transactional overlap checks. Never auto-move existing or external calendar records. Merging recognized sections preserves exact rows and existing completion, reports mismatches, and still requires saving the reviewed draft. See PROJECT_PLANNING_COMPLETION.md.

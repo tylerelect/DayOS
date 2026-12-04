@@ -8,15 +8,17 @@ import UIKit
 
 @MainActor final class AppleImportBatch {
     fileprivate let workspaceVersion: UUID
+    fileprivate let stateVersion: UInt64
     fileprivate var state: SyncState
     fileprivate var recordsByID: [String: Record]
     fileprivate var pendingByID: [String: Mutation]
     fileprivate var pendingIndices: [String: Int]
     fileprivate var unresolvedIDs: Set<String>
 
-    fileprivate init(state: SyncState, workspaceVersion: UUID) {
+    fileprivate init(state: SyncState, workspaceVersion: UUID, stateVersion: UInt64) {
         self.state = state
         self.workspaceVersion = workspaceVersion
+        self.stateVersion = stateVersion
         self.recordsByID = Dictionary(uniqueKeysWithValues: state.allRecords.map { ($0.id, $0) })
         self.pendingByID = Dictionary(grouping: state.pending, by: { $0.record.id }).compactMapValues(\.last)
         self.pendingIndices = Dictionary(state.pending.enumerated().map { ($0.element.record.id, $0.offset) }, uniquingKeysWith: { _, new in new })
@@ -29,10 +31,13 @@ import UIKit
             let coalesces = previousIndex.map { !state.attempted.contains(state.pending[$0].id) && state.pending[$0].base == record.revision } ?? false
             let previousCount = state.pending.count
             state.edit(record, coalescingAt: previousIndex)
-            recordsByID[record.id] = record
+            guard state.records[record.id]?.purged != true, record.purged != true else { continue }
             if state.pending.count > previousCount { pendingIndices[record.id] = state.pending.count - 1 }
             let index = coalesces ? previousIndex : pendingIndices[record.id]
-            if let index, state.pending[index].record.id == record.id { pendingByID[record.id] = state.pending[index] }
+            if let index, state.pending.indices.contains(index), state.pending[index].record.id == record.id {
+                pendingByID[record.id] = state.pending[index]
+                recordsByID[record.id] = state.pending[index].record
+            } else if let saved = state.records[record.id] { recordsByID[record.id] = saved }
         }
     }
 }
@@ -47,6 +52,9 @@ final class AppStore {
     let appleCalendar = AppleCalendarExport()
     private let cache: LocalCache
     private(set) var state: SyncState
+    private var projection: WorkspaceProjection
+    @ObservationIgnored private(set) var stateVersion: UInt64 = 0
+    @ObservationIgnored private var syncRequested = false
     private(set) var endpoint: String
     private var token: String
     private(set) var connected = false
@@ -55,6 +63,7 @@ final class AppStore {
     private(set) var status = "Offline · local workspace"
     var notice: String?
     var postponeID: String?
+    var reminderSnoozeID: String?
     var generating = false
     private(set) var macWorkers: [MacWorker] = []
     private(set) var macStatusChecked: Date?
@@ -319,6 +328,9 @@ final class AppStore {
         case .wait:
             return
         case .conflict:
+            // Repeated scans of the same unresolved Apple version must not create more edits.
+            if local.appleObserved == observed, local.appleResolution == nil, local.appleIssue != nil,
+               local.appleRecurringEvent == before.appleRecurringEvent, local.appleRecurringReminder == before.appleRecurringReminder { return }
             local.appleObserved = observed
             local.appleResolution = nil
             // Keep the comparison short and the original values in their respective stores.
@@ -327,7 +339,7 @@ final class AppStore {
             } else {
                 local.appleIssue = local.deleted
                     ? "Apple changed since the last sync. Review this item before removing it."
-                    : remote.differences(from: local).joined(separator: "\n").prefix(1800).description
+                    : remote.originalAppleDifferences(from: local).joined(separator: "\n").prefix(1800).description
             }
             if local != before {
                 if let batch { batch.stage([local]) } else { try persistEdit(local) }
@@ -355,7 +367,9 @@ final class AppStore {
         if local.kind == "event" {
             local.start = observed.start
             local.end = observed.end
-            local.allDay = observed.allDay
+            // Legacy records may intentionally leave this field unspecified. Apple’s
+            // `false` is not evidence that the old DayOS value was explicitly false.
+            if local.allDay != nil || observed.allDay == true { local.allDay = observed.allDay }
             local.calendarOverride = nil
         } else {
             local.due = observed.due
@@ -363,17 +377,16 @@ final class AppStore {
         }
     }
 
-    var appleConflicts: [Record] {
-        state.allRecords.filter { $0.appleIssue != nil }.sorted { $0.title < $1.title }
-    }
-    var conflictAttentionCount: Int {
-        state.conflicts.values.filter { !$0.resolved }.count + state.allRecords.filter { $0.appleIssue != nil }.count
-    }
+    var appleConflicts: [Record] { projection.appleIssues }
+    var conflictAttentionCount: Int { projection.conflictAttentionCount }
+    var allWorkspaceRecords: [Record] { projection.all }
+    var pendingRecordIDs: Set<String> { projection.pendingRecordIDs }
+    var blockedRecordIDs: Set<String> { projection.blockedRecordIDs }
 
     func refreshSources() async {
         guard !sourceRefreshBusy, state.recoveryRequired != true else { return }; sourceRefreshBusy = true; defer { sourceRefreshBusy = false }
         var messages: [String] = []
-        if calendarAutoImport || originalCalendarWrites { do { try await calendarImport.refresh(self); messages.append("Calendar checked") } catch { messages.append("Calendar: \(error.localizedDescription)") } }
+        if calendarAutoImport || originalCalendarWrites { do { try await calendarImport.refresh(self); messages.append("Apple Calendar checked") } catch { messages.append("Apple Calendar: \(error.localizedDescription)") } }
         await appleCalendar.refresh(store: self)
         #if os(macOS)
         if mailAutoImport { do { let n = try importRecords(try await MailImport.read()); messages.append("Mail: \(n) changes") } catch { messages.append("Mail: \(error.localizedDescription)") } }
@@ -383,38 +396,78 @@ final class AppStore {
     }
     func refreshTaskNotifications(force: Bool = false) async {
         await appleReminders.refresh(store: self, force: force)
+        guard TaskReminders.enabled else { return }
         await TaskReminders.refresh(records: reminderRecords.filter { !appleReminders.covered.contains($0.id) }, force: force)
     }
     func refreshAppleCalendar() async { await appleCalendar.refresh(store: self) }
-    var records: [Record] { state.visible }
+    var records: [Record] { projection.visible }
     var reminderRecords: [Record] {
         guard state.recoveryRequired != true else { return [] }
-        let ids = Set(unresolved.flatMap { [$0.local.id, $0.server.id] })
-        return records.filter { !ids.contains($0.id) && $0.appleIssue == nil }
+        return records.filter { $0.kind == "task" && !blockedRecordIDs.contains($0.id) && $0.appleIssue == nil }
     }
-    var unresolved: [Conflict] { state.conflicts.values.filter { !$0.resolved }.sorted { $0.id < $1.id } }
+    var unresolved: [Conflict] { projection.unresolved }
     var activeOverview: Record? {
         let overviews = records.filter { $0.kind == "overview" }.sorted { $0.created > $1.created }
         let selected = records.first { $0.id == "active-overview" }?.body
         return overviews.first { $0.id == selected } ?? overviews.first
     }
     init() throws {
-        cache = try LocalCache(); state = try cache.load()
+        let localCache = try LocalCache()
+        let loaded = try localCache.load()
+        cache = localCache; state = loaded; projection = WorkspaceProjection(state: loaded)
         endpoint = UserDefaults.standard.string(forKey: "DayOS.endpoint") ?? ""
         token = try Keychain.read()
         if state.recoveryRequired == true { status = "Sync paused · review workspace recovery" }
     }
     // Persist the complete next state before publishing it to SwiftUI.
-    private func commit(_ next: SyncState) throws { try cache.save(next); state = next }
-    func beginAppleImportBatch() -> AppleImportBatch { AppleImportBatch(state: state, workspaceVersion: workspaceVersion) }
+    private func publish(_ next: SyncState, projection prepared: WorkspaceProjection) {
+        stateVersion &+= 1
+        if projection != prepared { projection = prepared }
+        state = next
+    }
+    private func commit(_ next: SyncState) throws {
+        guard next != state else { return }
+        try cache.save(next)
+        let projectionChanged = next.records != state.records || next.pending != state.pending || next.conflicts != state.conflicts
+        publish(next, projection: projectionChanged ? WorkspaceProjection(state: next) : projection)
+    }
+    // Prepare the JSON/diff and read model away from the UI actor. Only SwiftData's
+    // final transaction stays on its owning actor. Reapply to the latest state if a user edits during preparation.
+    private func commitSync<T: Sendable>(_ transform: @escaping @Sendable (inout SyncState) -> T) async throws -> T {
+        for _ in 0..<3 {
+            guard state.recoveryRequired != true else { throw SyncTransportError.historyChanged }
+            let base = state, generation = stateVersion
+            let (proposed, plan, prepared, result) = try await Task.detached(priority: .utility) {
+                var next = base
+                let result = transform(&next)
+                return (next, try LocalCache.prepare(from: base, to: next), WorkspaceProjection(state: next), result)
+            }.value
+            guard generation == stateVersion else { continue }
+            if proposed != state {
+                try cache.apply(plan, state: proposed)
+                publish(proposed, projection: prepared)
+            }
+            return result
+        }
+        // Bounded retries: ongoing local editing must not starve durable acknowledgments.
+        guard state.recoveryRequired != true else { throw SyncTransportError.historyChanged }
+        var next = state; let result = transform(&next); try commit(next); return result
+    }
+    func beginAppleImportBatch() -> AppleImportBatch { AppleImportBatch(state: state, workspaceVersion: workspaceVersion, stateVersion: stateVersion) }
     func finishAppleImportBatch(_ batch: AppleImportBatch) throws {
-        guard batch.workspaceVersion == workspaceVersion else { throw AppError(message: "Workspace changed during Calendar import.") }
+        guard batch.workspaceVersion == workspaceVersion, batch.stateVersion == stateVersion else { throw AppError(message: "Workspace changed during Calendar import.") }
         guard batch.state != state else { return }
         try commit(batch.state)
         requestSync()
     }
-    private func requestSync() {
-        Task { await sync() }
+    func requestSync() {
+        guard !endpoint.isEmpty, !state.pending.isEmpty, !syncRequested, !syncing, !calendarImport.isBusy else { return }
+        syncRequested = true
+        Task {
+            await Task.yield()
+            syncRequested = false
+            await sync()
+        }
     }
     func configure(endpoint text: String, token key: String) async throws {
         let url = try APIClient.validatedURL(text)
@@ -454,7 +507,12 @@ final class AppStore {
             throw AppError(message: "This item was permanently removed.")
         }
         var next = state
-        for record in records { next.edit(record) }
+        var pendingIndices = Dictionary(next.pending.enumerated().map { ($0.element.record.id, $0.offset) }, uniquingKeysWith: { _, new in new })
+        for record in records {
+            let previousCount = next.pending.count
+            next.edit(record, coalescingAt: pendingIndices[record.id])
+            if next.pending.count > previousCount { pendingIndices[record.id] = next.pending.count - 1 }
+        }
         try commit(next)
         requestSync()
     }
@@ -462,8 +520,27 @@ final class AppStore {
         do { try persistEdit(record); return true }
         catch { notice = "Could not save: \(error.localizedDescription)"; return false }
     }
+    @discardableResult func snoozeReminder(_ record: Record, until: Date?) -> Bool {
+        guard record.kind == "task", !record.done, !record.deleted,
+              records.contains(record), record.appleIssue == nil,
+              !blockedRecordIDs.contains(record.id), state.recoveryRequired != true else { return false }
+        var updated = record
+        updated.reminderSnoozedUntil = until.map { $0.ISO8601Format() } ?? ""
+        guard edit(updated) else { return false }
+        if record.appleLink != nil {
+            notice = "Saved in DayOS. The managed Apple alarm is syncing when supported; DayOS keeps a local alert if it needs review."
+        } else if record.appleBaseline != nil {
+            notice = "Snoozed in DayOS. The original Apple reminder is unchanged and may alert at its original time."
+        }
+        Task { await refreshTaskNotifications(force: true) }
+        return true
+    }
     // An editor opened before recovery must not overwrite the restored workspace.
     func saveDraft(_ record: Record, workspaceVersion: UUID) -> Bool {
+        guard state.recoveryRequired != true else {
+            notice = "Workspace recovery is required before saving this draft."
+            return false
+        }
         guard self.workspaceVersion != workspaceVersion else { return edit(record) }
         do {
             var next = state
@@ -487,6 +564,7 @@ final class AppStore {
                 if old.kind == "event" && old.calendarOverride == true { continue }
                 r.revision = old.revision; r.created = old.created; r.completedAt = old.completedAt
                 r.profile = old.profile; r.recurrence = old.recurrence; r.appleLink = old.appleLink; r.appleApproved = old.appleApproved; r.appleTarget = r.appleTarget ?? old.appleTarget
+                if old.kind == "event", old.allDay == nil, r.allDay == false { r.allDay = nil }
                 if r.kind == "source" { r.project = old.project }
                 guard r != old else { continue }
                 // Don't silently replace a user-edited imported record. Preserve the source as a separate capture if needed.
@@ -503,14 +581,17 @@ final class AppStore {
     }
     func saveGeneration(_ records: [Record], overview: Record) throws {
         var next = state
+        var pendingIndices = Dictionary(next.pending.enumerated().map { ($0.element.record.id, $0.offset) }, uniquingKeysWith: { _, new in new })
         for var record in records {
             record.fitImportedTextToWireLimits()
-            next.edit(record)
+            let previousCount = next.pending.count
+            next.edit(record, coalescingAt: pendingIndices[record.id])
+            if next.pending.count > previousCount { pendingIndices[record.id] = next.pending.count - 1 }
         }
         var setting = self.records.first { $0.id == "active-overview" } ??
             Record(id: "active-overview", kind: "setting", title: "Active overview")
         setting.body = overview.id
-        next.edit(setting)
+        next.edit(setting, coalescingAt: pendingIndices[setting.id])
         try commit(next)
         requestSync()
     }
@@ -519,8 +600,8 @@ final class AppStore {
         setting.body = r.id; _ = edit(setting)
     }
     // Pull first, persist attempted IDs, flush a bounded batch, then pull remote changes again.
-    func sync(writeLimit: Int = 100) async {
-        guard !syncing, !calendarImport.isBusy, state.recoveryRequired != true, !endpoint.isEmpty, !token.isEmpty else { return }
+    func sync(writeLimit: Int = 100, preparingCalendarImport: Bool = false) async {
+        guard !syncing, (!calendarImport.isBusy || preparingCalendarImport), state.recoveryRequired != true, !endpoint.isEmpty, !token.isEmpty else { return }
         syncing = true; defer { syncing = false }
         do {
             let api = try client()
@@ -530,24 +611,50 @@ final class AppStore {
                 return
             }
             try await pull(api)
-            // A bound avoids starving pull/UI if a large inbox is imported during sync.
-            for _ in 0..<writeLimit {
-                try Task.checkCancellation()
-                guard let mutation = state.pending.first, let history = state.history else { break }
-                if !state.attempted.contains(mutation.id) {
-                    var next = state; next.markAttempted(mutation.id); try commit(next)
+            // Durably freeze the whole write window once. This avoids one SwiftData save per
+            // 24 records while keeping every unsent payload immutable and replayable.
+            let frozen = state.pendingBatch(limit: writeLimit)
+            if !frozen.isEmpty, state.history != nil {
+                var marked = state; marked.markAttempted(frozen); try commit(marked)
+                var offset = 0
+                var acknowledged: [(Mutation, SyncResult)] = []
+                var denied: [(Mutation, RecoveryItem.Rejection)] = []
+                var failure: Error?
+                while offset < frozen.count {
+                    do {
+                        try Task.checkCancellation()
+                        let end = min(offset + 48, frozen.count)
+                        let batch = Array(frozen[offset..<end])
+                        guard let history = state.history else { break }
+                        var batchHistory = history
+                        for mutation in batch {
+                            do {
+                                try Task.checkCancellation()
+                                guard state.recoveryRequired != true else { throw SyncTransportError.historyChanged }
+                                let result = try await api.send(mutation, history: batchHistory)
+                                acknowledged.append((mutation, result))
+                                if let nextHistory = result.history { batchHistory = nextHistory }
+                            } catch let error as DayOSHTTPError where error.status == 400 || error.status == 409 {
+                                denied.append((mutation, error.status == 400 ? .invalid : .duplicate))
+                            } catch { failure = error; break }
+                        }
+                        offset = end
+                    } catch { failure = error }
+                    if failure != nil { break }
+                    await Task.yield()
                 }
-                do {
-                    let result = try await api.send(mutation, history: history)
-                    var next = state
-                    next.accept(mutation, result: result)
-                    try commit(next)
-                } catch let error as DayOSHTTPError where error.status == 400 || error.status == 409 {
-                    var next = state
-                    let count = next.quarantine(mutation, rejection: error.status == 400 ? .invalid : .duplicate)
-                    try commit(next)
-                    notice = "\(count) edit(s) moved to Recovery for review. Other records can still sync."
+                // Apply all receipts in one durable transaction. Unanswered IDs remain
+                // attempted and immutable, so cancellation or a lost response is replayable.
+                if !acknowledged.isEmpty || !denied.isEmpty {
+                    let acknowledgedBatch = acknowledged
+                    let deniedBatch = denied
+                    let count = try await commitSync { next in
+                        next.acceptBatch(acknowledgedBatch)
+                        return deniedBatch.reduce(0) { $0 + next.quarantine($1.0, rejection: $1.1) }
+                    }
+                    if count > 0 { notice = "\(count) edit(s) moved to Recovery for review. Other records can still sync." }
                 }
+                if let failure { throw failure }
             }
             try await pull(api)
             if !connected { connected = true }
@@ -564,7 +671,7 @@ final class AppStore {
             let page = try await api.changes(after: state.cursor, history: state.history)
             guard page.reset != true else { throw SyncTransportError.historyChanged }
             if page.cursor == state.cursor && page.changes.isEmpty && page.history == state.history && !page.more { return }
-            var next = state; next.apply(page); try commit(next)
+            _ = try await commitSync { $0.apply(page) }
             more = page.more
         }
     }
@@ -658,6 +765,7 @@ final class AppStore {
         catch {
             connected = false
             state.recoveryRequired = true
+            stateVersion &+= 1
             status = "Sync paused · could not save recovery state"
             notice = error.localizedDescription
         }

@@ -18,6 +18,21 @@ import DayCore
     private var busy = false
     private var nextCheck = Date.distantPast
 
+    private var authorizationStatus: EKAuthorizationStatus {
+        EKEventStore.authorizationStatus(for: .reminder)
+    }
+
+    private var unavailableStatus: String {
+        switch authorizationStatus {
+        case .notDetermined:
+            return "Reminders access has not been granted. Choose an integration mode to allow access."
+        case .denied, .restricted:
+            return "Reminders access is denied. Allow DayOS in Privacy & Security settings."
+        default:
+            return "Reminders access is unavailable. Check Privacy & Security settings."
+        }
+    }
+
     func setMode(_ value: Mode) async {
         mode = value; covered = []; missingOriginals = []; nextCheck = .distantPast
         UserDefaults.standard.set(value.rawValue, forKey: "DayOS.appleReminderMode")
@@ -25,7 +40,7 @@ import DayCore
         do {
             let allowed = try await eventStore.requestFullAccessToReminders()
             guard mode == value else { return }
-            status = allowed ? "Waiting for DayOS list" : "Reminders access denied; enable in Privacy settings."
+            status = allowed ? "Waiting for DayOS list" : unavailableStatus
         } catch { status = "Reminders permission: \(error.localizedDescription)" }
     }
 
@@ -35,12 +50,34 @@ import DayCore
         return (c.calendar ?? Calendar.current).date(from: c)
     }
     private func writeDate(_ date: Date?, to reminder: EKReminder) {
-        reminder.alarms = nil
         guard let date else { reminder.startDateComponents = nil; reminder.dueDateComponents = nil; return }
         var c = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: date)
         c.calendar = Calendar.current; c.timeZone = Calendar.current.timeZone
         reminder.startDateComponents = c; reminder.dueDateComponents = c
-        reminder.addAlarm(EKAlarm(absoluteDate: date))
+    }
+    private enum ManagedAlarm { case value(Date?), unsupported }
+    /// Managed copies use one absolute alarm. Never rewrite an alarm set with other semantics.
+    private func managedAlarm(_ reminder: EKReminder, link: ReminderLink) -> ManagedAlarm {
+        let alarms = reminder.alarms ?? []
+        guard alarms.count <= 1 else { return .unsupported }
+        let scheduleMinute = date(reminder).map { Int64(floor($0.timeIntervalSince1970 / 60)) }
+        let alarmMinute: Int64?
+        if let alarm = alarms.first {
+            guard alarm.structuredLocation == nil, alarm.relativeOffset == 0,
+                  let absolute = alarm.absoluteDate else { return .unsupported }
+            alarmMinute = Int64(floor(absolute.timeIntervalSince1970 / 60))
+        } else { alarmMinute = nil }
+        switch link.snoozeFromAlarm(alarmMinute: alarmMinute, scheduleMinute: scheduleMinute) {
+        case .snooze(let minute): return .value(minute.map { Date(timeIntervalSince1970: Double($0) * 60) })
+        case .unsupported: return .unsupported
+        }
+    }
+    private func writeManagedAlarm(_ date: Date?, to reminder: EKReminder) {
+        reminder.alarms = date.map { [EKAlarm(absoluteDate: $0)] }
+    }
+    private func projection(_ reminder: EKReminder, link: ReminderLink) -> ReminderProjection? {
+        guard case .value(let snooze) = managedAlarm(reminder, link: link) else { return nil }
+        return ReminderProjection(done: reminder.isCompleted, date: date(reminder), snoozedUntil: snooze)
     }
     // Return only Sendable identifiers from EventKit's callback, not EKObjects across actors.
     private func identifiers(in lists: [EKCalendar]) async -> [String]? {
@@ -50,6 +87,13 @@ import DayCore
                 continuation.resume(returning: reminders?.map(\.calendarItemIdentifier))
             }
         }
+    }
+    private func containerID(_ list: EKCalendar) -> String {
+        let localOnly = list.source.sourceType == .local
+        let scope = CalendarIdentity.portableSource(localIdentifier: list.source.sourceIdentifier,
+            title: list.source.title, type: String(list.source.sourceType.rawValue), localOnly: localOnly)
+        return Capture.stableID("container", CalendarIdentity.container(source: scope,
+            title: localOnly ? list.calendarIdentifier : list.title, type: String(list.type.rawValue)))
     }
     private func originalID(_ item: EKReminder) -> String {
         // External identifiers survive a local EventKit database rebuild. Collisions are ambiguous.
@@ -98,7 +142,7 @@ import DayCore
                 guard remote.title.utf8.count <= 1000, remote.body.utf8.count <= 200000 else {
                     throw AppError(message: "Reminder exceeds DayOS text limits.")
                 }
-                remote.appleContainer = Capture.stableID("container", item.calendar.calendarIdentifier)
+                remote.appleContainer = containerID(item.calendar)
                 remote.fitImportedTextToWireLimits()
                 try store.reconcileApple(remote, writer: true, batch: batch) { local in
                     guard item.calendar.allowsContentModifications else { throw AppError(message: "Read-only reminder list.") }
@@ -131,7 +175,7 @@ import DayCore
     }
     private func missing(_ records: [Record], among reminders: [EKReminder], lists: [EKCalendar]) -> [Record] {
         let observed = Set(reminders.map { originalID($0) })
-        let containers = Set(lists.map { Capture.stableID("container", $0.calendarIdentifier) })
+        let containers = Set(lists.flatMap { [containerID($0), Capture.stableID("container", $0.calendarIdentifier)] })
         return records.filter { record in
             record.id.hasPrefix("reminder-") && record.appleBaseline != nil && !record.deleted
                 && record.appleContainer.map(containers.contains) == true && !observed.contains(record.id)
@@ -151,7 +195,7 @@ import DayCore
         guard mode == .writer, store.originalReminderSyncEnabled, workspace == store.workspaceVersion,
               EKEventStore.authorizationStatus(for: .reminder) == .fullAccess, !Task.isCancelled,
               reminders.count == ids.count, !store.syncing, store.state.recoveryRequired != true,
-              store.endpoint.isEmpty || (store.connected && !store.state.pending.contains { $0.record.id == record.id }),
+              store.endpoint.isEmpty || (store.connected && !store.pendingRecordIDs.contains(record.id)),
               store.records.contains(record), !store.unresolved.contains(where: { $0.local.id == record.id || $0.server.id == record.id }),
               missing([record], among: reminders, lists: lists) == [record] else {
             throw AppError(message: "The reminder, workspace, or list changed. Refresh and review it again.")
@@ -175,7 +219,11 @@ import DayCore
         missingOriginals = []
         let currentMode = mode
         let originals = currentMode == .writer && store.originalReminderSyncEnabled
-        guard EKEventStore.authorizationStatus(for: .reminder) == .fullAccess else { covered = []; status = "Reminders access unavailable; using local alert fallback."; return }
+        guard authorizationStatus == .fullAccess else {
+            covered = []
+            status = unavailableStatus + " DayOS notifications are used when enabled."
+            return
+        }
         // Explicit named list only; never write to a default or unrelated list.
         let allLists = eventStore.calendars(for: .reminder)
         let copyLists = allLists.filter { $0.title == "DayOS" && $0.allowsContentModifications }
@@ -192,7 +240,7 @@ import DayCore
             missingOriginals = missing(store.records, among: reminders, lists: selected)
         }
         var issues: [String] = []
-        if originals {
+        if originals, store.endpoint.isEmpty || (store.connected && store.state.history != nil) {
             let batch = store.beginAppleImportBatch()
             issues = syncOriginals(reminders.filter { ReminderLink(url: $0.url) == nil }, store: store, batch: batch)
             do { try store.finishAppleImportBatch(batch) }
@@ -204,8 +252,8 @@ import DayCore
             status = (issues.first ?? (originals ? "Original reminders checked. Create one writable DayOS list for approved copies." : "Create one writable DayOS list for approved copies.")) + missingSummary
             return
         }
-        let blocked = Set(store.unresolved.flatMap { [$0.local.id, $0.server.id] })
-        let records = Dictionary(uniqueKeysWithValues: store.state.allRecords.filter {
+        let blocked = store.blockedRecordIDs
+        let records = Dictionary(uniqueKeysWithValues: store.allWorkspaceRecords.filter {
             $0.deleted ? ["task", "event"].contains($0.kind) : ($0.kind == "task" ? ($0.appleTarget ?? "reminders") == "reminders" : $0.kind == "event" && $0.appleTarget == "reminders")
         }.map { ($0.id, $0) })
         var existing: [String: [EKReminder]] = [:]
@@ -228,7 +276,7 @@ import DayCore
                 issues.append("Unsupported recurrence rule for \(record.title)"); continue
             }
             if record.deleted {
-                let pending = !store.endpoint.isEmpty && store.state.pending.contains { $0.record.id == id }
+                let pending = !store.endpoint.isEmpty && store.pendingRecordIDs.contains(id)
                 if record.appleDeleteRequested == true, record.appleIssue == nil,
                    (record.appleBaseline == nil || record.appleOriginalRemoved == true),
                    let item, let link = ReminderLink(url: item.url), link.id == id {
@@ -236,7 +284,7 @@ import DayCore
                     guard observedCopy == (linkedCopyFingerprint(item) ?? record.appleCopyBaseline ?? copyFingerprint(title: record.title, rules: rules)) else {
                         issues.append("Apple reminder copy changed: \(record.title)"); continue
                     }
-                    guard link.baseline == ReminderProjection(done: item.isCompleted, date: date(item)), canWrite, !pending else { continue }
+                    guard let apple = projection(item, link: link), link.baseline == apple, canWrite, !pending else { continue }
                     do {
                         try eventStore.remove(item, commit: true)
                         var removed = record
@@ -253,10 +301,10 @@ import DayCore
             }
             let local = ReminderProjection(record)
             // Avoid exporting unacknowledged changes in a paired workspace; the durable DayOS outbox remains authoritative.
-            let pending = !store.endpoint.isEmpty && store.state.pending.contains { $0.record.id == id }
+            let pending = !store.endpoint.isEmpty && store.pendingRecordIDs.contains(id)
             if record.appleApproved != true {
-                if let item, ReminderLink(url: item.url) != nil,
-                   ReminderProjection(done: item.isCompleted, date: date(item)) == local { verified.insert(id) }
+                if let item, let link = ReminderLink(url: item.url),
+                   projection(item, link: link) == local { verified.insert(id) }
                 continue
             }
             do {
@@ -272,7 +320,9 @@ import DayCore
                             issues.append("Apple reminder copy changed: \(record.title)"); continue
                         }
                     }
-                    let apple = ReminderProjection(done: item.isCompleted, date: date(item))
+                    guard let apple = projection(item, link: link) else {
+                        issues.append("Apple alarm changed in an unsupported way: \(record.title). Keep one absolute DayOS alarm or review it manually."); continue
+                    }
                     if apple == local { verified.insert(id) }
                     guard canWrite, !pending else { continue }
                     guard case .merged(let merged) = link.merge(dayOS: local, apple: apple) else {
@@ -299,6 +349,11 @@ import DayCore
                     if merged != apple || link.baseline != merged || item.title != record.title || recurrenceChanged || linkedCopyFingerprint(item) != desiredCopy {
                         item.title = record.title
                         if merged.minute != apple.minute || merged.minute != link.baseline.minute { writeDate(merged.date, to: item) }
+                        let desiredAlarm = merged.snoozeMinute.map { Date(timeIntervalSince1970: Double($0) * 60) } ?? merged.date
+                        let observedAlarm = (item.alarms ?? []).first?.absoluteDate
+                        if observedAlarm.map({ Int64(floor($0.timeIntervalSince1970 / 60)) }) != desiredAlarm.map({ Int64(floor($0.timeIntervalSince1970 / 60)) }) {
+                            writeManagedAlarm(desiredAlarm, to: item)
+                        }
                         if item.isCompleted != merged.done { item.isCompleted = merged.done }
                         guard let url = linkedURL(id, projection: merged, copyFingerprint: desiredCopy) else {
                             throw AppError(message: "Could not encode the DayOS reminder link.")
@@ -324,6 +379,7 @@ import DayCore
                     reminder.url = url
                     reminder.recurrenceRules = rules
                     writeDate(local.date, to: reminder)
+                    writeManagedAlarm(local.snoozeMinute.map { Date(timeIntervalSince1970: Double($0) * 60) } ?? local.date, to: reminder)
                     try eventStore.save(reminder, commit: true)
                     var linked = record
                     linked.appleLink = reminder.calendarItemIdentifier

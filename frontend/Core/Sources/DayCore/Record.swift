@@ -11,8 +11,10 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
     public var end: String
     public var done: Bool
     public var completedAt: String? = nil
+    public var reminderSnoozedUntil: String? = nil
     public var parent: String? = nil
     public var estimatedMinutes: Int? = nil
+    public var projectPlan: ProjectPlan? = nil
     public var priority: String? = nil
     public var purged: Bool? = nil
     public var allDay: Bool? = nil
@@ -100,6 +102,21 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
         return String(decoding: bytes[..<end], as: UTF8.self)
     }
 
+    public func originalAppleDifferences(from other: Self) -> [String] {
+        var result: [String] = []
+        if title != other.title { result.append("Title: \(other.title) → \(title)") }
+        if body != other.body { result.append("Apple notes differ") }
+        if kind == "event" {
+            if canonicalAppleDate(start) != other.canonicalAppleDate(other.start) { result.append("Start: \(other.start) → \(start)") }
+            if canonicalAppleDate(end) != other.canonicalAppleDate(other.end) { result.append("End: \(other.end) → \(end)") }
+            if (allDay == true) != (other.allDay == true) { result.append("All-day setting differs") }
+        } else {
+            if due != other.due { result.append("Due: \(other.due) → \(due)") }
+            if done != other.done { result.append(done ? "Apple marked complete" : "Apple reopened") }
+        }
+        return result.isEmpty ? ["Apple sync baseline requires review."] : result
+    }
+
     public func differences(from other: Self) -> [String] {
         var result: [String] = []
         if kind != other.kind { result.append("Type: \(other.kind) → \(kind)") }
@@ -111,6 +128,7 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
         if body != other.body { result.append("Details differ") }
         if project != other.project { result.append("Project: \(other.project.isEmpty ? "None" : other.project) → \(project.isEmpty ? "None" : project)") }
         if parent != other.parent { result.append("Parent: \(other.parent ?? "None") → \(parent ?? "None")") }
+        if projectPlan != other.projectPlan { result.append("Project plan: \(other.projectPlan?.reviewDescription ?? "None") → \(projectPlan?.reviewDescription ?? "None")") }
         if estimatedMinutes != other.estimatedMinutes { result.append("Planned minutes: \(other.estimatedMinutes.map { String($0) } ?? "None") → \(estimatedMinutes.map { String($0) } ?? "None")") }
         if !sameScheduleValue(start, other.start) { result.append("Start: \(other.scheduleValue(other.start)) → \(scheduleValue(start))") }
         if !sameScheduleValue(end, other.end) { result.append("End: \(other.scheduleValue(other.end)) → \(scheduleValue(end))") }
@@ -132,7 +150,15 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
             guard old != new else { return }
             result.append("\(label): \(old.map { $0 ? "Yes" : "No" } ?? "Unspecified") → \(new.map { $0 ? "Yes" : "No" } ?? "Unspecified")")
         }
+        if kind == "event" || other.kind == "event" { flag("Stored all-day flag", other.allDay, allDay) }
+        if start != other.start && sameScheduleValue(start, other.start) && (start.count == 10) != (other.start.count == 10) { metadata("Start date representation", other.start, start) }
+        if end != other.end && sameScheduleValue(end, other.end) && (end.count == 10) != (other.end.count == 10) { metadata("End date representation", other.end, end) }
         metadata("Completion history", other.completedAt, completedAt)
+        if (other.reminderSnoozedUntil ?? "") != (reminderSnoozedUntil ?? "") {
+            let old = other.reminderSnoozedUntil.flatMap { $0.isEmpty ? nil : $0 } ?? "None"
+            let new = reminderSnoozedUntil.flatMap { $0.isEmpty ? nil : $0 } ?? "None"
+            result.append("Reminder snooze: \(old) → \(new)")
+        }
         metadata("Created", other.created, created)
         metadata("Apple copy baseline", other.appleCopyBaseline, appleCopyBaseline)
         flag("Apple copy removed", other.appleCopyRemoved, appleCopyRemoved)
@@ -153,7 +179,7 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
         metadata("Apple destination", other.appleTarget, appleTarget)
         flag("Apple deletion requested", other.appleDeleteRequested, appleDeleteRequested)
         flag("Permanently removed", other.purged, purged)
-        if result.isEmpty { result.append("No visible content differences") }
+        if result.isEmpty { result.append("No planner-field differences; refresh to reconcile sync metadata.") }
         return result
     }
 

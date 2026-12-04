@@ -1,5 +1,6 @@
 import SwiftUI
 import DayCore
+import UserNotifications
 #if os(iOS)
 import UIKit
 #endif
@@ -11,6 +12,10 @@ struct RootView: View {
     @State private var editing: Record?
     @State private var showSettings = false
     @State private var postponing: Record?
+    @State private var reminderSnoozing: Record?
+    @State private var notificationMenu: TaskReminderDelegate.Request?
+    @State private var notificationDeletion: TaskReminderDelegate.Request?
+    @State private var queuedNotificationRequests: [TaskReminderDelegate.Request] = []
     @AppStorage("DayOS.mode") private var mode = "School"
 
     typealias SectionID = NativeNavigation.Section
@@ -44,6 +49,44 @@ struct RootView: View {
         .onChange(of: store.postponeID, initial: true) { _, id in
             if let id, let r = store.records.first(where: { $0.id == id && !$0.done }) { postponing = r; store.postponeID = nil }
         }
+        .onChange(of: store.reminderSnoozeID, initial: true) { _, id in
+            guard let id else { return }
+            if let r = store.records.first(where: { $0.id == id && $0.kind == "task" && !$0.done && !$0.deleted && $0.appleIssue == nil }),
+               !store.unresolved.contains(where: { $0.local.id == id || $0.server.id == id }) { reminderSnoozing = r }
+            store.reminderSnoozeID = nil
+        }
+        .onChange(of: store.reminderSnoozeID) { _, _ in drainNotificationRequest() }
+        .onChange(of: TaskReminders.delegate.requests, initial: true) { _, requests in
+            guard !requests.isEmpty else { return }
+            queuedNotificationRequests.append(contentsOf: requests)
+            TaskReminders.delegate.requests = []
+            drainNotificationRequest()
+        }
+        .onChange(of: scenePhase) { _, _ in drainNotificationRequest() }
+        .onChange(of: store.state.recoveryRequired) { _, _ in drainNotificationRequest() }
+        .onChange(of: store.notice) { _, _ in drainNotificationRequest() }
+        .onChange(of: editing?.id) { _, _ in drainNotificationRequest() }
+        .onChange(of: showSettings) { _, _ in drainNotificationRequest() }
+        .onChange(of: postponing?.id) { _, _ in drainNotificationRequest() }
+        .onChange(of: reminderSnoozing?.id) { _, _ in drainNotificationRequest() }
+        .onChange(of: navigation.review?.candidate.id) { _, _ in drainNotificationRequest() }
+        .onChange(of: navigation.review?.isDirty) { _, _ in drainNotificationRequest() }
+        .onChange(of: navigation.asksToDiscard) { _, _ in drainNotificationRequest() }
+        .onChange(of: notificationMenu) { _, _ in drainNotificationRequest() }
+        .onChange(of: notificationDeletion) { _, _ in drainNotificationRequest() }
+        .confirmationDialog(notificationMenu.flatMap(notificationRecord)?.title ?? "Task actions", isPresented: Binding(get: { notificationMenu != nil }, set: { if !$0 { notificationMenu = nil } }), titleVisibility: .visible, presenting: notificationMenu) { request in
+            Button("Mark complete") { performNotificationAction("dayos.yes", request: request) }
+            Button("Postpone") { performNotificationAction("dayos.postpone", request: request) }
+            Button("Delete…", role: .destructive) { notificationDeletion = request; notificationMenu = nil }
+            Button("Cancel", role: .cancel) { notificationMenu = nil }
+        }
+        .confirmationDialog(notificationDeletion.flatMap(notificationRecord)?.appleDeletionTitle ?? "Delete this task?", isPresented: Binding(get: { notificationDeletion != nil }, set: { if !$0 { notificationDeletion = nil } }), titleVisibility: .visible, presenting: notificationDeletion) { request in
+            Button("Delete task", role: .destructive) { performNotificationAction("dayos.delete", request: request) }
+            Button("Cancel", role: .cancel) { notificationDeletion = nil }
+        } message: { request in
+            Text(notificationRecord(request)?.appleRecurringReminder == true ? "This requests deletion of the linked Apple Reminders series after confirmation." : notificationRecord(request)?.hasLinkedAppleItem == true ? "This requests deletion of the linked Apple item after confirmation." : "This marks the task deleted in DayOS.")
+        }
+        .sheet(item: $reminderSnoozing) { ReminderSnoozeView(store: store, record: $0).modifier(ThemeTint()) }
         .sheet(item: $postponing) { PostponeView(store: store, record: $0).modifier(ThemeTint()) }
         .sheet(item: $editing) { record in RecordEditor(store: store, draft: record).modifier(ThemeTint()) }
         .sheet(isPresented: $showSettings) { SettingsView(store: store).modifier(ThemeTint()) }
@@ -68,7 +111,7 @@ struct RootView: View {
             while !Task.isCancelled {
                 await store.sync()
                 await store.refreshTaskNotifications()
-                do { try await Task.sleep(for: .seconds(store.connected ? 1 : 5)) } catch { break }
+                do { try await Task.sleep(for: .seconds(store.connected ? (store.state.pending.isEmpty ? 3 : 1) : 5)) } catch { break }
             }
         }
     }
@@ -165,6 +208,8 @@ struct RootView: View {
             if let category = TodayView.PlanCategory(rawValue: rawCategory) {
                 DailyPlanDetail(store: store, category: category, edit: { editing = $0 })
             } else { ContentUnavailableView("Plan unavailable", systemImage: "calendar") }
+        case .project(let id):
+            ProjectDetailView(store: store, id: id, edit: { editing = $0 })
         case .evidence:
             if let candidate = navigation.review?.candidate { RecurrenceEvidence(candidate: candidate) }
         case .occurrences:
@@ -215,6 +260,46 @@ struct RootView: View {
 
     private func openPlan(_ category: String, lane: NativeNavigation.Lane) {
         navigation.setPath(navigation.path(lane) + [.dailyPlan(category)], lane: lane, records: store.state.allRecords, workspaceVersion: store.workspaceVersion)
+    }
+
+    private func notificationRecord(_ request: TaskReminderDelegate.Request) -> Record? {
+        guard TaskReminders.enabled, store.state.recoveryRequired != true,
+              let record = store.records.first(where: { $0.id == request.id }), record.kind == "task", !record.done, !record.deleted,
+              record.appleIssue == nil, TaskReminders.stamp(record) == request.stamp,
+              !store.unresolved.contains(where: { $0.server.id == request.id || $0.local.id == request.id }) else { return nil }
+        return record
+    }
+
+    private func drainNotificationRequest() {
+        guard scenePhase == .active, store.state.recoveryRequired != true,
+              editing == nil, !showSettings, postponing == nil, reminderSnoozing == nil,
+              store.postponeID == nil, store.reminderSnoozeID == nil,
+              navigation.review == nil, !navigation.asksToDiscard, store.notice == nil,
+              notificationMenu == nil, notificationDeletion == nil else { return }
+        while !queuedNotificationRequests.isEmpty {
+            let request = queuedNotificationRequests.removeFirst()
+            guard notificationRecord(request) != nil else { continue }
+            switch request.action {
+            case UNNotificationDefaultActionIdentifier: notificationMenu = request; return
+            case "dayos.postpone": store.reminderSnoozeID = request.id; return
+            case "dayos.delete": notificationDeletion = request; return
+            case "dayos.yes": performNotificationAction("dayos.yes", request: request)
+            default: continue
+            }
+        }
+    }
+
+    private func performNotificationAction(_ action: String, request: TaskReminderDelegate.Request) {
+        defer { notificationMenu = nil; notificationDeletion = nil }
+        guard var record = notificationRecord(request) else { return }
+        switch action {
+        case "dayos.yes": record.done = true
+        case "dayos.delete": record = record.confirmedDeletion
+        case "dayos.postpone": store.reminderSnoozeID = record.id; return
+        default: return
+        }
+        guard store.edit(record) else { return }
+        Task { await store.sync(); await store.refreshTaskNotifications(force: true) }
     }
 }
 

@@ -8,12 +8,17 @@ final class CacheRow {
     var payload: Data
     init(key: String, payload: Data) { self.key = key; self.payload = payload }
 }
-private struct CacheMetadata: Codable {
+private struct CacheMetadata: Codable, Sendable {
     var cursor: Int64
     var history: String?
     var recoveryRequired: Bool?
     var pendingOrder: [String]
     var attempted: Set<String>
+}
+
+struct CacheSavePlan: Sendable {
+    let updates: [String: Data]
+    let deletions: [String]
 }
 
 /// Per-record SwiftData rows, with the cursor and durable outbox in the same save transaction.
@@ -53,25 +58,34 @@ final class LocalCache {
         }
         previous = state; return state
     }
-    func save(_ state: SyncState) throws {
+    nonisolated static func prepare(from previous: SyncState, to state: SyncState) throws -> CacheSavePlan {
         let encoder = JSONEncoder()
         var updates: [String: Data] = [:]; var deletions: [String] = []
         func collect<T: Codable & Equatable>(_ old: [String: T], _ next: [String: T], prefix: String) throws {
             for (id, value) in next where old[id] != value { updates[prefix + id] = try encoder.encode(value) }
             for id in old.keys where next[id] == nil { deletions.append(prefix + id) }
         }
-        try collect(previous.records, state.records, prefix: "r:")
-        try collect(previous.conflicts, state.conflicts, prefix: "c:")
-        try collect(Dictionary(uniqueKeysWithValues: previous.pending.map { ($0.id, $0) }), Dictionary(uniqueKeysWithValues: state.pending.map { ($0.id, $0) }), prefix: "m:")
-        try collect(previous.recoveryItems ?? [:], state.recoveryItems ?? [:], prefix: "recovery:")
+        if previous.records != state.records { try collect(previous.records, state.records, prefix: "r:") }
+        if previous.conflicts != state.conflicts { try collect(previous.conflicts, state.conflicts, prefix: "c:") }
+        if previous.pending != state.pending {
+            try collect(Dictionary(uniqueKeysWithValues: previous.pending.map { ($0.id, $0) }), Dictionary(uniqueKeysWithValues: state.pending.map { ($0.id, $0) }), prefix: "m:")
+        }
+        if previous.recoveryItems != state.recoveryItems { try collect(previous.recoveryItems ?? [:], state.recoveryItems ?? [:], prefix: "recovery:") }
         updates["meta"] = try encoder.encode(CacheMetadata(cursor: state.cursor, history: state.history, recoveryRequired: state.recoveryRequired, pendingOrder: state.pending.map(\.id), attempted: state.attempted))
+        return CacheSavePlan(updates: updates, deletions: deletions)
+    }
+    func save(_ state: SyncState) throws {
+        try apply(Self.prepare(from: previous, to: state), state: state)
+    }
+    /// The caller validates the generation before applying a prepared diff.
+    func apply(_ plan: CacheSavePlan, state: SyncState) throws {
         var nextRows = rows
         do {
-            for (key, data) in updates {
+            for (key, data) in plan.updates {
                 if let row = rows[key] { row.payload = data }
                 else { let row = CacheRow(key: key, payload: data); context.insert(row); nextRows[key] = row }
             }
-            for key in deletions { if let row = rows[key] { context.delete(row); nextRows.removeValue(forKey: key) } }
+            for key in plan.deletions { if let row = rows[key] { context.delete(row); nextRows.removeValue(forKey: key) } }
             try context.save(); rows = nextRows; previous = state
         } catch {
             context.rollback()

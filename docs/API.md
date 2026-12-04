@@ -29,6 +29,8 @@ Original Calendar scope uses optional `appleRecurringEvent` and a one-shot `appl
 
 Tasks may carry `priority`: `none`, `low`, `medium`, or `high`. Older clients can omit it; the server preserves the existing value. Updated clients send `none` explicitly to clear a priority.
 
+`reminderSnoozedUntil` is an optional RFC 3339 timestamp that suppresses task follow-up notifications until that instant without changing its due or scheduled time. Older clients that omit the field preserve the server value; an explicit empty string or `null` clears it.
+
 Original Apple record metadata uses optional `appleIdentity`, `appleContainer` and `appleBaseline` fields. `appleCopyBaseline` tracks an acknowledged Apple copy. `appleCopyRemoved: true` is the explicit successful-removal acknowledgment; it must accompany a deleted record with no Apple link, copy baseline, copy approval or outstanding removal request. The server clears the old copy baseline only on this acknowledgment. `appleObserved` pins the Apple side of a reconciliation conflict and `appleIssue` describes it. A client can submit `appleResolution` as `apple` or `dayos` with the same observed digest. The native writer checks current Apple content again. A tombstone requests Apple removal only when `appleDeleteRequested` is true. `appleRecurringReminder` reports whether Apple classified an original reminder as repeating. When it repeats, `appleDeleteSeries` records separate whole-series authorization. `appleOriginalRemoved` records confirmed removal so retry can proceed to a linked copy without resubmitting the original removal. Restoring a record clears deletion authorization and acknowledgment. The Go service stores metadata and never accesses EventKit.
 
 ```json
@@ -80,3 +82,17 @@ The API serves the latest records and conflicts, with no historical record feed.
 - Linux adds native GTK record editing, task completion, scheduling, project/priority controls, Apple destination fields, soft deletion/restoration, delayed purge, conflict choices, private durable journal, recovery archive and storage settings. Existing Luna appearance is retained. Full Linux feature parity and Cargo/GTK runtime verification remain outstanding. Apple actions still require an authorized Apple device.
 
 `POST /api/sync/purge` additionally accepts `before` (`YYYY-MM-DD`) and `completed` (boolean). With a cutoff, the server revalidates age, revision, and eligibility; active completed tasks are eligible only when explicitly opted in and not recurring or Apple-linked. `POST /api/sync/compact` with `{"confirm":true}` and `DayOS-History` compacts the active server database and returns `history`; no sync markers are pruned.
+
+### Redundant conflicts
+
+An unchanged mutation against the current revision returns that record without revision churn. A stale equivalent submission returns the authoritative record rather than replacing its Apple bookkeeping. Conflict cleanup retains snapshots and marks redundant entries resolved; submitted/server direction, completion history and actionable Apple review pins or decisions remain significant. An already-applied proposal can be retired. Cleanup considers changed record/conflict sequences and skips unchanged polls. No endpoint clears the conflict database. Clients still send one mutation per request; native batching concerns local durable commits.
+
+## Optional project workload
+
+`projectPlan` is an optional object on project records; see the fields, limits, legacy-client preservation and import format in [Project planning release](../PROJECT_PLANNING_RELEASE.md#calculations-and-data-contract). No new endpoints or storage migrations. Use ordinary revisioned mutations and conflict resolution.
+
+Project plan follow-up optional fields: `weekdayMask` (integer 1–127, Monday bit 0, Sunday bit 6; population count must equal `studyDays`) and `dailyCapacity` (integer 0–1440 minutes; zero disables forecasting). Missing mask uses the first `studyDays` weekdays beginning Monday; missing capacity is zero. Older plan-aware writes omitting either setting preserve the current server value; use an explicit mask and capacity zero for intentional reset. No new API endpoints.
+
+### Study history and calendar bookings
+
+Optional `projectPlan.history` contains `{date, actual, earned}` daily entries. Omission preserves existing history; `[]` explicitly clears it. Dates are unique Gregorian `YYYY-MM-DD`, actual is 1–1440, earned is 0–525600, up to 2000 entries. Booked study tasks use source `DayOS project study`, the stable project ID, a local due date, ISO 8601 timed start/end and matching estimated minutes. The serialized mutation transaction rejects creation if the project is unavailable/disabled, dates or duration are invalid, or the block overlaps an existing timed or explicit civil-date all-day commitment. Rejected creations return HTTP 400 and the ordinary client review flow applies. No new endpoint or database migration. See [completion update](../PROJECT_PLANNING_COMPLETION.md).

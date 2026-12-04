@@ -139,6 +139,10 @@ func (s *service) handler() http.Handler {
 			return
 		}
 		if e != nil {
+			if errors.Is(e, errStudyBooking) {
+				write(w, 400, map[string]string{"error": "Study booking no longer available or project changed; review the queued draft."})
+				return
+			}
 			if errors.Is(e, errMacState) {
 				write(w, 400, map[string]string{"error": "Mac analysis requests must use the analysis API"})
 				return
@@ -267,7 +271,7 @@ func (s *service) handler() http.Handler {
 		write(w, 200, res)
 	})
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		name := map[string]string{"/": "index.html", "/app.js": "app.js", "/recurrence.js": "recurrence.js", "/ocr.js": "ocr.js", "/style.css": "style.css"}[r.URL.Path]
+		name := map[string]string{"/": "index.html", "/app.js": "app.js", "/recurrence.js": "recurrence.js", "/project-planning.js": "project-planning.js", "/ocr.js": "ocr.js", "/style.css": "style.css"}[r.URL.Path]
 		if name == "" && allowedOCRAsset(r.URL.Path) {
 			name = strings.TrimPrefix(r.URL.Path, "/")
 		}
@@ -280,7 +284,7 @@ func (s *service) handler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		contentType := map[string]string{"index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "recurrence.js": "text/javascript; charset=utf-8", "ocr.js": "text/javascript; charset=utf-8", "style.css": "text/css; charset=utf-8"}[name]
+		contentType := map[string]string{"index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "recurrence.js": "text/javascript; charset=utf-8", "project-planning.js": "text/javascript; charset=utf-8", "ocr.js": "text/javascript; charset=utf-8", "style.css": "text/css; charset=utf-8"}[name]
 		if strings.HasPrefix(name, "ocr/") {
 			switch {
 			case strings.HasSuffix(name, ".js"):

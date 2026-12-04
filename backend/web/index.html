@@ -7,14 +7,17 @@
     <link rel="stylesheet" href="/style.css">
     <script defer src="/recurrence.js"></script>
     <script defer src="/ocr.js"></script>
+    <script defer src="/project-planning.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
     <header>
-      <strong>DayOS</strong>
+      <div class="header-leading">
+        <strong>DayOS</strong>
+        <span id="status" role="status">Not connected</span>
+      </div>
       <div class="header-actions">
         <button id="appearance-toggle" type="button" class="header-control">Light mode</button>
-        <span id="status" role="status">Not connected</span>
         <button id="refresh-sync" type="button" class="header-control" hidden>Refresh</button>
         <button id="logout" type="button" hidden>
           <svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" >

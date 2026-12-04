@@ -27,6 +27,7 @@ public final class NativeNavigation {
         case settings(SettingsPage)
         case recurrence(RecurrenceAnalysis.Candidate)
         case dailyPlan(String)
+        case project(String)
         case evidence, occurrences
         case occurrence(RecurrenceAnalysis.Occurrence)
 

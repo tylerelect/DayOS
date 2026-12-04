@@ -6,7 +6,7 @@ import sys
 
 def browser_path(chromium):
     explicit = os.environ.get('CHROMIUM')
-    if sys.platform == 'darwin' and os.environ.get('DAYOS_ALLOW_MAC_BROWSER_TESTS') != '1' and not explicit:
+    if sys.platform == 'darwin' and os.environ.get('DAYOS_ALLOW_MAC_BROWSER_TESTS') != '1':
         return None
     if explicit:
         if not Path(explicit).is_file() or not os.access(explicit, os.X_OK):
@@ -25,7 +25,7 @@ def browser_path(chromium):
 def launch_browser(playwright):
     path = browser_path(playwright.chromium)
     if path is None:
-        raise RuntimeError('Install Chromium with python -m playwright install chromium or set CHROMIUM.')
+        raise RuntimeError('Browser unavailable or macOS launch not opted in. Set DAYOS_ALLOW_MAC_BROWSER_TESTS=1 on macOS only when ready to run browser tests.')
     return playwright.chromium.launch(executable_path=path, headless=True, args=['--no-sandbox'])
 
 

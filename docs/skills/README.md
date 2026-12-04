@@ -5,3 +5,5 @@
 - [iPhone tabs](dayos-iphone-tabs/SKILL.md) and [recurrence navigation](dayos-recurrence-navigation/SKILL.md): native navigation and review behavior.
 
 The getting-started skill has a matching copy under `.agents/skills/dayos-getting-started/` for Codex discovery. When editing the canonical version, copy it to that location and verify with `cmp`. The upstream third-party skills are referenced, not installed or vendored; inspect them before installation.
+
+- [Project planning](dayos-project-planning/SKILL.md): optional workload plans, deadline math, course imports and cross-client parity.

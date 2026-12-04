@@ -1,6 +1,8 @@
 mod api;
 mod model;
 mod theme;
+mod project_plan;
+mod project_ui;
 
 use gtk::{gdk, glib, prelude::*};
 use model::{Record, Snapshot, Journal, Mutation, SECTIONS};
@@ -114,6 +116,17 @@ impl Ui {
             for c in snapshot.conflicts.iter().filter(|c| !c.resolved) {
                 b.append(&styled(&c.local.title, "record-title"));
                 b.append(&text(&format!("Incoming (revision {}): {}\n{}\n\nServer (revision {}): {}\n{}",c.local.revision,c.local.title,c.local.body,c.server.revision,c.server.title,c.server.body)));
+                if let (Ok(local),Ok(server))=(serde_json::to_value(&c.local),serde_json::to_value(&c.server)) {
+                    let local=local.as_object().cloned().unwrap_or_default();let server=server.as_object().cloned().unwrap_or_default();
+                    let fields=local.keys().chain(server.keys()).cloned().collect::<std::collections::BTreeSet<_>>();
+                    let differences=fields.into_iter().filter_map(|key|{let a=local.get(&key);let z=server.get(&key);if a==z{return None;}let left=a.map(|v|v.to_string()).unwrap_or_else(||"(missing)".into());let right=z.map(|v|v.to_string()).unwrap_or_else(||"(missing)".into());Some(format!("{key}\nIncoming: {left}\nServer: {right}"))}).collect::<Vec<_>>();
+                    if !differences.is_empty(){let exp=gtk::Expander::new(Some(&format!("Compare changed fields ({})",differences.len())));let data=vbox(3);for difference in differences{data.append(&text(&difference));}exp.set_child(Some(&data));b.append(&exp);}
+                }
+                if c.local.project_plan!=c.server.project_plan {
+                    let exp=gtk::Expander::new(Some("Compare project plans"));let data=vbox(3);
+                    for (caption,plan) in [("Incoming",&c.local.project_plan),("Server",&c.server.project_plan)] {data.append(&text(&format!("{caption}: {}",plan.as_ref().map(|p|format!("Enabled: {} · {} min extra per {} · {}% speed · {} study days (mask {}) · {} min capacity\n{}",p.enabled,p.extra_minutes,if p.extra_per_lesson{"lesson"}else{"section"},p.speed_percent,p.study_days,p.mask(),p.daily_capacity.unwrap_or(0),p.tsv())).unwrap_or_else(||"No plan".into()))));}
+                    exp.set_child(Some(&data));b.append(&exp);
+                }
                 if !demo {
                     for (caption,choice) in [("Keep incoming","local"),("Keep server","server")] {
                         if choice=="local" && c.server.purged {continue;}
@@ -136,6 +149,25 @@ impl Ui {
             }
             self.page.append(&row);
             let (p,b) = panel("Task progress"); let bar = gtk::ProgressBar::new(); bar.set_fraction(if tasks.is_empty() { 0.0 } else { done as f64/tasks.len() as f64 }); bar.set_show_text(true); bar.set_text(Some(&format!("{done} of {} tasks completed",tasks.len()))); b.append(&bar); self.page.append(&p);
+            let mut recurring: std::collections::BTreeMap<String, Vec<Record>> = std::collections::BTreeMap::new();
+            for record in snapshot.records.iter().filter(|r| !r.deleted && !r.purged && !r.recurrence.trim().is_empty()) {
+                recurring.entry(record.title.trim().to_lowercase()).or_default().push(record.clone());
+            }
+            if !recurring.is_empty() {
+                let (p, body) = panel("Recurring activities");
+                let expander = gtk::Expander::new(Some(&format!("Activities ({})", recurring.len())));
+                let groups = vbox(4);
+                for records in recurring.values() {
+                    let heading = records.first().map(|r| r.title.as_str()).unwrap_or("Recurring activity");
+                    let group = gtk::Expander::new(Some(&format!("{} · {} occurrences", heading, records.len())));
+                    let rows = vbox(2);
+                    for record in records { rows.append(&text(&format!("{}{}", if record.done { "✓ " } else { "" }, record.title))); }
+                    group.set_child(Some(&rows)); groups.append(&group);
+                }
+                expander.set_child(Some(&groups)); body.append(&expander); self.page.append(&p);
+            }
+            let projects=snapshot.records.iter().filter(|r|model::matches(r,3,&profile,&query,&now)&&!r.done&&r.project_plan.as_ref().is_some_and(|p|p.enabled&&p.items.iter().any(|i|i.completed<i.count))).cloned().collect::<Vec<_>>();
+            if !projects.is_empty(){let(p,b)=panel("Active projects");for project in projects{self.record_row(&b,project,demo);}self.page.append(&p);}
         }
         if section == 4 {
             let (p,b) = panel("Date navigator"); let cal = gtk::Calendar::new();
@@ -170,6 +202,7 @@ impl Ui {
         let title = styled(&r.title,"record-title"); description.append(&title);
         let meta = [&r.profile, &r.due, &r.start, &r.source].iter().filter(|s| !s.is_empty()).map(|s|s.as_str()).collect::<Vec<_>>().join("  ·  ");
         if !meta.is_empty() { description.append(&styled(&meta,"muted")); }
+        if r.kind=="project"&&!r.deleted { project_ui::append_progress(&description,&r,&self.state.borrow().snapshot.records); }
         let link=gtk::Button::new(); link.add_css_class("record-link"); link.set_hexpand(true); link.set_child(Some(&description)); link.set_tooltip_text(Some(if demo {"Open sample record"} else {"Edit server record"})); row.append(&link);
         if (r.deleted || self.state.borrow().pending_purge.contains_key(&r.id)) && !demo {
             let waiting=self.state.borrow().pending_purge.contains_key(&r.id);
@@ -179,6 +212,7 @@ impl Ui {
         let ui=self.clone(); link.connect_clicked(move |_|ui.editor(Some(r.clone()))); parent.append(&row);
     }
     fn editor(self: &Rc<Self>, existing: Option<Record>) {
+        if existing.as_ref().is_some_and(|r|r.kind=="project"&&!r.deleted) || (existing.is_none() && self.state.borrow().section==3) { self.project_editor(existing);return; }
         let writable={let s=self.state.borrow();!s.loading && (s.demo || s.journal.is_some())};
         if existing.is_none() && !writable { return; }
         let default_kind=match self.state.borrow().section {2=>"subject",3=>"project",4=>"event",5=>"source",6=>"overview",_=>"task"};
@@ -276,15 +310,27 @@ impl Ui {
             Err(mpsc::TryRecvError::Empty)=>glib::ControlFlow::Continue,Err(mpsc::TryRecvError::Disconnected)=>{let mut s=ui.state.borrow_mut();s.loading=false;s.status="Connection worker stopped.".into();drop(s);ui.render();glib::ControlFlow::Break}
         }});
     }
-    fn save_record(self:&Rc<Self>,r:Record) {
-        let mut s=self.state.borrow_mut(); if s.loading {return;}
-        if s.demo {if let Some(old)=s.snapshot.records.iter_mut().find(|old|old.id==r.id){*old=r;}else{s.snapshot.records.push(r);}s.status="Sample record saved".into();drop(s);self.render();return;}
-        let mut j=match s.journal.clone(){Some(j)=>j,None=>return};
-        if r.purged||j.outbox.iter().any(|m|m.record.id==r.id){s.status="This record has a pending edit. Sync it before editing again.".into();drop(s);self.render();return;}
-        if j.snapshot.records.iter().any(|old|old.id==r.id&&(old.purged||old.revision!=r.revision)){s.status="Record changed. Reopen the editor.".into();drop(s);self.render();return;}
+    fn save_record(self:&Rc<Self>,r:Record) -> bool {
+        let mut s=self.state.borrow_mut(); if s.loading {return false;}
+        if s.demo {if let Some(old)=s.snapshot.records.iter_mut().find(|old|old.id==r.id){*old=r;}else{s.snapshot.records.push(r);}s.status="Sample record saved".into();drop(s);self.render();return true;}
+        let mut j=match s.journal.clone(){Some(j)=>j,None=>return false};
+        if r.purged||j.outbox.iter().any(|m|m.record.id==r.id){s.status="This record has a pending edit. Sync it before editing again.".into();drop(s);self.render();return false;}
+        if j.snapshot.records.iter().any(|old|old.id==r.id&&(old.purged||old.revision!=r.revision)){s.status="Record changed. Reopen the editor.".into();drop(s);self.render();return false;}
         j.outbox.push(Mutation{id:glib::uuid_string_random().to_string(),base:r.revision,record:r});
-        if let Err(e)=api::save_journal(&j){s.status=e;drop(s);self.render();return;}
-        s.snapshot=j.visible();s.journal=Some(j);s.status="Edit saved locally; pending sync".into();let can_sync=!s.token.is_empty();drop(s);self.render();if can_sync {self.refresh();}
+        if let Err(e)=api::save_journal(&j){s.status=e;drop(s);self.render();return false;}
+        s.snapshot=j.visible();s.journal=Some(j);s.status="Edit saved locally; pending sync".into();let can_sync=!s.token.is_empty();drop(s);self.render();if can_sync {self.refresh();} true
+    }
+    // Queue reviewed project study tasks in one durable local transaction. Server
+    // still validates each booking, preserving rejected drafts for Recovery.
+    fn save_study_batch(self:&Rc<Self>,records:Vec<Record>)->bool {
+        if records.is_empty(){return false;}
+        let mut s=self.state.borrow_mut();if s.loading{return false;}
+        if s.demo {s.snapshot.records.extend(records);s.status="Sample study tasks saved".into();drop(s);self.render();return true;}
+        let mut j=match s.journal.clone(){Some(j)=>j,None=>return false};
+        if records.iter().any(|r|r.purged||r.deleted||r.revision!=0||j.snapshot.records.iter().any(|old|old.id==r.id)||j.outbox.iter().any(|m|m.record.id==r.id)){return false;}
+        for r in records{j.outbox.push(Mutation{id:glib::uuid_string_random().to_string(),base:0,record:r});}
+        if let Err(e)=api::save_journal(&j){s.status=e;drop(s);self.render();return false;}
+        s.snapshot=j.visible();s.journal=Some(j);s.status="Study tasks saved locally; pending sync".into();let can_sync=!s.token.is_empty();drop(s);self.render();if can_sync{self.refresh();}true
     }
     fn confirm_remove(self:&Rc<Self>,r:Record){
         let d=gtk::MessageDialog::builder().transient_for(&self.window).modal(true).text("Move to Recently Deleted?").secondary_text("Linked Apple items may be removed by a paired Apple device, including the original recurring reminder series. Historical records are not automatically selected.").buttons(gtk::ButtonsType::OkCancel).build();
@@ -298,8 +344,8 @@ impl Ui {
     fn schedule_purge(self:&Rc<Self>,records:Vec<Record>,before:Option<String>,completed:bool){
         let ticket=glib::uuid_string_random().to_string();let proof={let mut s=self.state.borrow_mut();if s.demo||s.loading||s.token.is_empty(){return;}let Some(j)=s.journal.as_ref() else{return};let proof=j.snapshot.history.clone();for r in &records {s.pending_purge.entry(r.id.clone()).or_insert(ticket.clone());}proof};self.render();let ui=self.clone();
         glib::timeout_add_local_once(Duration::from_secs(5),move||{
-            let (endpoint,token,j,selected)={let mut s=ui.state.borrow_mut();let selected=records.into_iter().filter(|r|s.pending_purge.get(&r.id)==Some(&ticket)).collect::<Vec<_>>();for r in &selected{s.pending_purge.remove(&r.id);}if selected.is_empty()||s.loading||s.demo||s.token.is_empty(){drop(s);ui.render();return;}let Some(j)=s.journal.clone()else{return};if j.snapshot.history!=proof||!j.outbox.is_empty(){s.status="Workspace changed; removal cancelled. Review again.".into();drop(s);ui.render();return;}s.loading=true;(s.endpoint.clone(),s.token.clone(),j,selected)};
-            ui.render();let(tx,rx)=mpsc::channel();std::thread::spawn(move||{let mut skipped=0;for r in selected{if api::write(&endpoint,&token,&proof,"api/sync/purge",&serde_json::json!({"id":r.id,"expected":r.revision,"before":before.as_deref().unwrap_or(""),"completed":completed})).is_err(){skipped+=1;}}let result=api::sync(&endpoint,&token,j);let _=tx.send((result,skipped));});let u=ui.clone();glib::timeout_add_local(Duration::from_millis(100),move||match rx.try_recv(){Ok((result,skipped))=>{let mut s=u.state.borrow_mut();s.loading=false;match result{Ok(j)=>{s.snapshot=j.visible();s.journal=Some(j);s.status=format!("Cleanup finished; {skipped} skipped or unconfirmed.");},Err(e)=>s.status=e}drop(s);u.render();glib::ControlFlow::Break},Err(mpsc::TryRecvError::Empty)=>glib::ControlFlow::Continue,Err(_)=>{u.state.borrow_mut().loading=false;u.render();glib::ControlFlow::Break}});
+            let (endpoint,token,mut j,selected)={let mut s=ui.state.borrow_mut();let selected=records.into_iter().filter(|r|s.pending_purge.get(&r.id)==Some(&ticket)).collect::<Vec<_>>();for r in &selected{s.pending_purge.remove(&r.id);}if selected.is_empty()||s.loading||s.demo||s.token.is_empty(){drop(s);ui.render();return;}let Some(j)=s.journal.clone()else{return};let unchanged=selected.iter().all(|expected|j.snapshot.records.iter().find(|current|current.id==expected.id).is_some_and(|current|current.revision==expected.revision&&!current.purged&&(current.deleted||(before.is_some()&&completed&&current.done))&&!j.snapshot.conflicts.iter().any(|c|!c.resolved&&(c.local.id==expected.id||c.server.id==expected.id))));if j.snapshot.history!=proof||!j.outbox.is_empty()||!unchanged{s.status="Workspace or selected records changed; removal cancelled. Review again.".into();drop(s);ui.render();return;}s.loading=true;(s.endpoint.clone(),s.token.clone(),j,selected)};
+            ui.render();let(tx,rx)=mpsc::channel();std::thread::spawn(move||{let total=selected.len();let mut skipped=0;let mut latest_proof=proof.clone();for (index,r) in selected.into_iter().enumerate(){match api::write(&endpoint,&token,&latest_proof,"api/sync/purge",&serde_json::json!({"id":r.id,"expected":r.revision,"before":before.as_deref().unwrap_or(""),"completed":completed})){Ok(receipt)=>latest_proof=receipt.history,Err(_)=>{skipped=total-index;break;}}}j.snapshot.history=latest_proof;let result=api::sync(&endpoint,&token,j);let _=tx.send((result,skipped));});let u=ui.clone();glib::timeout_add_local(Duration::from_millis(100),move||match rx.try_recv(){Ok((result,skipped))=>{let mut s=u.state.borrow_mut();s.loading=false;match result{Ok(j)=>{s.snapshot=j.visible();s.journal=Some(j);s.status=format!("Cleanup finished; {skipped} skipped or unconfirmed.");},Err(e)=>s.status=e}drop(s);u.render();glib::ControlFlow::Break},Err(mpsc::TryRecvError::Empty)=>glib::ControlFlow::Continue,Err(_)=>{u.state.borrow_mut().loading=false;u.render();glib::ControlFlow::Break}});
         });
     }
     fn write_action(self:&Rc<Self>,path:&'static str,body:serde_json::Value){

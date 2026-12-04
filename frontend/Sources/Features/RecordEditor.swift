@@ -1,14 +1,18 @@
 import SwiftUI
+import UniformTypeIdentifiers
+import EventKit
 import DayCore
 
 struct RecordEditor: View {
     let store: AppStore
     let onSave: ((Record) -> Bool)?
+    private let original: Record
     @State private var draft: Record
     @State private var workspaceVersion: UUID
     init(store: AppStore, draft: Record, onSave: ((Record) -> Bool)? = nil) {
         self.store = store
         self.onSave = onSave
+        self.original = draft
         _draft = State(initialValue: draft)
         _workspaceVersion = State(initialValue: store.workspaceVersion)
     }
@@ -22,6 +26,34 @@ struct RecordEditor: View {
     @State private var start = Date()
     @State private var end = Date().addingTimeInterval(3600)
     @State private var estimate = 60
+    @State private var plan = ProjectPlan()
+    @State private var planText = ""
+    @State private var studyHistoryText = ""
+    @State private var hadPlan = false
+    @State private var initialized = false
+    @State private var courseText = ""
+    @State private var courseImporting = false
+    @State private var workloadImporting = false
+    @State private var courseWorking = false
+    @State private var courseStatus = ""
+    @State private var showCourseImport = false
+    private func convertCourseText() {
+        guard let result = ProjectPlan.sectionSummaries(courseText) else { courseStatus = "No valid section summaries, or conflicting rows. Review the recognized text."; return }
+        var converted = plan; converted.items = result.items
+        planText = converted.tsv
+        courseStatus = "Prepared \(result.items.count) sections; \(result.skipped) incomplete headers skipped. Review all counts and durations before saving."
+    }
+    private func mergeCourseText() {
+        guard let result = ProjectPlan.sectionSummaries(courseText), let current = ProjectPlan.parse(planText), let merged = ProjectPlan.mergeCourseSections(existing: current, incoming: result.items) else { courseStatus = "Could not merge. Review the current draft and recognized text."; return }
+        var converted = plan; converted.items = merged.items; planText = converted.tsv
+        courseStatus = "Added \(merged.added), updated \(merged.updated), retained \(merged.retained), conflicting totals \(merged.conflicts), incomplete headers \(result.skipped). Exact lessons and conflicts are preserved. Review before saving."
+    }
+    private var parsedPlan: ProjectPlan? {
+        guard let items = ProjectPlan.parse(planText) else { return nil }
+        guard let history = ProjectPlan.parseHistory(studyHistoryText) else { return nil }
+        var result = plan; result.items = items; result.history = history
+        return result.valid ? result : nil
+    }
     private var overlaps: [Record] { scheduled ? PlannerDates.overlaps(store.records, excluding: draft.id, start: start, end: end) : [] }
     private var validEventRange: Bool {
         if draft.kind != "event" { return true }
@@ -37,7 +69,9 @@ struct RecordEditor: View {
         NavigationStack {
             Form {
                 TextField("Title", text: $draft.title).disabled(draft.kind == "source" && draft.source != "Manual" && onSave == nil)
-                TextField("Details", text: $draft.body, axis: .vertical).lineLimit(4...12).disabled(draft.kind == "source" && draft.source != "Manual" && onSave == nil)
+                if !["task", "event", "project"].contains(draft.kind) {
+                    TextField("Details", text: $draft.body, axis: .vertical).lineLimit(2...6).disabled(draft.kind == "source" && draft.source != "Manual" && onSave == nil)
+                }
                 if ["task", "source"].contains(draft.kind) {
                     Picker("Project", selection: $draft.project) {
                         Text("None").tag("")
@@ -49,12 +83,7 @@ struct RecordEditor: View {
                     ForEach(["School", "Work", "Personal"], id: \.self) { Text($0).tag($0) }
                 }
                 if draft.kind == "task" || draft.kind == "event" {
-                    Toggle("Approve Apple copy", isOn: Binding(get: { draft.appleApproved == true }, set: { draft.appleApproved = $0 }))
-                    Picker("Apple destination", selection: Binding(get: { draft.appleTarget ?? (draft.kind == "event" ? "calendar" : "reminders") }, set: { draft.appleTarget = $0 })) {
-                        Text("Apple Calendar").tag("calendar")
-                        Text("Apple Reminders").tag("reminders")
-                    }.disabled(draft.appleLink != nil)
-                    if draft.appleLink != nil { Text("An existing Apple copy is linked. Its destination cannot be changed here.").font(.caption).foregroundStyle(.secondary) }
+                    Toggle((draft.appleTarget ?? (draft.kind == "event" ? "calendar" : "reminders")) == "calendar" ? "Sync with Apple Calendar" : "Sync with Apple Reminders", isOn: Binding(get: { draft.appleApproved == true }, set: { draft.appleApproved = $0 }))
                 }
                 if draft.kind == "event" {
                     if draft.appleBaseline != nil && !store.originalCalendarWrites {
@@ -82,23 +111,72 @@ struct RecordEditor: View {
                     }
                     if !validEventRange { Text("End must be after start.").foregroundStyle(.red) }
                 }
+                if draft.kind == "project" {
+                    Toggle("Target date", isOn: $hasDue)
+                    if hasDue { DatePicker("Finish by", selection: $date, displayedComponents: .date) }
+                    Toggle("Track workload", isOn: $plan.enabled)
+                    if plan.enabled {
+                        DisclosureGroup("Workload settings and import") {
+                            Stepper("Extra study: \(plan.extraMinutes) min", value: $plan.extraMinutes, in: 0...1440)
+                            Toggle("Extra time per lesson (otherwise per section)", isOn: $plan.extraPerLesson)
+                            Stepper("Playback: \(plan.speedPercent)%", value: $plan.speedPercent, in: 50...300, step: 25)
+                            ForEach(Array(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].enumerated()), id: \.offset) { day in
+                                Toggle(day.element, isOn: Binding(get: { plan.effectiveMask & (1 << day.offset) != 0 }, set: { _ in plan.toggleWeekday(day.offset) }))
+                            }
+                            Stepper("Daily capacity: \(plan.dailyCapacity ?? 0) min", value: Binding(get: { plan.dailyCapacity ?? 0 }, set: { plan.dailyCapacity = $0 }), in: 0...1440, step: 5)
+                            Text("Zero capacity disables the finish forecast. Targets are recommendations, not calendar bookings.").font(.caption).foregroundStyle(.secondary)
+                            Text("Workload import (tab-separated): Section, Title, Count, Completed, Minutes, optional Completed minutes. Paste or edit rows; Save replaces this project's workload.").font(.caption)
+                            Button("Import workload file") { workloadImporting = true }
+                            if !courseStatus.isEmpty { Text(courseStatus).font(.caption).foregroundStyle(.secondary) }
+                            TextEditor(text: $planText).font(.system(.caption, design: .monospaced)).frame(minHeight: 150).accessibilityLabel("Project workload TSV")
+                            if let parsedPlan { Text("\(parsedPlan.items.count) workload rows") } else { Text("Invalid workload rows or limits.").foregroundStyle(.red) }
+                            DisclosureGroup("Edit study history") {
+                                Text("One row per day: date, actual minutes, credited workload minutes (tab-separated). This does not change lesson progress.").font(.caption)
+                                TextEditor(text: $studyHistoryText).font(.system(.caption, design: .monospaced)).frame(minHeight: 100).accessibilityLabel("Study history TSV")
+                                if ProjectPlan.parseHistory(studyHistoryText) == nil { Text("Invalid study history rows.").foregroundStyle(.red) }
+                            }
+                            DisclosureGroup("Import course screenshot / text", isExpanded: $showCourseImport) {
+                                Button("Recognize screenshot on device") { courseImporting = true }.disabled(courseWorking)
+                                TextEditor(text: $courseText).frame(minHeight: 100).accessibilityLabel("Recognized course text")
+                                Button("Replace workload draft from text") { convertCourseText() }.disabled(courseWorking || courseText.isEmpty)
+                                Button("Merge sections into workload draft") { mergeCourseText() }.disabled(courseWorking || courseText.isEmpty)
+                                Text("Recognizes section summaries only. Merge preserves exact lessons and existing progress; Replace starts a new draft. Review before Save.").font(.caption).foregroundStyle(.secondary)
+                                if courseWorking { ProgressView() }
+                            }
+                        }
+                    }
+                }
                 if draft.kind == "task" {
                     Toggle("Due date", isOn: $hasDue)
                     if hasDue { DatePicker("Due", selection: $date, displayedComponents: .date) }
-                    Toggle("Completed", isOn: $draft.done)
-                    Picker("Priority", selection: Binding(get: { draft.priority ?? "none" }, set: { draft.priority = $0 })) {
-                        Text("None").tag("none")
-                        Text("Low").tag("low")
-                        Text("Medium").tag("medium")
-                        Text("High").tag("high")
-                    }
-                    Stepper("Estimated work: \(estimate) min", value: $estimate, in: 5...10080, step: 5)
-                    Toggle("Schedule work", isOn: $scheduled)
-                    if scheduled {
-                        DatePicker("Start", selection: $start)
-                        DatePicker("End", selection: $end)
-                        if end <= start { Text("End must be after start.").foregroundStyle(.red) }
-                        if !overlaps.isEmpty { Text("Overlaps: " + overlaps.map(\.title).joined(separator: ", ")).foregroundStyle(.orange) }
+                    if store.records.contains(where: { $0.id == original.id }) { Toggle("Completed", isOn: $draft.done) }
+                }
+                if ["task", "event", "project"].contains(draft.kind) {
+                    DisclosureGroup("More") {
+                        TextField("Notes", text: $draft.body, axis: .vertical).lineLimit(2...6)
+                        if draft.kind == "task" || draft.kind == "event" {
+                            Picker("Apple destination", selection: Binding(get: { draft.appleTarget ?? (draft.kind == "event" ? "calendar" : "reminders") }, set: { draft.appleTarget = $0 })) {
+                                Text("Apple Calendar").tag("calendar")
+                                Text("Apple Reminders").tag("reminders")
+                            }.disabled(draft.appleLink != nil)
+                            if draft.appleLink != nil { Text("An existing Apple copy is linked. Its destination cannot be changed here.").font(.caption).foregroundStyle(.secondary) }
+                        }
+                        if draft.kind == "task" {
+                        Picker("Priority", selection: Binding(get: { draft.priority ?? "none" }, set: { draft.priority = $0 })) {
+                            Text("None").tag("none")
+                            Text("Low").tag("low")
+                            Text("Medium").tag("medium")
+                            Text("High").tag("high")
+                        }
+                        Stepper("Estimated work: \(estimate) min", value: $estimate, in: 5...10080, step: 5)
+                        Toggle("Schedule work", isOn: $scheduled)
+                        if scheduled {
+                            DatePicker("Start", selection: $start)
+                            DatePicker("End", selection: $end)
+                            if end <= start { Text("End must be after start.").foregroundStyle(.red) }
+                            if !overlaps.isEmpty { Text("Overlaps: " + overlaps.map(\.title).joined(separator: ", ")).foregroundStyle(.orange) }
+                        }
+                        }
                     }
                 }
             }
@@ -112,7 +190,7 @@ struct RecordEditor: View {
                             set: { if !$0 { pendingDeletion = nil } }
                         ), titleVisibility: .visible, presenting: pendingDeletion) { selected in
                             Button("Delete", role: .destructive) {
-                                guard workspaceVersion == store.workspaceVersion, store.records.contains(selected) else {
+                                guard workspaceVersion == store.workspaceVersion, store.state.recoveryRequired != true, store.records.contains(selected) else {
                                     store.notice = "The item changed. Review it again before deleting."
                                     return
                                 }
@@ -128,7 +206,15 @@ struct RecordEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Save") {
                     draft.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if draft.kind == "task" { draft.due = hasDue ? date.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day().dateSeparator(.dash)) : "" }
+                    if draft.kind == "task" || draft.kind == "project" { draft.due = hasDue ? date.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day().dateSeparator(.dash)) : "" }
+                    if draft.kind == "project" {
+                        if workspaceVersion == store.workspaceVersion && onSave == nil && (original.revision > 0 || store.records.contains(where: { $0.id == original.id })) && !store.records.contains(original) {
+                            store.notice = "Project changed. Close and reopen the editor to review the latest plan."
+                            return
+                        }
+                        guard let updated = parsedPlan else { return }
+                        draft.projectPlan = hadPlan || updated.enabled || !updated.items.isEmpty ? updated : nil
+                    }
                     if draft.kind == "task" {
                         draft.start = scheduled ? start.ISO8601Format() : ""
                         draft.end = scheduled ? end.ISO8601Format() : ""
@@ -147,9 +233,55 @@ struct RecordEditor: View {
                         }
                         dismiss()
                     }
-                }.disabled(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.title.utf8.count > 1000 || draft.body.utf8.count > 200000 || (draft.kind == "task" && scheduled && end <= start) || !validEventRange) }
+                }.disabled(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.title.utf8.count > 1000 || draft.body.utf8.count > 200000 || (draft.kind == "task" && scheduled && end <= start) || !validEventRange || (draft.kind == "project" && parsedPlan == nil)) }
+            }
+            .fileImporter(isPresented: $courseImporting, allowedContentTypes: [.image]) { result in
+                Task {
+                    courseWorking = true; defer { courseWorking = false }
+                    do {
+                        let url = try result.get(); let scoped = url.startAccessingSecurityScopedResource(); defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                        guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 25_000_000 else { throw AppError(message: "Choose an image under 25 MB.") }
+                        let text = try await Capture.recognize(Data(contentsOf: url))
+                        guard store.workspaceVersion == workspaceVersion else { throw AppError(message: "Workspace changed. Reopen the project.") }
+                        courseText = text; courseStatus = "Review recognized text, then convert it to workload rows."
+                    } catch { courseStatus = error.localizedDescription }
+                }
+            }
+            .fileImporter(isPresented: $workloadImporting, allowedContentTypes: [.plainText, .tabSeparatedText]) { result in
+                do {
+                    let url = try result.get()
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    guard store.workspaceVersion == workspaceVersion else { throw AppError(message: "Workspace changed. Reopen the project.") }
+                    guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 600_000,
+                          let contents = String(data: try Data(contentsOf: url), encoding: .utf8),
+                          ProjectPlan.parse(contents) != nil else {
+                        throw AppError(message: "Choose a valid UTF-8 workload file under 600 KB.")
+                    }
+                    planText = contents
+                    courseStatus = "Workload loaded. Review before saving."
+                } catch { courseStatus = error.localizedDescription }
             }
             .onAppear {
+                guard !initialized else { return }; initialized = true
+                if onSave == nil, original.revision == 0, original.source == "Manual", original.title.isEmpty,
+                   (original.parent ?? "").isEmpty,
+                   !store.records.contains(where: { $0.id == original.id }), original.appleApproved == nil,
+                   ["task", "event"].contains(original.kind) {
+                    let entity: EKEntityType = original.kind == "event" ? .event : .reminder
+                    let enabled = original.kind == "event" ? store.calendarWritesEnabled : store.appleReminders.mode == .writer
+                    if enabled, EKEventStore.authorizationStatus(for: entity) == .fullAccess {
+                        let destinations = EKEventStore().calendars(for: entity).filter { $0.title == "DayOS" && $0.allowsContentModifications }
+                        if destinations.count == 1 { draft.appleApproved = true }
+                    }
+                }
+                if draft.kind == "project" {
+                    hadPlan = draft.projectPlan != nil
+                    plan = draft.projectPlan ?? ProjectPlan()
+                    studyHistoryText = plan.historyTSV
+                    if !hadPlan { plan.enabled = false }
+                    planText = plan.tsv
+                }
                 hasDue = !draft.due.isEmpty
                 estimate = max(5, min(10080, draft.estimatedMinutes ?? 60))
                 if let a = PlannerDates.calendarInstant(draft.start) { scheduled = true; start = a; end = PlannerDates.calendarInstant(draft.end) ?? a.addingTimeInterval(3600) }

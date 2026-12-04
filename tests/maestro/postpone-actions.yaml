@@ -1,0 +1,36 @@
+appId: local.dayos.ios
+---
+# Synthetic workspace only. Exercises work rescheduling actions from Tasks.
+- launchApp
+- tapOn: "Tasks"
+- tapOn: "Add"
+- tapOn: "Title"
+- inputText: "Synthetic postpone completion"
+- tapOn: "Save"
+- tapOn:
+    id: "postpone-record-Synthetic postpone completion"
+- assertVisible: "Postpone task"
+- tapOn:
+    id: "postpone-complete"
+- assertNotVisible: "Postpone task"
+- tapOn: "Completed"
+- assertVisible: "Synthetic postpone completion"
+- tapOn: "All"
+- tapOn: "Add"
+- tapOn: "Title"
+- inputText: "Synthetic postpone deletion"
+- tapOn: "Save"
+- tapOn:
+    id: "postpone-record-Synthetic postpone deletion"
+- tapOn:
+    id: "postpone-delete"
+- assertVisible: "Delete from DayOS?"
+- tapOn:
+    point: "5%,90%"
+- assertVisible: "Postpone task"
+- tapOn:
+    id: "postpone-delete"
+- tapOn:
+    id: "postpone-confirm-delete"
+- assertNotVisible: "Postpone task"
+- assertNotVisible: "Synthetic postpone deletion"

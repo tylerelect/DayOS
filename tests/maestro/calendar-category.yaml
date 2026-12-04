@@ -1,9 +1,7 @@
 appId: local.dayos.ios
 ---
 - launchApp
-- tapOn:
-    text: "Calendar"
-    index: 1
+- tapOn: "Calendar"
 - scrollUntilVisible:
     element: "Add event"
     direction: DOWN

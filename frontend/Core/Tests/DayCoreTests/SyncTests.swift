@@ -186,3 +186,97 @@ struct SyncTests {
         #expect(record.model == String(repeating: "é", count: 128))
     }
 }
+
+extension SyncTests {
+    @Test func frozenWriteWindowReplaysUnacknowledgedPayloadsAfterPartialFailure() throws {
+        var state = SyncState()
+        for index in 0..<50 { state.edit(Record(id: "frozen-\(index)", kind: "task", title: "Item \(index)")) }
+        let frozen = state.pendingBatch(limit: 50)
+        #expect(frozen.count == 50)
+        state.markAttempted(frozen)
+        let firstChunk = Array(frozen.prefix(48)).map { mutation -> (Mutation, SyncResult) in
+            var acknowledged = mutation.record; acknowledged.revision = 1
+            return (mutation, SyncResult(record: acknowledged))
+        }
+        state.acceptBatch(firstChunk)
+        #expect(state.pending.count == 2)
+        #expect(state.attempted == Set(frozen.suffix(2).map(\.id)))
+        #expect(state.pending.map(\.id) == frozen.suffix(2).map(\.id))
+        let replay = try JSONDecoder().decode(SyncState.self, from: JSONEncoder().encode(state))
+        #expect(replay == state)
+    }
+
+    @Test func batchedReceiptsPreserveAttemptedOperationsAndRebaseSuccessors() throws {
+        var state = SyncState()
+        let records = (0..<3).map { Record(id: "batch-\($0)", kind: "task", title: "Original") }
+        for r in records { state.edit(r) }
+        let batch = state.pendingBatch(limit: 24)
+        #expect(batch.count == 3)
+        state.markAttempted(batch)
+        var successor = records[0]; successor.title = "Edited during send"
+        state.edit(successor)
+        let receipts = batch.prefix(2).enumerated().map { index, mutation in
+            var record = mutation.record; record.revision = Int64(index + 1)
+            return (mutation, SyncResult(record: record))
+        }
+        var sequential = state
+        for (mutation, result) in receipts { sequential.accept(mutation, result: result) }
+        state.acceptBatch(receipts)
+        #expect(state == sequential)
+        #expect(state.attempted == Set([batch[2].id]))
+        #expect(state.pending.last?.base == 1)
+        #expect(state.pending.last?.record.title == successor.title)
+        #expect(try JSONDecoder().decode(SyncState.self, from: JSONEncoder().encode(state)) == state)
+    }
+
+    @Test func pendingBatchSkipsSameRecordSuccessorWithoutUnderfilling() {
+        var state = SyncState()
+        var first = Record(id: "first", kind: "task", title: "A")
+        state.edit(first)
+        state.markAttempted(state.pending[0].id)
+        first.title = "B"
+        state.edit(first)
+        state.edit(Record(id: "second", kind: "task", title: "C"))
+
+        let batch = state.pendingBatch(limit: 2)
+        #expect(batch.map { $0.record.id } == ["first", "second"])
+        #expect(batch.first?.record.title == "A")
+    }
+
+    @Test func largeReceiptWindowAcknowledgesWithoutPerMutationStateChurn() {
+        var state = SyncState()
+        var pendingIndices: [String: Int] = [:]
+        for index in 0..<10_000 {
+            let record = Record(id: "large-\(index)", kind: "task", title: "Item \(index)")
+            state.edit(record, coalescingAt: pendingIndices[record.id])
+            pendingIndices[record.id] = state.pending.count - 1
+        }
+        let frozen = state.pendingBatch(limit: 10_000)
+        state.markAttempted(frozen)
+        let receipts = frozen.map { mutation -> (Mutation, SyncResult) in
+            var record = mutation.record
+            record.revision = 1
+            return (mutation, SyncResult(record: record))
+        }
+        state.acceptBatch(receipts)
+        #expect(state.pending.isEmpty)
+        #expect(state.attempted.isEmpty)
+        #expect(state.records.count == 10_000)
+    }
+
+    @Test func exactUnchangedEditsDoNotEnqueueAndCountsUseProjection() {
+        var state = SyncState()
+        let record = Record(id: "unchanged", kind: "task", title: "Same", revision: 1)
+        state.applyRecord(record); state.edit(record)
+        #expect(state.pending.isEmpty)
+        var draft = record; draft.title = "Changed"
+        state.edit(draft); state.markAttempted(state.pending)
+        state.edit(draft)
+        #expect(state.pending.count == 1)
+        state.conflicts["actual"] = Conflict(id: "actual", local: draft, server: record)
+        state.conflicts["resolved"] = Conflict(id: "resolved", local: record, server: record, resolved: true)
+        let projection = WorkspaceProjection(state: state)
+        #expect(projection.conflictAttentionCount == 1)
+        #expect(projection.pendingRecordIDs == Set([record.id]))
+    }
+}

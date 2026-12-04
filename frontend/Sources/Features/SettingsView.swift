@@ -117,13 +117,20 @@ struct SettingsView: View {
                 }
             case .calendar:
                 Section {
-                    Button { Task { await run { try await store.calendarImport.refresh(store); return "Calendar checked." } } } label: { Label("Import Apple Calendar", image: "calendar-days") }.disabled(working)
+                    Button { Task { await run { try await store.calendarImport.refresh(store); return "Apple Calendar checked." } } } label: { Label("Import Apple Calendar", image: "calendar-days") }.disabled(working)
                     Toggle("Auto-import calendar while app is active", isOn: Binding(get: { store.calendarAutoImport }, set: { store.setCalendarAuto($0) }))
                     Toggle("Sync edits and confirmed deletions to original calendar events", isOn: Bindable(store).originalCalendarWrites)
                     Toggle("Allow approved DayOS events to sync to Apple Calendar", isOn: Binding(get: { store.calendarWritesEnabled }, set: { store.setCalendarWrites($0) }))
                     Text("Import reads the previous 21 days and next 2 years. Allow original changes on one Apple device. Approve each new copy separately.").font(.caption).foregroundStyle(.secondary)
                     NavigationLink("Review missing calendar events") {
                         MissingCalendarEventsView(store: store)
+                    }
+                    if !store.calendarImport.ambiguous.isEmpty {
+                        DisclosureGroup("Calendar identity review (\(store.calendarImport.ambiguous.count))") {
+                            Text("These items could not be safely matched across devices. No ambiguous item was imported or removed. Check duplicate calendar names or events in Apple Calendar, then refresh.")
+                                .font(.caption).foregroundStyle(.secondary)
+                            ForEach(Array(Set(store.calendarImport.ambiguous)).sorted(), id: \.self) { Text($0).font(.caption) }
+                        }
                     }
                     Text(store.appleCalendar.status).font(.caption).foregroundStyle(.secondary)
                     Button("Sync approved events now") { Task { await store.refreshAppleCalendar() } }.disabled(!store.calendarWritesEnabled)
@@ -150,7 +157,7 @@ struct SettingsView: View {
                     Text(store.appleReminders.status).font(.caption).foregroundStyle(.secondary)
                     Button("Sync Apple Reminders now") { Task { await store.sync(); await store.refreshTaskNotifications(force: true) } }
                         .disabled(store.appleReminders.mode == .off)
-                    Text("Apple Reminders alerts replace DayOS local alerts for verified linked tasks. DayOS's own notification setting controls fallback alerts. Disabling integration leaves existing reminders intact.").font(.caption).foregroundStyle(.secondary)
+                    Text("Apple Reminders alerts replace DayOS local alerts for verified linked tasks. Editing a linked copy's single absolute alarm syncs as a DayOS snooze. Temporary notification Snooze actions may not change the saved alarm. Multiple or relative alarms pause sync for review. DayOS's own notification setting controls fallback alerts. Disabling integration leaves existing reminders intact.").font(.caption).foregroundStyle(.secondary)
                 }
             case .chat:
                 Section {
@@ -215,6 +222,10 @@ struct SettingsView: View {
             }
         }
         .navigationTitle(page.rawValue)
+        .task {
+            guard page == .reminders else { return }
+            await store.refreshTaskNotifications(force: true)
+        }
         .sheet(item: $captureDraft) { draft in
             CaptureReviewView(store: store, draft: draft) { status = $0 }
         }

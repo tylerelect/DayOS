@@ -87,8 +87,9 @@ with tempfile.TemporaryDirectory() as d:
         assert api(changes+'?after=1', history=baseline)['history'] == baseline
         restored = created
         # Advance the restored branch until the old cursor AND the old record revision exist again.
+        # Each title must genuinely change: identical writes no longer advance revisions.
         for index in range(2, p['cursor']+1):
-            record = restored | {'id': 'other', 'title': 'Other record'} if index == p['cursor'] else restored | {'title': 'Restored branch'}
+            record = restored | {'id': 'other', 'title': 'Other record'} if index == p['cursor'] else restored | {'title': f'Restored branch {index}'}
             written = api(mutations, {'id':f'restored-{index}', 'base':0 if index == p['cursor'] else restored['revision'], 'record':record})['record']
             if index != p['cursor']: restored = written
         current = api(changes+'?after=0')

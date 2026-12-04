@@ -9,28 +9,10 @@ final class CalendarImport {
     private var busy = false
     var isBusy: Bool { busy }
     private(set) var missing: [Record] = []
+    private(set) var ambiguous: [String] = []
 
-    private struct EventSnapshot: Sendable {
-        let index: Int
-        let source: String
-        let sourceKey: String
-        let calendar: String
-        let calendarType: String
-        let externalID: String
-        let localID: String
-        let title: String
-        let body: String
-        let start: String
-        let end: String
-        let allDay: Bool
-        let recurring: Bool
-        let occurrence: String
-        let legacyOccurrence: String
-        let rules: String
-        let legacyContainer: String
-    }
-    private struct MatchedEvent: Sendable { let index: Int; let record: Record }
-    private struct ScanResult: Sendable { let items: [MatchedEvent]; let missing: [Record]; let ambiguous: [String] }
+    private typealias EventSnapshot = CalendarImportPlanner.EventSnapshot
+    private typealias ScanResult = CalendarImportPlanner.ScanResult
 
     private func window(now: Date = Date()) -> (start: Date, end: Date) {
         let calendar = Calendar.current
@@ -40,23 +22,41 @@ final class CalendarImport {
 
     func refresh(_ app: AppStore) async throws {
         guard !busy else { return }
+        guard !app.syncing else { throw AppError(message: "Sync is in progress. Refresh Calendar again when it finishes.") }
         busy = true
-        defer { busy = false }
+        defer { busy = false; app.requestSync() }
         let workspace = app.workspaceVersion
-        missing = []
+        // Before matching a newly authorized device, load existing server records rather than
+        // treating an empty local replica as an empty shared Calendar workspace.
+        if !app.endpoint.isEmpty {
+            await app.sync(writeLimit: 0, preparingCalendarImport: true)
+            guard app.connected, app.state.history != nil, app.state.recoveryRequired != true else {
+                throw AppError(message: "Connect and finish workspace sync before importing Calendar events.")
+            }
+        }
+        missing = []; ambiguous = []
         guard try await store.requestFullAccessToEvents() else { throw AppError(message: "Calendar access was not granted.") }
-        guard !Task.isCancelled, workspace == app.workspaceVersion, app.state.recoveryRequired != true else { return }
+        guard !Task.isCancelled, workspace == app.workspaceVersion, app.state.recoveryRequired != true, !app.syncing else { return }
+        store.reset()
+        let stateVersion = app.stateVersion
         let (events, result) = await scan(app)
+        // Matching suspends on a worker. A newer local edit, recovery or sync invalidates that plan.
+        guard !Task.isCancelled, workspace == app.workspaceVersion, stateVersion == app.stateVersion,
+              app.state.recoveryRequired != true, !app.syncing else {
+            throw AppError(message: "Workspace changed during Calendar matching. Refresh again; no events were changed.")
+        }
         let items = result.items.map { (events[$0.index], $0.record) }
         let absent = result.missing
         missing = absent
-
-        var firstError: Error? = result.ambiguous.isEmpty ? nil : AppError(message: "Some Calendar events match multiple DayOS records and were skipped: " + result.ambiguous.prefix(5).joined(separator: ", "))
+        ambiguous = Array(Set(result.ambiguous)).sorted()
+        var firstError: Error? = ambiguous.isEmpty ? nil : AppError(message: "Some Calendar identities need review. No ambiguous event was imported or overwritten: " + ambiguous.prefix(5).joined(separator: ", "))
         var updatedSeries = false
-        let batch = app.beginAppleImportBatch()
+        var batch = app.beginAppleImportBatch()
+        var inChunk = 0
         for matches in Dictionary(grouping: items, by: { $0.1.id }).values {
             if Task.isCancelled { firstError = firstError ?? CancellationError(); break }
             guard matches.count == 1, let (event, remote) = matches.first else {
+                ambiguous.append(contentsOf: matches.map { $0.1.title })
                 firstError = AppError(message: "Ambiguous Calendar identifiers. Matching events were skipped.")
                 continue
             }
@@ -103,6 +103,18 @@ final class CalendarImport {
                 }
             } catch { firstError = firstError ?? error }
             if updatedSeries { break }
+            inChunk += 1
+            if inChunk >= 128 {
+                try app.finishAppleImportBatch(batch)
+                let version = app.stateVersion
+                await Task.yield()
+                guard !Task.isCancelled, version == app.stateVersion, workspace == app.workspaceVersion,
+                      !app.syncing, app.state.recoveryRequired != true else {
+                    throw AppError(message: "Calendar import paused after saving its completed batch. Refresh to continue.")
+                }
+                batch = app.beginAppleImportBatch()
+                inChunk = 0
+            }
         }
         try app.finishAppleImportBatch(batch)
         if let firstError { throw firstError }
@@ -113,20 +125,29 @@ final class CalendarImport {
         let (start, end) = window()
         let predicate = store.predicateForEvents(withStart: start, end: end, calendars: calendars)
         let originals = store.events(matching: predicate).filter { $0.url?.scheme != "dayos" }
-        let snapshots = originals.enumerated().map { snapshot($0.element, index: $0.offset) }
-        let records = app.state.allRecords.filter { $0.kind == "event" }
-        let calendarKeys = calendars.map {
-            (CalendarIdentity.source($0.source.sourceIdentifier, title: $0.source.title, type: String($0.source.sourceType.rawValue)),
-             $0.source.title, $0.title, String($0.type.rawValue), Capture.stableID("container", $0.calendarIdentifier))
+        var snapshots: [EventSnapshot] = []
+        snapshots.reserveCapacity(originals.count)
+        for (index, event) in originals.enumerated() {
+            snapshots.append(snapshot(event, index: index))
+            // Keep the UI responsive while materializing EventKit objects on their owning actor.
+            if index % 128 == 127 { await Task.yield() }
         }
+        let records = app.allWorkspaceRecords.filter { $0.kind == "event" }
+        let calendarKeys: [CalendarImportPlanner.Scope] = calendars.map {
+            (CalendarIdentity.portableSource(localIdentifier: $0.source.sourceIdentifier, title: $0.source.title,
+                                             type: String($0.source.sourceType.rawValue), localOnly: $0.source.sourceType == .local),
+             $0.source.title, $0.title, String($0.type.rawValue), Capture.stableID("container", $0.calendarIdentifier),
+             $0.source.sourceType == .local ? $0.calendarIdentifier : $0.title, $0.source.sourceType == .local)
+        }
+        let immutableSnapshots = snapshots
         let result = await Task.detached(priority: .utility) {
-            Self.match(snapshots, records: records, calendars: calendarKeys, start: start, end: end)
+            CalendarImportPlanner.match(immutableSnapshots, records: records, calendars: calendarKeys, start: start, end: end, hash: Capture.stableID)
         }.value
         return (originals, result)
     }
 
     private func project(_ event: EKEvent) -> Record {
-        Self.makeRecord(snapshot(event, index: 0))
+        CalendarImportPlanner.makeRecord(snapshot(event, index: 0), hash: Capture.stableID)
     }
 
     private func snapshot(_ event: EKEvent, index: Int) -> EventSnapshot {
@@ -137,25 +158,31 @@ final class CalendarImport {
             end = PlannerDates.dayKey(next, calendar: calendar)
         }
         let source = "Calendar: \(event.calendar.source.title)/\(event.calendar.title)"
-        let sourceKey = CalendarIdentity.source(event.calendar.source.sourceIdentifier, title: event.calendar.source.title,
-                                                type: String(event.calendar.source.sourceType.rawValue))
+        let localOnly = event.calendar.source.sourceType == .local
+        let sourceKey = CalendarIdentity.portableSource(localIdentifier: event.calendar.source.sourceIdentifier,
+            title: event.calendar.source.title, type: String(event.calendar.source.sourceType.rawValue), localOnly: localOnly)
+        let legacySourceKey = CalendarIdentity.source(event.calendar.source.sourceIdentifier, title: event.calendar.source.title,
+            type: String(event.calendar.source.sourceType.rawValue))
         let externalID = event.calendarItemExternalIdentifier ?? ""
         let legacyOccurrence = event.occurrenceDate.map { "|" + $0.ISO8601Format() } ??
             (event.hasRecurrenceRules ? "|" + event.startDate.ISO8601Format() : "")
-        let occurrence = event.occurrenceDate.map { event.isAllDay ? PlannerDates.dayKey($0, calendar: calendar) : $0.ISO8601Format() } ??
-            (event.hasRecurrenceRules ? start : "")
+        let occurrence = (event.hasRecurrenceRules || event.isDetached)
+            ? (event.occurrenceDate.map { event.isAllDay ? PlannerDates.dayKey($0, calendar: calendar) : $0.ISO8601Format() } ?? start)
+            : ""
+        let legacyPortableOccurrence = event.occurrenceDate.map { event.isAllDay ? PlannerDates.dayKey($0, calendar: calendar) : $0.ISO8601Format() } ?? (event.hasRecurrenceRules ? start : "")
         let rules = (event.recurrenceRules ?? []).map { rule in
             let weekdays = (rule.daysOfTheWeek ?? []).map { "\($0.dayOfTheWeek.rawValue):\($0.weekNumber)" }.sorted().joined(separator: ",")
             let values = [rule.daysOfTheMonth, rule.monthsOfTheYear, rule.weeksOfTheYear, rule.daysOfTheYear, rule.setPositions]
                 .map { ($0 ?? []).map(\.stringValue).sorted().joined(separator: ",") }.joined(separator: ";")
             return "\(rule.frequency.rawValue):\(rule.interval):\(weekdays):\(values)"
         }.sorted().joined(separator: "|")
-        return EventSnapshot(index: index, source: String(source.prefix(240)), sourceKey: sourceKey,
+        return EventSnapshot(index: index, source: String(source.prefix(240)), providerTitle: event.calendar.source.title, sourceKey: sourceKey,
+                             legacySourceKey: legacySourceKey, localOnly: localOnly, calendarID: event.calendar.calendarIdentifier,
                              calendar: event.calendar.title, calendarType: String(event.calendar.type.rawValue),
                              externalID: externalID, localID: event.calendarItemIdentifier,
                              title: event.title ?? "Untitled event", body: event.notes ?? "", start: start, end: end,
                              allDay: event.isAllDay, recurring: event.hasRecurrenceRules && !event.isDetached,
-                             occurrence: occurrence, legacyOccurrence: legacyOccurrence, rules: rules,
+                             occurrence: occurrence, legacyOccurrence: legacyOccurrence, legacyPortableOccurrence: legacyPortableOccurrence, rules: rules,
                              legacyContainer: Capture.stableID("container", event.calendar.calendarIdentifier))
     }
 
@@ -163,110 +190,6 @@ final class CalendarImport {
         var calendar = Calendar.current
         if let zone = event.timeZone { calendar.timeZone = zone }
         return calendar
-    }
-
-    private nonisolated static func makeRecord(_ event: EventSnapshot) -> Record {
-        let fallback = [event.title, event.body, event.start, event.end, String(event.allDay), event.rules]
-            .map { "\($0.utf8.count):\($0)" }.joined()
-        let key = CalendarIdentity.event(source: event.sourceKey, calendar: event.calendar,
-                                         externalID: event.externalID, fallback: fallback,
-                                         recurrence: event.rules,
-                                         occurrence: event.occurrence)
-        var record = Record(id: Capture.stableID("event", key), kind: "event", title: event.title, body: event.body,
-                            start: event.start, end: event.end, source: event.source)
-        record.allDay = event.allDay
-        record.appleContainer = Capture.stableID("container", CalendarIdentity.container(source: event.sourceKey,
-                                                                                          title: event.calendar,
-                                                                                          type: event.calendarType))
-        record.appleIdentity = Capture.stableID("original-event", key)
-        record.appleRecurringEvent = event.recurring
-        record.fitImportedTextToWireLimits()
-        return record
-    }
-
-    private nonisolated static func match(_ snapshots: [EventSnapshot], records: [Record], calendars: [(String, String, String, String, String)], start: Date, end: Date) -> ScanResult {
-        let byIdentity = Dictionary(grouping: records.compactMap { record -> (String, Record)? in
-            guard let identity = record.appleIdentity else { return nil }
-            return (identity, record)
-        }, by: \.0).mapValues { $0.map(\.1) }
-        let bySourceContent = Dictionary(grouping: records, by: { record in
-            [record.source, record.title, record.body, record.start, record.end,
-             record.appleRecurringEvent == true ? "1" : "0"].map { "\($0.utf8.count):\($0)" }.joined()
-        })
-        let grouped = Dictionary(grouping: snapshots, by: { snapshot in
-            let remote = makeRecord(snapshot)
-            return remote.appleIdentity ?? remote.id
-        })
-        func append(_ snapshot: EventSnapshot, _ record: Record, remote: Record) {
-            if !record.deleted, record.appleIssue == nil, record.appleDeleteRequested != true,
-               record.appleBaseline == baseline(remote), record.originalAppleValues == remote.originalAppleValues,
-               record.appleIdentity == remote.appleIdentity, record.appleContainer == remote.appleContainer,
-               record.appleRecurringEvent == remote.appleRecurringEvent { return }
-            items.append(MatchedEvent(index: snapshot.index, record: record))
-        }
-        var items: [MatchedEvent] = [], ambiguous: [String] = [], ambiguousSources = Set<String>(), observed = Set<String>(), available = Set<String>(), legacyContainers = Set<String>(), availableSources = Set<String>()
-        for (source, sourceTitle, title, type, legacyContainer) in calendars {
-            available.insert(Capture.stableID("container", CalendarIdentity.container(source: source, title: title, type: type)))
-            legacyContainers.insert(legacyContainer); availableSources.insert("Calendar: \(sourceTitle)/\(title)")
-        }
-        for snapshot in snapshots {
-            let candidate = makeRecord(snapshot)
-            let identity = candidate.appleIdentity ?? candidate.id
-            observed.insert(identity)
-            let legacyIdentifier = snapshot.externalID.isEmpty ? snapshot.localID : snapshot.externalID
-            observed.insert(Capture.stableID("original-event", legacyIdentifier + snapshot.legacyOccurrence))
-        }
-        for (_, group) in grouped {
-            guard group.count == 1, let snapshot = group.first else {
-                ambiguous.append(group.first?.title ?? "Calendar event")
-                if let snapshot = group.first { ambiguousSources.insert(snapshot.source) }
-                continue
-            }
-            var record = makeRecord(snapshot)
-            let remote = record
-            let identity = record.appleIdentity ?? record.id
-            let previous = byIdentity[identity] ?? []
-            if previous.count == 1, let old = previous.first {
-                if let identity = old.appleIdentity { observed.insert(identity) }
-                record.id = old.id
-                append(snapshot, record, remote: remote); continue
-            }
-            if previous.count > 1 { ambiguous.append(snapshot.title); ambiguousSources.insert(snapshot.source); continue }
-
-            let legacyIdentifier = snapshot.externalID.isEmpty ? snapshot.localID : snapshot.externalID
-            let legacyIdentity = Capture.stableID("original-event", legacyIdentifier + snapshot.legacyOccurrence)
-            let legacyMatches = (byIdentity[legacyIdentity] ?? []).filter { $0.source == snapshot.source || $0.appleContainer == snapshot.legacyContainer }
-            if legacyMatches.count == 1, let old = legacyMatches.first {
-                if let identity = old.appleIdentity { observed.insert(identity) }
-                record.id = old.id
-                append(snapshot, record, remote: remote); continue
-            }
-            if legacyMatches.count > 1 { ambiguous.append(snapshot.title); ambiguousSources.insert(snapshot.source); continue }
-
-            let contentKey = [snapshot.source, snapshot.title, snapshot.body, snapshot.start, snapshot.end,
-                              snapshot.recurring ? "1" : "0"].map { "\($0.utf8.count):\($0)" }.joined()
-            let contentMatches = bySourceContent[contentKey] ?? []
-            if contentMatches.count == 1, let old = contentMatches.first {
-                if let identity = old.appleIdentity { observed.insert(identity) }
-                record.id = old.id
-            } else if contentMatches.count > 1 {
-                ambiguous.append(snapshot.title); ambiguousSources.insert(snapshot.source); continue
-            }
-            append(snapshot, record, remote: remote)
-        }
-        let absent = records.filter { record in
-            !record.deleted && record.appleBaseline != nil && record.appleIdentity != nil &&
-            (available.contains(record.appleContainer ?? "") || legacyContainers.contains(record.appleContainer ?? "") || availableSources.contains(record.source)) &&
-            !observed.contains(record.appleIdentity ?? "") && !ambiguousSources.contains(record.source) &&
-            (PlannerDates.calendarInstant(record.start) ?? .distantPast) > start &&
-            (PlannerDates.calendarInstant(record.end) ?? .distantFuture) < end
-        }.sorted { $0.title < $1.title }
-        return ScanResult(items: items, missing: absent, ambiguous: ambiguous)
-    }
-
-    private nonisolated static func baseline(_ record: Record) -> String? {
-        guard let data = try? JSONEncoder().encode(record.originalAppleValues) else { return nil }
-        return Capture.stableID("baseline", String(decoding: data, as: UTF8.self))
     }
 
     private func ensureFutureOccurrencesAreUnchanged(_ event: EKEvent, except anchorID: String, app: AppStore) throws {
@@ -279,8 +202,8 @@ final class CalendarImport {
         let occurrences = store.events(matching: predicate).filter {
             $0.calendarItemExternalIdentifier == seriesID
         }
-        let open = Set(app.unresolved.flatMap { [$0.local.id, $0.server.id] })
-        let records = app.state.allRecords.filter { $0.kind == "event" }
+        let open = app.blockedRecordIDs
+        let records = app.allWorkspaceRecords.filter { $0.kind == "event" }
         let indexed = Dictionary(grouping: records, by: { $0.appleIdentity })
         for occurrence in occurrences {
             guard (occurrence.title ?? "").utf8.count <= 1000, (occurrence.notes ?? "").utf8.count <= 200000 else {
@@ -301,10 +224,16 @@ final class CalendarImport {
     }
 
     func confirmMissing(_ record: Record, app: AppStore) async throws {
+        guard !busy, !app.syncing else { throw AppError(message: "Wait for the current Calendar refresh or sync.") }
+        busy = true; defer { busy = false; app.requestSync() }
+        let workspace = app.workspaceVersion
+        if !app.endpoint.isEmpty { await app.sync(writeLimit: 0, preparingCalendarImport: true) }
+        let version = app.stateVersion
+        store.reset()
         let currentlyMissing = await scan(app).1.missing
-        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess, !app.syncing,
+        guard !Task.isCancelled, version == app.stateVersion, workspace == app.workspaceVersion, EKEventStore.authorizationStatus(for: .event) == .fullAccess, !app.syncing,
               app.state.recoveryRequired != true, app.records.contains(record),
-              app.endpoint.isEmpty || (app.connected && !app.state.pending.contains { $0.record.id == record.id }),
+              app.endpoint.isEmpty || (app.connected && !app.pendingRecordIDs.contains(record.id)),
               !app.unresolved.contains(where: { $0.local.id == record.id || $0.server.id == record.id }),
               currentlyMissing.contains(record) else { throw AppError(message: "The event or workspace changed. Refresh before trying again.") }
         var removed = record

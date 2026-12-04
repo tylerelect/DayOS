@@ -2,9 +2,18 @@ import Foundation
 import UserNotifications
 import DayCore
 import CryptoKit
+import Observation
 
-@MainActor final class TaskReminderDelegate: NSObject, UNUserNotificationCenterDelegate {
+@MainActor @Observable final class TaskReminderDelegate: NSObject, UNUserNotificationCenterDelegate {
+    struct Request: Equatable {
+        let id: String
+        let stamp: String
+        let action: String
+        let token = UUID()
+    }
+
     weak var store: AppStore?
+    var requests: [Request] = []
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let action = response.actionIdentifier
         let id = response.notification.request.content.userInfo["task"] as? String ?? ""
@@ -13,15 +22,9 @@ import CryptoKit
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .list, .sound] }
     private func handle(_ action: String, id: String, stamp: String) {
-        guard TaskReminders.enabled, let store, store.state.recoveryRequired != true, var r = store.records.first(where: { $0.id == id }), !r.done, r.appleIssue == nil,
-              TaskReminders.stamp(r) == stamp, !store.unresolved.contains(where: { $0.server.id == id || $0.local.id == id }) else { return }
-        switch action {
-        case "dayos.yes": r.done = true; _ = store.edit(r)
-        case "dayos.delete": r.deleted = true; _ = store.edit(r)
-        case "dayos.postpone", UNNotificationDefaultActionIdentifier: store.postponeID = id
-        default: return
-        }
-        Task { await store.sync(); await store.refreshTaskNotifications(force: true) }
+        guard TaskReminders.enabled, !id.isEmpty, !stamp.isEmpty,
+              ["dayos.yes", "dayos.delete", "dayos.postpone", UNNotificationDefaultActionIdentifier].contains(action) else { return }
+        requests.append(Request(id: id, stamp: stamp, action: action))
     }
 }
 
@@ -29,6 +32,8 @@ import CryptoKit
     static let delegate = TaskReminderDelegate()
     static var enabled: Bool { UserDefaults.standard.bool(forKey: "DayOS.reminders") }
     private static var checking = false
+    private static var refreshAgain = false
+    private static var forceAgain = false
     private static var nextCheck = Date.distantPast
     private static var changeID = 0
     static func install(store: AppStore) {
@@ -36,13 +41,13 @@ import CryptoKit
         let center = UNUserNotificationCenter.current()
         center.delegate = delegate
         center.setNotificationCategories([UNNotificationCategory(identifier: "dayos.task", actions: [
-            UNNotificationAction(identifier: "dayos.yes", title: "Yes", options: []),
+            UNNotificationAction(identifier: "dayos.yes", title: "Mark complete", options: [.foreground]),
             UNNotificationAction(identifier: "dayos.postpone", title: "Postpone", options: [.foreground]),
-            UNNotificationAction(identifier: "dayos.delete", title: "Delete", options: [.destructive, .authenticationRequired])
+            UNNotificationAction(identifier: "dayos.delete", title: "Delete…", options: [.foreground, .destructive, .authenticationRequired])
         ], intentIdentifiers: [])])
     }
     static func stamp(_ record: Record) -> String {
-        let text = [record.title, record.start, record.end, record.due, PlannerDates.followUp(record)?.ISO8601Format() ?? ""].joined(separator: "\u{1F}")
+        let text = [record.kind, record.title, record.body, record.start, record.end, record.due, PlannerDates.followUp(record)?.ISO8601Format() ?? ""].joined(separator: "\u{1F}")
         return SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
     @discardableResult
@@ -72,13 +77,24 @@ import CryptoKit
         return true
     }
     static func refresh(records: [Record], force: Bool = false) async {
-        guard enabled, !checking, force || Date() >= nextCheck else { return }
+        guard enabled else { return }
+        if checking { refreshAgain = true; forceAgain = forceAgain || force; return }
+        guard force || Date() >= nextCheck else { return }
         let requestID = changeID
         checking = true
         defer {
             checking = false
             // A newer setting change must not inherit this obsolete refresh's throttle.
             if requestID == changeID { nextCheck = Date().addingTimeInterval(5) }
+            if refreshAgain {
+                let rerunForce = forceAgain
+                refreshAgain = false; forceAgain = false
+                if let store = delegate.store {
+                    Task { await store.refreshTaskNotifications(force: rerunForce) }
+                } else {
+                    Task { await refresh(records: records, force: rerunForce) }
+                }
+            }
         }
         let center = UNUserNotificationCenter.current()
         let candidates = records.compactMap { r -> (Record, Date)? in PlannerDates.followUp(r).map { (r, $0) } }.sorted { $0.1 < $1.1 }

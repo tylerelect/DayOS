@@ -30,12 +30,23 @@ Do not run the server updater just to build or test a desktop client. The server
 
 ```sh
 cd /Users/tyler/dev/code_git/DayOS/frontend
-# Install XcodeGen once if needed: brew install xcodegen
 xcodegen generate
 open DayOS.xcodeproj
 ```
 
 Choose **DayOS-macOS → My Mac** or **DayOS-iOS → connected iPhone/iPad**, select your existing signing team, and press Cmd+R. Enable Developer Mode when prompted. Update the existing app without deleting its workspace; preserve CA trust, device token and unsynced edits. The backend updater does not update native apps. See [native setup](frontend/README.md).
+
+### First-time macOS Xcode build and run
+
+The generated project defines the `DayOS-macOS` application target and scheme with a macOS 26 deployment target. On a Mac with current Xcode and XcodeGen:
+
+```sh
+cd /Users/tyler/dev/code_git/DayOS/frontend
+xcodegen generate
+open DayOS.xcodeproj
+```
+
+In Xcode, choose the **DayOS-macOS** scheme and **My Mac** as the run destination. In the app target’s **Signing & Capabilities**, select your existing Apple development team, then press **Cmd+R**. If macOS asks for Automation access for the optional Mail integration, approve it only if you intend to use that integration. On first launch, trust the DayOS CA in Keychain Access and pair in **Settings** with the private server address and device token. The generated project’s macOS scheme uses the **Release** run configuration; do not add credentials or `LocalPairing.plist` to the Mac target.
 
 After native source or asset changes, regenerate the Xcode project for the user. Preserve the gitignored `frontend/Sources/LocalPairing.plist`; it is not restored by Git and must never be committed or printed. Personal builds containing it include the token. The current user requested to perform device testing personally; report unrun checks accurately.
 
@@ -47,7 +58,7 @@ Run these commands on the **Linux desktop** as your regular user. Use `sudo` onl
 
 ```bash
 sudo apt update
-sudo apt install build-essential pkg-config libgtk-4-dev libssl-dev librsvg2-common python3
+sudo apt install build-essential pkg-config libgtk-4-dev libssl-dev librsvg2-common python3 tesseract-ocr tesseract-ocr-eng coreutils util-linux
 ```
 
 Install stable Rust using the [official instructions](https://www.rust-lang.org/tools/install), then open a new terminal or load `$HOME/.cargo/env` if the installer instructs you to. Check prerequisites:
@@ -168,7 +179,7 @@ export PATH="$PATH:$(go env GOPATH)/bin"
 ./all_test
 ```
 
-The test runner automatically discovers Playwright-managed Chromium, then system Chrome/Chromium. `CHROMIUM` is an optional explicit executable override; an invalid override fails rather than silently skipping. On Linux, install browser dependencies if needed with `python -m playwright install --with-deps chromium`. Browser binaries and the vulnerability scanner may require network access at installation time.
+The test runner automatically discovers Playwright-managed Chromium, then system Chrome/Chromium. `CHROMIUM` is an optional explicit executable override; an invalid override fails rather than silently skipping. On macOS all browser launches, including explicit executable overrides, require `DAYOS_ALLOW_MAC_BROWSER_TESTS=1`. The browser-driver unit test does not launch a browser. On Linux, install browser dependencies if needed with `python -m playwright install --with-deps chromium`. Browser binaries and the vulnerability scanner may require network access at installation time.
 
 For a new terminal, reactivate the environment and set `DAYOS_TEST_PYTHON` and `PATH` again. Run individual browser tests with the same Python interpreter (e.g. `"$DAYOS_TEST_PYTHON" tests/planner_ui_smoke.py`).
 
@@ -264,3 +275,15 @@ curl -fsS --cacert /root/dayos-pki/ca.crt https://192.168.0.115:8000/health
 ```
 
 Expected health: `{"status":"ok"}`. The operator's December 2 update reported Go 1.27.4, passing Go tests, two clean vulnerability scans, valid TLS and healthy service. Binary metadata independently supplied by the operator showed `go1.27.4`. These are observations of that run, not proof that every future build or all dependencies are secure. The current source requires Go 1.27.4 or newer.
+
+## Project workload planning development
+
+See [PROJECT_PLANNING_RELEASE.md](PROJECT_PLANNING_RELEASE.md) and [project planning skill](docs/skills/dayos-project-planning/SKILL.md). `bash tests/check.sh` includes portable workload checks. Run `python3 tests/project_plan_browser_smoke.py` with local Chromium and the repository Go toolchain; run `cd frontend/linux && cargo test && cargo check` on a GTK4 development system. The existing Xcode generation, build and installation steps remain unchanged. Import the CCNA TSV manually via Projects; no production data is seeded by this release.
+
+### Follow-up acceptance
+
+See [PROJECT_PLANNING_FOLLOWUP.md](PROJECT_PLANNING_FOLLOWUP.md). Run `maestro test tests/maestro/postpone-actions.yaml` on a synthetic simulator workspace; also test opening the sheet by tapping a real DayOS notification. Browser image recognition uses the bundled same-origin OCR assets (see UI_OCR_RELEASE.md); the paste-to-section converter also works without OCR.
+
+### Project planning completion update
+
+See [PROJECT_PLANNING_COMPLETION.md](PROJECT_PLANNING_COMPLETION.md). Linux screenshot OCR uses system Tesseract on the desktop only. Browser screenshot OCR is bundled from pinned same-origin assets; rerun `bash deploy/prepare-web-ocr.sh` only when intentionally refreshing those assets, then rebuild the embedded web backend. Run the portable suite plus the Apple and Linux native build checks and browser smoke on equipped hosts. Test booking approval, rejected overlapping bookings, daily history corrections, and screenshot merge on synthetic data.

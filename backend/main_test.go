@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 )
@@ -64,6 +65,54 @@ func TestMutationRetryAndConflict(t *testing.T) {
 	old, e := s.record("one")
 	if e != nil || old.Title != "iPad" {
 		t.Fatal(old, e)
+	}
+}
+
+func TestReminderSnoozeSyncPreservesLegacyAndClearsExplicitly(t *testing.T) {
+	s := testService(t)
+	created := submit(t, s, Mutation{ID: "snooze-create", Record: task("snooze", "Task")})
+	snoozed := *created.Record
+	snoozed.ReminderSnoozedUntil = "2026-12-05T12:30:00Z"
+	snoozed.reminderSnoozePresent = true
+	snoozed = mustSaveRecord(t, s, snoozed)
+	stale := *created.Record
+	staleResult := submit(t, s, Mutation{ID: "stale-legacy", Base: stale.Revision, Record: stale})
+	if staleResult.Record == nil || staleResult.Conflict != nil || staleResult.Record.ReminderSnoozedUntil != snoozed.ReminderSnoozedUntil {
+		t.Fatalf("stale legacy equivalent write lost snooze: %+v", staleResult)
+	}
+
+	// A legacy client omits the new field; unrelated edits retain it.
+	legacyJSON := `{"id":"snooze","kind":"task","title":"Legacy edit","body":"","project":"","due":"","start":"","end":"","done":false,"source":"","model":"","created":"2026-11-30T00:00:00Z","revision":` + strconv.FormatInt(snoozed.Revision, 10) + `}`
+	var legacy Record
+	if err := json.Unmarshal([]byte(legacyJSON), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	legacySaved := submit(t, s, Mutation{ID: "legacy-edit", Base: snoozed.Revision, Record: legacy})
+	if legacySaved.Record == nil || legacySaved.Record.ReminderSnoozedUntil != snoozed.ReminderSnoozedUntil {
+		t.Fatalf("legacy edit lost snooze: %+v", legacySaved.Record)
+	}
+
+	// Explicit null is a supported clear representation for API clients.
+	clearJSON := `{"id":"snooze","kind":"task","title":"Legacy edit","body":"","project":"","due":"","start":"","end":"","done":false,"source":"","model":"","created":"2026-11-30T00:00:00Z","revision":` + strconv.FormatInt(legacySaved.Record.Revision, 10) + `,"reminderSnoozedUntil":null}`
+	var cleared Record
+	if err := json.Unmarshal([]byte(clearJSON), &cleared); err != nil {
+		t.Fatal(err)
+	}
+	clearResult := submit(t, s, Mutation{ID: "clear-snooze", Base: legacySaved.Record.Revision, Record: cleared})
+	if clearResult.Record == nil || clearResult.Record.ReminderSnoozedUntil != "" {
+		t.Fatalf("explicit clear retained snooze: %+v", clearResult.Record)
+	}
+}
+
+func TestReminderSnoozeRequiresTimestamp(t *testing.T) {
+	r := task("snooze-invalid", "Task")
+	r.ReminderSnoozedUntil = "tomorrow"
+	if validRecord(r) {
+		t.Fatal("accepted invalid snooze timestamp")
+	}
+	r.ReminderSnoozedUntil = "2026-12-05T12:30:00Z"
+	if !validRecord(r) {
+		t.Fatal("rejected valid snooze timestamp")
 	}
 }
 func TestConflictResolutionStale(t *testing.T) {
@@ -450,5 +499,91 @@ func TestFutureCalendarScopeRequiresLinkedRecurringEvent(t *testing.T) {
 	event.Deleted = true
 	if validRecord(event) {
 		t.Fatal("edit scope accepted on tombstone")
+	}
+}
+
+func TestActionableAppleReviewNotEquivalent(t *testing.T) {
+	local := task("review", "Same")
+	local.AppleIssue = "Concurrent Apple edit"
+	local.AppleObserved = "pin-a"
+	server := local
+	server.AppleObserved = "pin-b"
+	if equivalentRecord(local, server) {
+		t.Fatal("different review pins must not be equivalent")
+	}
+	server = local
+	server.AppleResolution = "dayos"
+	if equivalentRecord(local, server) {
+		t.Fatal("explicit review choice must not be ignored")
+	}
+}
+
+func TestLegacyEventAllDayOmissionRemainsUnknown(t *testing.T) {
+	no := false
+	legacy := Record{ID: "event", Kind: "event", Start: "2026-12-04T09:00:00Z", End: "2026-12-04T10:00:00Z", Created: "device", Revision: 0}
+	explicit := legacy
+	explicit.AllDay = &no
+	explicit.Created, explicit.Revision = "server", 17
+	if equivalentRecord(legacy, explicit) {
+		t.Fatal("omitted allDay must not be inferred from serialized timestamps")
+	}
+	if legacy.AllDay != nil {
+		t.Fatal("equivalence must not mutate unspecified allDay")
+	}
+}
+
+func TestIncrementalConflictCleanupAndDirectionalVersions(t *testing.T) {
+	s := testService(t)
+	a, b := task("directional", "A"), task("directional", "B")
+	first := Conflict{ID: "direction-a", Local: a, Server: b}
+	reversed := Conflict{ID: "direction-b", Local: b, Server: a}
+	if err := s.transaction(func() error {
+		if err := s.saveConflict(first); err != nil {
+			return err
+		}
+		return s.saveConflict(reversed)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.changes(0, ""); err != nil {
+		t.Fatal(err)
+	}
+	get := func(id string) Conflict {
+		t.Helper()
+		rows, err := s.db.query("SELECT payload FROM conflicts WHERE id=?", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := decode[Conflict](rows[0][0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if get(first.ID).Resolved || get(reversed.ID).Resolved {
+		t.Fatal("opposite proposals must not be deduplicated")
+	}
+	watermark := s.lastConflictCleanup
+	if _, err := s.changes(0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if s.lastConflictCleanup != watermark {
+		t.Fatal("unchanged feed churned conflict watermark")
+	}
+	mustSaveRecord(t, s, a)
+	if _, err := s.changes(0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !get(first.ID).Resolved || get(reversed.ID).Resolved {
+		t.Fatal("already applied proposal not reconciled correctly")
+	}
+}
+
+func TestUnchangedMutationDoesNotAdvanceRecordRevision(t *testing.T) {
+	s := testService(t)
+	initial := submit(t, s, Mutation{ID: "no-op-create", Record: task("no-op", "Same")})
+	next := submit(t, s, Mutation{ID: "no-op-update", Base: initial.Record.Revision, Record: *initial.Record})
+	if next.Record == nil || next.Conflict != nil || next.Record.Revision != initial.Record.Revision {
+		t.Fatalf("unchanged update churned revision: %+v", next)
 	}
 }

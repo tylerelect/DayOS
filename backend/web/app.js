@@ -61,7 +61,7 @@ $('refresh-sync').onclick = async () => { if (!token) return; await sync(); };
 let retryAfter = 0, lastRenderDay = '', lastPlanSignature = '';
 // A failed paged pull can advance the cursor before rendering its changes.
 let lastRenderedCursor = -1;
-let history = null, recoveryRequired = false, recovery = [];
+let history = null, recoveryRequired = false, recovery = [], offlineStartup = false;
 // Appearance preferences are browser-local, independent of login and the edit journal.
 const BUTTON_THEME_KEY = 'dayos.buttonTheme';
 // Keep legacy preset IDs so existing browser preferences continue to work.
@@ -120,14 +120,14 @@ function loadButtonTheme() {
         return 'ocean';
     }
 }
-// Persist only unsent operations and recovery evidence, not the entire imported workspace.
+// Persist the workspace snapshot with the journal so a remembered browser can open offline.
 // An origin-wide Web Lock prevents two remembered tabs from overwriting each other's journal.
 let journalKey = null, releaseJournal = null, journalError = false;
 function persistJournal() {
     if (!journalKey)
         return true;
     try {
-        localStorage.setItem(journalKey, JSON.stringify({ version: 1, history, outbox, recoveryRequired, recovery }));
+        localStorage.setItem(journalKey, JSON.stringify({ version: 1, history, cursor, records: [...records.values()], conflicts: [...conflicts.values()], outbox, recoveryRequired, recovery }));
         journalError = false;
         return true;
     }
@@ -165,16 +165,20 @@ async function openJournal(value) {
         }
         if (raw) {
             const saved = JSON.parse(raw);
-            if (saved.version !== 1 || !Array.isArray(saved.outbox) || !Array.isArray(saved.recovery) || (saved.history !== null && typeof saved.history !== 'string') || typeof saved.recoveryRequired !== 'boolean' || saved.outbox.some(m => !m || typeof m.id !== 'string' || !Number.isSafeInteger(m.base) || !m.record || typeof m.record.id !== 'string' || m.base !== m.record.revision) || (saved.outbox.length && !saved.history))
+            const savedRecords = saved.records ?? [], savedConflicts = saved.conflicts ?? [];
+            if (saved.version !== 1 || !Array.isArray(savedRecords) || !Array.isArray(savedConflicts) || !Array.isArray(saved.outbox) || !Array.isArray(saved.recovery) || (saved.history !== null && typeof saved.history !== 'string') || (saved.cursor !== undefined && !Number.isSafeInteger(saved.cursor)) || typeof saved.recoveryRequired !== 'boolean' || savedRecords.some(r => !r || typeof r.id !== 'string') || savedConflicts.some(c => !c || typeof c.id !== 'string' || !c.local || !c.server) || saved.outbox.some(m => !m || typeof m.id !== 'string' || !Number.isSafeInteger(m.base) || !m.record || typeof m.record.id !== 'string' || m.base !== m.record.revision) || (saved.outbox.length && !saved.history))
                 throw Error('Saved edit journal is invalid. Do not clear browser storage; export it for recovery.');
             history = saved.history;
+            cursor = saved.cursor ?? 0;
+            records = new Map(savedRecords.map(r => [r.id, r]));
+            conflicts = new Map(savedConflicts.map(c => [c.id, c]));
             outbox = saved.outbox;
             recovery = saved.recovery;
             recoveryRequired = saved.recoveryRequired;
         }
         else {
             try {
-                localStorage.setItem(key, JSON.stringify({ version: 1, history: null, outbox: [], recoveryRequired: false, recovery: [] }));
+                localStorage.setItem(key, JSON.stringify({ version: 1, history: null, cursor: 0, records: [], conflicts: [], outbox: [], recoveryRequired: false, recovery: [] }));
             }
             catch {
                 releaseJournal?.();
@@ -194,15 +198,30 @@ async function openJournal(value) {
 }
 function queued(id) { return outbox.some(m => m.record.id === id); }
 function queueLabel() { return outbox.length ? ' · ' + outbox.length + ' queued edits ' + (journalKey ? '(saved on this browser)' : '(this tab only)') : ''; }
+function conflictAttention(visible = visibleRecords()) {
+    const appleIssues = visible.filter(r => !r.purged && r.appleIssue);
+    const unresolved = [...conflicts.values()].filter(c => !c.resolved);
+    return { appleIssues, unresolved, count: appleIssues.length + unresolved.length };
+}
 function syncStatus(message) {
-    const status = $('status'), label = message + queueLabel();
+    const count = token && message === 'Synced' ? conflictAttention().count : 0;
+    const status = $('status'), label = message + queueLabel() + (count ? ` · ${count} conflict${count === 1 ? '' : 's'} for review` : '');
     // Keep an unchanged heartbeat from replacing the live region's text node.
     if (status.textContent !== label)
         status.textContent = label;
-    status.dataset.state = message === 'Synced' ? 'synced' : message === 'Syncing' ? 'syncing' : 'other';
+    status.dataset.state = message === 'Synced' ? (count ? 'review' : 'synced') : message === 'Syncing' ? 'syncing' : 'other';
     const retry = $('retry'), hideRetry = outbox.length === 0;
     if (retry.hidden !== hideRetry)
         retry.hidden = hideRetry;
+}
+function stopPolling() {
+    clearInterval(timer);
+    timer = null;
+}
+function startPolling() {
+    stopPolling();
+    if (!offlineStartup)
+        timer = setInterval(sync, 1000);
 }
 function visibleRecords() { const result = new Map(records); for (const m of outbox)
     if (!result.get(m.record.id)?.purged) result.set(m.record.id, m.record); return [...result.values()]; }
@@ -278,7 +297,7 @@ async function sync() {
     try {
         let p;
         do {
-            const previousHistory = history;
+            const previousCursor = cursor, previousHistory = history;
             p = await api('changes?after=' + cursor);
             history = p.history;
             for (const c of p.changes) {
@@ -288,11 +307,13 @@ async function sync() {
                     applyConflict(c.conflict);
             }
             cursor = p.cursor;
-            // A later page can fail. Keep the checkpoint for every page already applied.
-            if ((previousHistory !== history || journalError) && !persistJournal())
+            // A later page can fail. Keep every applied page in the offline snapshot.
+            if (journalKey && (p.changes.length || cursor !== previousCursor || history !== previousHistory) && !persistJournal())
                 return;
         } while (p.more);
+        offlineStartup = false;
         syncStatus('Synced');
+        startPolling();
         if (lastRenderedCursor !== cursor || !$('items').children.length || lastRenderDay !== dayKey(new Date()))
             render();
         else if (kind === 'today' && !document.querySelector('dialog[open]')) {
@@ -305,12 +326,17 @@ async function sync() {
     catch (e) {
         if (e instanceof HistoryChanged)
             pauseForRecovery();
-        else
+        else if (isOfflineTransportError(e)) {
+            offlineStartup = true;
+            stopPolling();
+            persistJournal();
+            syncStatus('Offline · edits wait for reconnection');
+        } else
             syncStatus(e.message + ' · retrying');
     }
     finally {
         busy = false;
-        if (outbox.length && !writing && !recoveryRequired && !journalError && Date.now() >= retryAfter)
+        if (outbox.length && !offlineStartup && !writing && !recoveryRequired && !journalError && Date.now() >= retryAfter)
             void sendPending();
     }
 }
@@ -341,6 +367,12 @@ async function sendPending() {
     catch (e) {
         if (e instanceof HistoryChanged)
             pauseForRecovery();
+        else if (isOfflineTransportError(e)) {
+            offlineStartup = true;
+            stopPolling();
+            persistJournal();
+            syncStatus('Offline · pending edits saved locally');
+        }
         else if (e.status === 400 || e.status === 409) {
             const item = { record: operation.record, mutation: operation, origin: 'Rejected edit', rejection: e.status === 400 ? 'The server rejected the record. Review the fields before retrying.' : 'The server rejected a duplicate operation or a permanently removed record.' };
             recovery.push(item);
@@ -393,6 +425,13 @@ async function mutate(r) {
     if (journalKey) {
         syncStatus('Edit saved locally');
         render();
+    }
+    if (offlineStartup) {
+        if (journalKey && !journalError)
+            return true;
+        outbox.pop();
+        syncStatus('Offline edits require remembered HTTPS storage; reconnect before retrying.');
+        return false;
     }
     while (busy && !recoveryRequired)
         await new Promise(resolve => setTimeout(resolve, 50));
@@ -587,12 +626,13 @@ function card(r) {
         a.append(action('View overview', () => viewOverview(r)));
     const linkedProject = r.project ? visibleRecords().find(p => p.id === r.project && !p.deleted && !p.purged && ['project', 'subject'].includes(p.kind)) : null;
     const project = r.project ? (linkedProject?.title || 'Project unavailable') : '';
-    a.append(el('small', [r.due && 'Due ' + r.due, r.start && (isAllDay(r) ? 'All day · ' + dayKey(validDate(r.start)) : validDate(r.start)?.toLocaleString()), r.priority && r.priority !== 'none' && 'Priority ' + r.priority, project, r.source, r.model].filter(Boolean).join(' · ')));
+    a.append(el('small', [r.due && 'Due ' + r.due, r.start && (isAllDay(r) ? 'All day · ' + dayKey(validDate(r.start)) : validDate(r.start)?.toLocaleString()), r.reminderSnoozedUntil && 'Snoozed until ' + validDate(r.reminderSnoozedUntil)?.toLocaleString(), r.priority && r.priority !== 'none' && 'Priority ' + r.priority, project, r.source, r.model].filter(Boolean).join(' · ')));
     if (r.kind === 'overview') {
         const details = generationDetails(r);
         if (details)
             a.append(details);
     }
+    if (r.kind === 'project') a.append(projectProgressNode(r), action('Open project', () => openProjectPlan(r)));
     if (['project', 'subject'].includes(r.kind)) a.append(linkedRecordsDisclosure(r));
     if (r.kind === 'event')
         a.append(action('Edit', () => eventDialog(r)));
@@ -600,12 +640,14 @@ function card(r) {
         a.append(action(r.done ? 'Reopen' : 'Complete', () => mutate({ ...r, done: !r.done })));
         if (!r.done)
             a.append(action('Postpone / schedule', () => taskDialog(r, true)));
+        if (!r.done)
+            a.append(action(r.reminderSnoozedUntil && +validDate(r.reminderSnoozedUntil) > Date.now() ? 'Unsnooze' : 'Snooze 1 hour', () => mutate({ ...r, reminderSnoozedUntil: r.reminderSnoozedUntil && +validDate(r.reminderSnoozedUntil) > Date.now() ? '' : new Date(Date.now() + 3600000).toISOString() })));
         if (tickPublishEligible(r))
             a.append(action('Copy to TickTick', () => tickPublishDialog(r)));
     }
     if (r.kind === 'source')
         a.append(action('Link project', () => linkSourceDialog(r)));
-    if (['task', 'project', 'subject'].includes(r.kind) || (r.kind === 'source' && r.source === 'Web'))
+    if (['task', 'subject'].includes(r.kind) || (r.kind === 'source' && r.source === 'Web'))
         a.append(action('Edit', async () => {
             if (r.kind === 'task') {
                 taskDialog(r);
@@ -769,11 +811,12 @@ async function purgeNow(record, before, completed = false, proof = history) {
 }
 function diff(c) {
     const changes = [];
-    for (const [key, label] of Object.entries({kind:'Type',title:'Title',body:'Details',project:'Project',due:'Due',start:'Start',end:'End',done:'Completed',completedAt:'Completion history',deleted:'Deleted',purged:'Permanently removed',source:'Source',model:'Model',created:'Created',parent:'Parent',estimatedMinutes:'Planned minutes',priority:'Priority',allDay:'All day',calendarOverride:'Calendar override',profile:'Profile',recurrence:'Repeat',appleCopyBaseline:'Apple copy baseline',appleCopyRemoved:'Apple copy removed',appleIdentity:'Apple item identity',appleContainer:'Apple calendar or list',appleObserved:'Observed Apple version',appleIssue:'Apple review issue',appleResolution:'Apple resolution',appleBaseline:'Apple sync baseline',appleRecurringEvent:'Apple event repeats',appleFutureEvents:'Future occurrences',appleCompletionOf:'Apple completion source',appleRecurringReminder:'Apple reminder repeats',appleDeleteSeries:'Delete Apple series',appleOriginalRemoved:'Apple original removed',appleLink:'Apple copy link',appleApproved:'Apple copy approved',appleTarget:'Apple destination',appleDeleteRequested:'Apple deletion requested'})) {
+    for (const [key, label] of Object.entries({kind:'Type',title:'Title',body:'Details',project:'Project',due:'Due',start:'Start',end:'End',done:'Completed',completedAt:'Completion history',deleted:'Deleted',purged:'Permanently removed',source:'Source',model:'Model',created:'Created',parent:'Parent',projectPlan:'Project plan',estimatedMinutes:'Planned minutes',priority:'Priority',allDay:'All day',calendarOverride:'Calendar override',profile:'Profile',recurrence:'Repeat',appleCopyBaseline:'Apple copy baseline',appleCopyRemoved:'Apple copy removed',appleIdentity:'Apple item identity',appleContainer:'Apple calendar or list',appleObserved:'Observed Apple version',appleIssue:'Apple review issue',appleResolution:'Apple resolution',appleBaseline:'Apple sync baseline',appleRecurringEvent:'Apple event repeats',appleFutureEvents:'Future occurrences',appleCompletionOf:'Apple completion source',appleRecurringReminder:'Apple reminder repeats',appleDeleteSeries:'Delete Apple series',appleOriginalRemoved:'Apple original removed',appleLink:'Apple copy link',appleApproved:'Apple copy approved',appleTarget:'Apple destination',appleDeleteRequested:'Apple deletion requested'})) {
         const values = [c.server, c.local].map(r => {
-            if (key === 'allDay') return isAllDay(r);
+            if (key === 'allDay') return r.allDay == null ? (r.kind === 'event' ? 'Legacy (inferred ' + (isAllDay(r) ? 'all day' : 'timed') + ')' : '') : r.allDay;
             if (['calendarOverride','appleApproved','appleDeleteRequested','appleCopyRemoved','appleFutureEvents','appleDeleteSeries','appleOriginalRemoved'].includes(key)) return r[key] === true;
             if (['appleRecurringEvent','appleRecurringReminder'].includes(key)) return r[key] === undefined || r[key] === null ? 'Unspecified' : r[key] === true;
+            if (key === 'projectPlan') return r.projectPlan ? JSON.stringify(r.projectPlan) : '';
             return r[key] ?? '';
         });
         if (values[0] === values[1]) continue;
@@ -800,12 +843,12 @@ function conflictComparison(c) {
     disclosure.addEventListener('toggle', () => {
         if (!disclosure.open || loaded) return;
         loaded = true;
-        const fields = [['Type','kind'],['Title','title'],['Details','body'],['Project','project'],['Due','due'],['Start','start'],['End','end'],['Completed','done'],['Completion history','completedAt'],['Deleted','deleted'],['Permanently removed','purged'],['Source','source'],['Model','model'],['Created','created'],['Parent','parent'],['Planned minutes','estimatedMinutes'],['Priority','priority'],['All day','allDay'],['Calendar override','calendarOverride'],['Profile','profile'],['Repeat','recurrence'],['Apple copy baseline','appleCopyBaseline'],['Apple copy removed','appleCopyRemoved'],['Apple item identity','appleIdentity'],['Apple calendar or list','appleContainer'],['Observed Apple version','appleObserved'],['Apple review issue','appleIssue'],['Apple resolution','appleResolution'],['Apple sync baseline','appleBaseline'],['Apple event repeats','appleRecurringEvent'],['Future occurrences','appleFutureEvents'],['Apple completion source','appleCompletionOf'],['Apple reminder repeats','appleRecurringReminder'],['Delete Apple series','appleDeleteSeries'],['Apple original removed','appleOriginalRemoved'],['Apple copy link','appleLink'],['Apple copy approved','appleApproved'],['Apple destination','appleTarget'],['Apple deletion requested','appleDeleteRequested'],['Revision','revision']];
+        const fields = [['Type','kind'],['Title','title'],['Details','body'],['Project','project'],['Due','due'],['Start','start'],['End','end'],['Reminder snoozed until','reminderSnoozedUntil'],['Completed','done'],['Completion history','completedAt'],['Deleted','deleted'],['Permanently removed','purged'],['Source','source'],['Model','model'],['Created','created'],['Parent','parent'],['Planned minutes','estimatedMinutes'],['Priority','priority'],['All day','allDay'],['Calendar override','calendarOverride'],['Profile','profile'],['Repeat','recurrence'],['Apple copy baseline','appleCopyBaseline'],['Apple copy removed','appleCopyRemoved'],['Apple item identity','appleIdentity'],['Apple calendar or list','appleContainer'],['Observed Apple version','appleObserved'],['Apple review issue','appleIssue'],['Apple resolution','appleResolution'],['Apple sync baseline','appleBaseline'],['Apple event repeats','appleRecurringEvent'],['Future occurrences','appleFutureEvents'],['Apple completion source','appleCompletionOf'],['Apple reminder repeats','appleRecurringReminder'],['Delete Apple series','appleDeleteSeries'],['Apple original removed','appleOriginalRemoved'],['Apple copy link','appleLink'],['Apple copy approved','appleApproved'],['Apple destination','appleTarget'],['Apple deletion requested','appleDeleteRequested'],['Revision','revision']];
         for (const [heading, record] of [['Server version',c.server],['Submitted version',c.local]]) {
             const section = el('section'), title = el('h3', heading);
             section.append(title);
             for (const [label,key] of fields) {
-                const value = key === 'allDay' ? isAllDay(record) : record[key];
+                const value = key === 'allDay' && record.allDay == null && record.kind === 'event' ? 'Legacy (inferred ' + (isAllDay(record) ? 'all day' : 'timed') + ')' : record[key];
                 const line = el('p', label + ': ' + (value === undefined || value === null || value === '' ? 'None' : typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value)));
                 if (key === 'body' || key === 'appleIssue') line.className = 'conflict-full-text';
                 section.append(line);
@@ -825,8 +868,7 @@ function render() {
     lastRenderedCursor = cursor;
     lastRenderDay = dayKey(new Date());
     const visible = visibleRecords(), all = visible.filter(r => !r.deleted && !r.purged && profileVisible(r)), items = $('items');
-    const appleIssues = visible.filter(r => !r.purged && r.appleIssue);
-    const conflictCount = [...conflicts.values()].filter(c => !c.resolved).length + appleIssues.length;
+    const { appleIssues, count: conflictCount } = conflictAttention(visible);
     const badgeCount = conflictCount + (recoveryRequired ? 1 : 0) + recovery.filter(r => !r.choice).length;
     const settingsButton = document.querySelector('#nav [data-kind=settings]');
     settingsButton.querySelector('.nav-badge')?.remove();
@@ -926,7 +968,7 @@ function render() {
             a.append(el('p', `Server revision ${c.server.revision} · Submitted revision ${c.local.revision}`));
             const differences = diff(c);
             for (const difference of differences) a.append(el('p', difference));
-            if (!differences.length) a.append(el('p', 'No visible content differences'));
+            if (!differences.length) a.append(el('p', 'No planner-field differences; refresh to reconcile sync metadata.'));
             a.append(conflictComparison(c));
             for (const choice of ['local', 'server'])
                 a.append(action(choice === 'local' ? 'Keep submitted version' : 'Keep server version', async () => {
@@ -935,6 +977,8 @@ function render() {
                     writing = true;
                     try {
                         applyResult(await api('conflicts/resolve', { id: c.id, choice, expected: c.server.revision }));
+                        if (journalKey)
+                            persistJournal();
                         render();
                     }
                     catch (e) {
@@ -962,6 +1006,8 @@ function render() {
         const activity = column('dashboard-activity'), agenda = column('dashboard-agenda'), planning = column('dashboard-planning');
         const candidates = analyzeRecurrence(all);
         renderProgress(all, $('items'));
+        const projects=all.filter(r=>r.kind==='project'&&!r.done&&r.projectPlan?.enabled&&r.projectPlan.items.some(i=>i.completed<i.count));
+        if(projects.length){const panel=el('article');panel.append(el('h2','Active projects'));for(const r of projects){panel.append(action(r.title,()=>openProjectPlan(r)),projectProgressNode(r,visible,()=>{kind='project';$('search').value='';render();openProjectPlan(r);}));}planning.append(panel);}
         renderHomePlan(dailyPlan(tasks, events, now));
         renderCompletionChecks(all, activity);
         renderRecurrenceEntry(all, activity, candidates);
@@ -1170,6 +1216,8 @@ async function macDialog() {
 
 function followUp(r) {
     if (r.kind !== 'task' || r.done || r.deleted)
+        return null;
+    if (validDate(r.reminderSnoozedUntil) > new Date())
         return null;
     const end = validDate(r.end), start = validDate(r.start), created = validDate(r.created);
     return end || (start && new Date(+start + (r.estimatedMinutes || 60) * 60000)) || validDate(r.due && r.due + 'T18:00:00') || (created && new Date(+created + 86400000));
@@ -2275,6 +2323,9 @@ function rememberToken(value) {
         return false;
     }
 }
+function isOfflineTransportError(error) {
+    return error?.name === 'TimeoutError' || error?.name === 'AbortError' || error instanceof TypeError || [408, 429, 500, 502, 503, 504].includes(error?.status);
+}
 async function connect(value, restoring = false) {
     if (!value || token || $('connect').disabled)
         return;
@@ -2282,11 +2333,19 @@ async function connect(value, restoring = false) {
     token = value;
     try {
         const remembered = restoring || $('remember-token').checked;
-        // Authenticate before trusting saved state. A restored journal still uses its old checkpoint on all writes.
-        await api('changes?after=0', undefined, null);
         if (remembered && location.protocol === 'https:') {
             if (!await openJournal(value))
                 $('remember-note').textContent = 'Durable edit storage is not available in this browser; edits stay in this tab.';
+        }
+        // Authenticate before trusting saved state when online. A remembered snapshot may open offline,
+        // but writes still require the saved checkpoint and a successful server response.
+        try {
+            await api('changes?after=0', undefined, null);
+        } catch (e) {
+            if (!(restoring && isOfflineTransportError(e) && journalKey && history))
+                throw e;
+            offlineStartup = true;
+            $('status').textContent = 'Offline · showing the last saved workspace; edits wait for reconnection';
         }
         if (!restoring)
             rememberToken(remembered ? value : null);
@@ -2296,11 +2355,13 @@ async function connect(value, restoring = false) {
         $('logout').hidden = false;
         if (recoveryRequired)
             pauseForRecovery();
-        else
+        else if (!offlineStartup)
             await sync();
-        await refreshTickPublishAvailability();
-        clearInterval(timer);
-        timer = setInterval(sync, 1000);
+        else
+            render();
+        if (!offlineStartup)
+            await refreshTickPublishAvailability();
+        startPolling();
     }
     catch (e) {
         if (restoring && e.status === 401 && savedToken() === value)
@@ -2308,6 +2369,7 @@ async function connect(value, restoring = false) {
         releaseJournal?.();
         releaseJournal = null;
         journalKey = null;
+        offlineStartup = false;
         token = '';
         $('status').textContent = e.message;
     }

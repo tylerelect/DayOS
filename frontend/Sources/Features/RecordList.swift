@@ -10,6 +10,12 @@ struct RecordList: View {
     @State private var deletion: Record?
     @State private var tickCopy: Record?
     @State private var generationDetails: Record?
+    private var projectsByID: [String: Record] {
+        store.records.reduce(into: [String: Record]()) { projects, record in
+            guard ["project", "subject"].contains(record.kind), projects[record.id] == nil else { return }
+            projects[record.id] = record
+        }
+    }
     private var items: [Record] {
         store.records.filter { store.profileIsVisible($0) && $0.kind == kind && (kind != "task" || taskFilter == "All" || (taskFilter == "Completed" ? $0.done : !$0.done)) && (search.isEmpty || $0.title.localizedStandardContains(search) || $0.body.localizedStandardContains(search)) }.sorted { a, b in
             if kind == "event" { return a.start < b.start }
@@ -18,7 +24,8 @@ struct RecordList: View {
         }
     }
     var body: some View {
-        List {
+        let projectsByID = projectsByID
+        return List {
             if kind == "task" { ProgressDashboard(store: store) }
             if kind == "task" { Picker("Tasks", selection: $taskFilter) { ForEach(["All", "Open", "Completed"], id: \.self) { Text($0) } }.pickerStyle(.segmented) }
             if items.isEmpty { ContentUnavailableView("Nothing here yet", systemImage: "tray", description: Text("Add a record or import a source from Settings.")) }
@@ -26,7 +33,14 @@ struct RecordList: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .top) {
                         if kind == "task" { Button(r.done ? "Reopen" : "Complete", systemImage: r.done ? "checkmark.circle.fill" : "circle") { var changed = r; changed.done.toggle(); _ = store.edit(changed) }.labelStyle(.iconOnly).buttonStyle(.plain) }
-                        Text(r.title).font(.headline).strikethrough(r.done)
+                        if kind == "project" {
+                            NavigationLink(value: NativeNavigation.Route.project(r.id)) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(r.title).font(.headline)
+                                    ProjectProgressSummary(record: r, records: store.records)
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        } else { Text(r.title).font(.headline).strikethrough(r.done) }
                         Spacer()
                         if kind == "overview", store.activeOverview?.id == r.id { Text("Active").font(.caption).foregroundStyle(.secondary) }
                     }
@@ -36,18 +50,11 @@ struct RecordList: View {
                     if !r.start.isEmpty { Text(PlannerDates.display(r.start, dateOnly: PlannerDates.isAllDay(r))).font(.caption) }
                     let sourceLabel = [r.source, r.model].filter { !$0.isEmpty }.joined(separator: " · ")
                     if !sourceLabel.isEmpty { Text(sourceLabel).font(.caption).foregroundStyle(.secondary) }
-                    if let project = store.records.first(where: { $0.id == r.project && ["project", "subject"].contains($0.kind) }) { Label(project.title, systemImage: "folder").font(.caption).foregroundStyle(.secondary) }
-                    if kind == "project" {
-                        let linked = store.records.filter { $0.project == r.id }
-                        DisclosureGroup("\(linked.count) linked records") {
-                            ForEach(linked.sorted { $0.title < $1.title }) { item in
-                                Button { edit(item) } label: { Label(item.title, systemImage: item.kind == "task" ? "checklist" : "doc.text") }.buttonStyle(.plain)
-                            }
-                        }
-                    }
+                    if let project = projectsByID[r.project] { Label(project.title, systemImage: "folder").font(.caption).foregroundStyle(.secondary) }
                     AdaptiveActions {
                         if kind == "task", !r.done {
                             Button("Postpone") { store.postponeID = r.id }.buttonStyle(.borderless)
+                                .accessibilityIdentifier("postpone-record-\(r.title)")
                         }
                         if ["task", "project", "source"].contains(kind) { Button(kind == "source" && r.source != "Manual" ? "Link project" : "Edit") { edit(r) }.buttonStyle(.borderless) }
                         if kind == "source" { Button("Analyze locally") { Task { await store.generate(deep: false, focused: r) } }.disabled(store.generating).buttonStyle(.borderless) }

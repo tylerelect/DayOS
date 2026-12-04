@@ -15,48 +15,67 @@ import (
 )
 
 type Record struct {
-	ID                     string `json:"id"`
-	Kind                   string `json:"kind"`
-	Title                  string `json:"title"`
-	Body                   string `json:"body"`
-	Project                string `json:"project"`
-	Due                    string `json:"due"`
-	Start                  string `json:"start"`
-	End                    string `json:"end"`
-	Done                   bool   `json:"done"`
-	CompletedAt            string `json:"completedAt,omitempty"`
-	Parent                 string `json:"parent,omitempty"`
-	EstimatedMinutes       int    `json:"estimatedMinutes,omitempty"`
-	Priority               string `json:"priority,omitempty"`
-	AllDay                 *bool  `json:"allDay,omitempty"`
-	CalendarOverride       bool   `json:"calendarOverride,omitempty"`
-	Profile                string `json:"profile,omitempty"`
-	Recurrence             string `json:"recurrence,omitempty"`
-	AppleCopyBaseline      string `json:"appleCopyBaseline,omitempty"`
-	AppleCopyRemoved       bool   `json:"appleCopyRemoved,omitempty"`
-	AppleIdentity          string `json:"appleIdentity,omitempty"`
-	AppleContainer         string `json:"appleContainer,omitempty"`
-	AppleObserved          string `json:"appleObserved,omitempty"`
-	AppleIssue             string `json:"appleIssue,omitempty"`
-	AppleResolution        string `json:"appleResolution,omitempty"`
-	AppleBaseline          string `json:"appleBaseline,omitempty"`
-	AppleRecurringEvent    *bool  `json:"appleRecurringEvent,omitempty"`
-	AppleFutureEvents      bool   `json:"appleFutureEvents,omitempty"`
-	AppleCompletionOf      string `json:"appleCompletionOf,omitempty"`
-	AppleRecurringReminder *bool  `json:"appleRecurringReminder,omitempty"`
-	AppleDeleteSeries      bool   `json:"appleDeleteSeries,omitempty"`
-	AppleOriginalRemoved   bool   `json:"appleOriginalRemoved,omitempty"`
-	AppleDeleteRequested   bool   `json:"appleDeleteRequested,omitempty"`
-	AppleLink              string `json:"appleLink,omitempty"`
-	AppleApproved          bool   `json:"appleApproved,omitempty"`
-	AppleTarget            string `json:"appleTarget,omitempty"`
-	Deleted                bool   `json:"deleted"`
-	Purged                 bool   `json:"purged,omitempty"`
-	Source                 string `json:"source"`
-	Model                  string `json:"model"`
-	Created                string `json:"created"`
-	Revision               int64  `json:"revision"`
+	ReminderSnoozedUntil   string       `json:"reminderSnoozedUntil,omitempty"`
+	reminderSnoozePresent  bool         `json:"-"`
+	ProjectPlan            *ProjectPlan `json:"projectPlan,omitempty"`
+	ID                     string       `json:"id"`
+	Kind                   string       `json:"kind"`
+	Title                  string       `json:"title"`
+	Body                   string       `json:"body"`
+	Project                string       `json:"project"`
+	Due                    string       `json:"due"`
+	Start                  string       `json:"start"`
+	End                    string       `json:"end"`
+	Done                   bool         `json:"done"`
+	CompletedAt            string       `json:"completedAt,omitempty"`
+	Parent                 string       `json:"parent,omitempty"`
+	EstimatedMinutes       int          `json:"estimatedMinutes,omitempty"`
+	Priority               string       `json:"priority,omitempty"`
+	AllDay                 *bool        `json:"allDay,omitempty"`
+	CalendarOverride       bool         `json:"calendarOverride,omitempty"`
+	Profile                string       `json:"profile,omitempty"`
+	Recurrence             string       `json:"recurrence,omitempty"`
+	AppleCopyBaseline      string       `json:"appleCopyBaseline,omitempty"`
+	AppleCopyRemoved       bool         `json:"appleCopyRemoved,omitempty"`
+	AppleIdentity          string       `json:"appleIdentity,omitempty"`
+	AppleContainer         string       `json:"appleContainer,omitempty"`
+	AppleObserved          string       `json:"appleObserved,omitempty"`
+	AppleIssue             string       `json:"appleIssue,omitempty"`
+	AppleResolution        string       `json:"appleResolution,omitempty"`
+	AppleBaseline          string       `json:"appleBaseline,omitempty"`
+	AppleRecurringEvent    *bool        `json:"appleRecurringEvent,omitempty"`
+	AppleFutureEvents      bool         `json:"appleFutureEvents,omitempty"`
+	AppleCompletionOf      string       `json:"appleCompletionOf,omitempty"`
+	AppleRecurringReminder *bool        `json:"appleRecurringReminder,omitempty"`
+	AppleDeleteSeries      bool         `json:"appleDeleteSeries,omitempty"`
+	AppleOriginalRemoved   bool         `json:"appleOriginalRemoved,omitempty"`
+	AppleDeleteRequested   bool         `json:"appleDeleteRequested,omitempty"`
+	AppleLink              string       `json:"appleLink,omitempty"`
+	AppleApproved          bool         `json:"appleApproved,omitempty"`
+	AppleTarget            string       `json:"appleTarget,omitempty"`
+	Deleted                bool         `json:"deleted"`
+	Purged                 bool         `json:"purged,omitempty"`
+	Source                 string       `json:"source"`
+	Model                  string       `json:"model"`
+	Created                string       `json:"created"`
+	Revision               int64        `json:"revision"`
 }
+
+func (r *Record) UnmarshalJSON(data []byte) error {
+	type recordAlias Record
+	var decoded recordAlias
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	*r = Record(decoded)
+	_, r.reminderSnoozePresent = fields["reminderSnoozedUntil"]
+	return nil
+}
+
 type Mutation struct {
 	ID     string `json:"id"`
 	Base   int64  `json:"base"`
@@ -85,18 +104,21 @@ type Page struct {
 	Reset   bool     `json:"reset,omitempty"`
 }
 type service struct {
-	mu         sync.Mutex
-	db         *database
-	tokens     []string
-	tick       *tickConnector
-	macWorkers map[string]macWorker
+	mu                  sync.Mutex
+	db                  *database
+	tokens              []string
+	tick                *tickConnector
+	macWorkers          map[string]macWorker
+	lastConflictCleanup string // max conflict sequence after a successful cleanup transaction
 }
 
 // conflictValue excludes server revisions and bridge bookkeeping, never user record content.
 func conflictValue(r Record) Record {
 	r.Revision = 0
 	r.Created = ""
-	if r.AllDay != nil && !*r.AllDay {
+	r.reminderSnoozePresent = false
+	// Older event clients omitted allDay; preserve that ambiguity.
+	if r.AllDay != nil && !*r.AllDay && r.Kind != "event" {
 		r.AllDay = nil
 	}
 	if r.Priority == "none" {
@@ -107,9 +129,11 @@ func conflictValue(r Record) Record {
 			*value = parsed.UTC().Format(time.RFC3339Nano)
 		}
 	}
-	r.AppleCopyBaseline = ""
-	r.AppleIdentity, r.AppleContainer, r.AppleObserved = "", "", ""
-	r.AppleIssue, r.AppleResolution, r.AppleBaseline = "", "", ""
+	// A review, its pin and its explicit decision are actionable, not housekeeping.
+	if r.AppleIssue == "" && r.AppleResolution == "" {
+		r.AppleCopyBaseline = ""
+		r.AppleIdentity, r.AppleContainer, r.AppleObserved, r.AppleBaseline = "", "", "", ""
+	}
 	// Keep user-facing link choices, recurrence scope, completion history, and delete intent meaningful.
 	return r
 }
@@ -117,16 +141,21 @@ func conflictValue(r Record) Record {
 func equivalentRecord(a, b Record) bool { return reflect.DeepEqual(conflictValue(a), conflictValue(b)) }
 
 func conflictPairKey(c Conflict) string {
-	a, b := encode(conflictValue(c.Local)), encode(conflictValue(c.Server))
-	if b < a {
-		a, b = b, a
-	}
-	return c.Local.ID + "\x00" + a + "\x00" + b
+	// Direction matters: the submitted version and the server version are not interchangeable.
+	return encode([2]Record{conflictValue(c.Local), conflictValue(c.Server)})
 }
 
 // Resolve semantically empty and duplicate conflicts in-place, preserving both submitted snapshots.
-func (s *service) reconcileRedundantConflicts() error {
-	rows, err := s.db.query("SELECT payload FROM conflicts")
+func (s *service) reconcileRedundantConflicts(conflictAfter, recordAfter string) error {
+	// Reconsider all open versions of an affected record together, so a new
+	// duplicate is compared to the older surviving version as well.
+	rows, err := s.db.query(`WITH affected(id) AS (
+		SELECT json_extract(payload, '$.local.id') FROM conflicts WHERE seq>CAST(? AS INTEGER)
+		UNION SELECT id FROM records WHERE seq>CAST(? AS INTEGER)
+	) SELECT c.payload, COALESCE(r.payload, '') FROM affected a
+	JOIN conflicts c ON json_extract(c.payload, '$.local.id')=a.id
+	LEFT JOIN records r ON r.id=a.id
+	WHERE json_extract(c.payload, '$.resolved')=0 ORDER BY c.seq`, conflictAfter, recordAfter)
 	if err != nil {
 		return err
 	}
@@ -140,7 +169,16 @@ func (s *service) reconcileRedundantConflicts() error {
 			continue
 		}
 		key := conflictPairKey(c)
-		if equivalentRecord(c.Local, c.Server) || seen[key] {
+		// Also retire a conflict whose proposed content is already present on the server.
+		alreadyApplied := false
+		if row[1] != "" {
+			current, err := decode[Record](row[1])
+			if err != nil {
+				return err
+			}
+			alreadyApplied = !current.Purged && equivalentRecord(c.Local, current)
+		}
+		if equivalentRecord(c.Local, c.Server) || alreadyApplied || seen[key] {
 			c.Resolved = true
 			if err := s.saveConflict(c); err != nil {
 				return err
@@ -155,6 +193,17 @@ func (s *service) reconcileRedundantConflicts() error {
 var idPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
 func validRecord(r Record) bool {
+	if r.ReminderSnoozedUntil != "" {
+		if r.Kind != "task" || len(r.ReminderSnoozedUntil) > 100 {
+			return false
+		}
+		if _, err := time.Parse(time.RFC3339Nano, r.ReminderSnoozedUntil); err != nil {
+			return false
+		}
+	}
+	if r.ProjectPlan != nil && (r.Kind != "project" || !r.ProjectPlan.valid(r.Due)) {
+		return false
+	}
 	if r.AppleCopyRemoved && (!r.Deleted || r.AppleLink != "" || r.AppleCopyBaseline != "" || r.AppleDeleteRequested || r.AppleApproved) {
 		return false
 	}
@@ -272,6 +321,16 @@ func (s *service) saveRecord(r Record) (Record, error) {
 	if e != nil {
 		return r, e
 	}
+	if !r.reminderSnoozePresent {
+		r.ReminderSnoozedUntil = old.ReminderSnoozedUntil
+	}
+	r.reminderSnoozePresent = false
+	// Older clients cannot express plan removal. An explicit disabled plan is required.
+	if r.ProjectPlan == nil && r.Kind == "project" && old.ProjectPlan != nil {
+		r.ProjectPlan = old.ProjectPlan
+		r.Due = old.Due
+	}
+	preserveProjectSettings(r.ProjectPlan, old.ProjectPlan)
 	// Older clients omit priority when editing tasks; preserve it unless the new client explicitly sends "none".
 	if r.Priority == "" && r.Kind == "task" && old.Kind == "task" {
 		r.Priority = old.Priority
@@ -335,6 +394,11 @@ func (s *service) saveRecord(r Record) (Record, error) {
 				}
 			}
 		}
+	}
+	// Same-revision identical saves should not create a new feed revision.
+	r.Revision = old.Revision
+	if old.Kind != "" && reflect.DeepEqual(r, old) {
+		return old, nil
 	}
 	n, e := s.next()
 	if e != nil {
@@ -405,6 +469,15 @@ func (s *service) mutate(m Mutation, history string) (res Result, e error) {
 		}
 		if old.Revision != m.Base {
 			local := m.Record
+			if !local.reminderSnoozePresent {
+				local.ReminderSnoozedUntil = old.ReminderSnoozedUntil
+			}
+			local.reminderSnoozePresent = false
+			if local.ProjectPlan == nil && local.Kind == "project" && old.ProjectPlan != nil {
+				local.ProjectPlan = old.ProjectPlan
+				local.Due = old.Due
+			}
+			preserveProjectSettings(local.ProjectPlan, old.ProjectPlan)
 			if local.Priority == "" && local.Kind == "task" && old.Kind == "task" {
 				local.Priority = old.Priority
 			}
@@ -412,7 +485,7 @@ func (s *service) mutate(m Mutation, history string) (res Result, e error) {
 				res.Record = &old
 			} else {
 				c := Conflict{ID: m.ID, Local: local, Server: old}
-				rows, err := s.db.query("SELECT payload FROM conflicts")
+				rows, err := s.db.query("SELECT payload FROM conflicts WHERE json_extract(payload, '$.resolved')=0 AND json_extract(payload, '$.local.id')=? ORDER BY seq", c.Local.ID)
 				if err != nil {
 					return err
 				}
@@ -422,6 +495,7 @@ func (s *service) mutate(m Mutation, history string) (res Result, e error) {
 						return err
 					}
 					if !known.Resolved && conflictPairKey(known) == conflictPairKey(c) {
+						// Keep original evidence. A stale choice will still be revalidated.
 						c = known
 						break
 					}
@@ -434,6 +508,11 @@ func (s *service) mutate(m Mutation, history string) (res Result, e error) {
 				res.Conflict = &c
 			}
 		} else {
+			if old.Revision == 0 && m.Record.Source == projectStudySource {
+				if err := s.validateStudyBooking(m.Record); err != nil {
+					return err
+				}
+			}
 			var v Record
 			if isMacID(m.Record.ID) {
 				v, err = s.newMacRequest(m.Record, time.Now().UTC())
@@ -454,6 +533,7 @@ func (s *service) mutate(m Mutation, history string) (res Result, e error) {
 	return
 }
 
+var errStudyBooking = errors.New("study booking overlaps a commitment or is invalid")
 var errMissing = errors.New("conflict not found")
 var errDuplicateMutation = errors.New("mutation ID already used for another payload")
 
@@ -522,8 +602,33 @@ func (s *service) changes(after int64, history string) (Page, error) {
 	if e := s.checkHistory(history); e != nil {
 		return p, e
 	}
-	if e := s.transaction(s.reconcileRedundantConflicts); e != nil {
+	// A cheap indexed watermark avoids decoding all conflicts on every poll/page.
+	// Include record changes: another device may have applied a previously proposed edit.
+	watermark, e := s.db.query("SELECT COALESCE((SELECT MAX(seq) FROM conflicts),0), COALESCE((SELECT MAX(seq) FROM records),0)")
+	if e != nil {
 		return p, e
+	}
+	key := strings.Join(watermark[0], ":")
+	if key != s.lastConflictCleanup {
+		conflictAfter, recordAfter := "0", "0"
+		if oldConflict, oldRecord, ok := strings.Cut(s.lastConflictCleanup, ":"); ok {
+			// A restored/replaced database can move a watermark backwards. Rescan on regression.
+			oc, _ := strconv.ParseInt(oldConflict, 10, 64)
+			or, _ := strconv.ParseInt(oldRecord, 10, 64)
+			nc, _ := strconv.ParseInt(watermark[0][0], 10, 64)
+			nr, _ := strconv.ParseInt(watermark[0][1], 10, 64)
+			if nc >= oc && nr >= or {
+				conflictAfter, recordAfter = oldConflict, oldRecord
+			}
+		}
+		if e := s.transaction(func() error { return s.reconcileRedundantConflicts(conflictAfter, recordAfter) }); e != nil {
+			return p, e
+		}
+		watermark, e = s.db.query("SELECT COALESCE((SELECT MAX(seq) FROM conflicts),0), COALESCE((SELECT MAX(seq) FROM records),0)")
+		if e != nil {
+			return p, e
+		}
+		s.lastConflictCleanup = strings.Join(watermark[0], ":")
 	}
 	maxSeq, latest, e := s.history()
 	if e != nil {

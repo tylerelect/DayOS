@@ -35,7 +35,7 @@ See [CALENDAR_OVERVIEW_RELEASE.md](CALENDAR_OVERVIEW_RELEASE.md) for editable ca
 
 ## 0.2.3 update
 
-See [UI_OCR_RELEASE.md](UI_OCR_RELEASE.md) for the adaptive native interface, reviewed image capture, optional browser OCR preparation, durable browser edits, and acceptance checks.
+See [UI_OCR_RELEASE.md](UI_OCR_RELEASE.md) for the adaptive native interface, reviewed image capture, bundled browser OCR, durable browser edits, and acceptance checks.
 
 ## Existing installation: quick update
 
@@ -46,3 +46,11 @@ On the DayOS LXC (`192.168.0.115`), after reviewed changes are on GitHub `main`:
 ```
 
 Already scheduled daily at 05:00 America/Detroit. This updates the backend and embedded web UI, not Apple apps. See [DEV.md](DEV.md) for pinned-commit installation, verification and Xcode commands; [DEPLOYMENT.md](DEPLOYMENT.md) records the existing cron and security evidence. Preserve the existing database, TLS CA and tokens.
+
+## Project workload planning
+
+See [Project planning release](PROJECT_PLANNING_RELEASE.md) for optional course/workload tracking across Apple, web and Linux, CCNA sample import, and verification limits.
+
+See [follow-up release](PROJECT_PLANNING_FOLLOWUP.md) for notification task actions, custom weekdays, capacity forecasts and reviewed curriculum screenshot/text imports.
+
+The later [project planning completion update](PROJECT_PLANNING_COMPLETION.md) adds calendar-aware study booking, daily study history, safe course merging and native Linux screenshot OCR.

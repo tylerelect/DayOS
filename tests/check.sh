@@ -17,15 +17,18 @@ go test -race -count=1 ./...
 node --check web/app.js
 node --check web/recurrence.js
 node --check web/ocr.js
+node --check web/project-planning.js
 node "$root/tests/recurrence_web_test.cjs"
 node "$root/tests/token_storage_test.cjs"
 node "$root/tests/theme_web_test.cjs"
 node "$root/tests/outbox_web_test.cjs"
+node "$root/tests/sync_conflict_web_test.cjs"
 node "$root/tests/calendar_move_web_test.cjs"
 node "$root/tests/purge_delay_web_test.cjs"
 node "$root/tests/ticktick_web_publish_test.cjs"
 node "$root/tests/progress_web_test.cjs"
 node "$root/tests/project_links_web_test.cjs"
+node "$root/tests/project_plan_web_test.cjs"
 node "$root/tests/source_project_link_web_test.cjs"
 node "$root/tests/ocr_web_test.cjs"
 for f in "$root"/deploy/*.sh; do bash -n "$f"; done

@@ -63,6 +63,10 @@ public struct SyncState: Codable, Equatable, Sendable {
             record.appleOriginalRemoved = nil
             record.appleCopyRemoved = nil
         }
+        // Exact unchanged edits need no new operation, including when an identical edit is in flight.
+        if let last = index, pending.indices.contains(last), pending[last].record.id == record.id {
+            if pending[last].record == record { return }
+        } else if records[record.id] == record { return }
         if let last = index, pending.indices.contains(last), pending[last].record.id == record.id,
            !attempted.contains(pending[last].id),
            pending[last].base == record.revision {
@@ -72,6 +76,20 @@ public struct SyncState: Codable, Equatable, Sendable {
         }
     }
     public mutating func markAttempted(_ id: String) { attempted.insert(id) }
+    /// Select a bounded FIFO batch with no same-record dependencies. Keep predecessors first.
+    public func pendingBatch(limit: Int) -> [Mutation] {
+        guard limit > 0 else { return [] }
+        var result: [Mutation] = [], ids = Set<String>()
+        for mutation in pending {
+            guard ids.insert(mutation.record.id).inserted else { continue }
+            result.append(mutation)
+            if result.count == limit { break }
+        }
+        return result
+    }
+    public mutating func markAttempted(_ batch: [Mutation]) {
+        attempted.formUnion(batch.map(\.id))
+    }
     /// Acknowledge a receipt without rebasing edits onto an unrelated remote revision.
     public mutating func accept(_ mutation: Mutation, result: SyncResult) {
         guard let index = pending.firstIndex(where: { $0.id == mutation.id }) else { return }
@@ -85,6 +103,35 @@ public struct SyncState: Codable, Equatable, Sendable {
             }
         }
         if let conflict = result.conflict { applyConflict(conflict); applyRecord(conflict.server) }
+    }
+    /// A batch contains at most one operation per record. Apply all receipts in FIFO order,
+    /// then remove/rebase pending successors in a single pass. Preserve attempted successors.
+    public mutating func acceptBatch(_ receipts: [(Mutation, SyncResult)]) {
+        guard Set(receipts.map { $0.0.record.id }).count == receipts.count else {
+            for (mutation, result) in receipts { accept(mutation, result: result) }
+            return
+        }
+        let existing = Set(pending.map(\.id))
+        var acknowledged = Set<String>()
+        var rebases: [String: (base: Int64, revision: Int64)] = [:]
+        for (mutation, result) in receipts where existing.contains(mutation.id) {
+            acknowledged.insert(mutation.id)
+            if let history = result.history { self.history = history }
+            if let record = result.record {
+                applyRecord(record)
+                rebases[record.id] = (mutation.base, record.revision)
+            }
+            if let conflict = result.conflict { applyConflict(conflict); applyRecord(conflict.server) }
+        }
+        pending.removeAll { acknowledged.contains($0.id) }
+        attempted.subtract(acknowledged)
+        for index in pending.indices {
+            if let rebase = rebases[pending[index].record.id], pending[index].base == rebase.base,
+               !attempted.contains(pending[index].id) {
+                pending[index].base = rebase.revision
+                pending[index].record.revision = rebase.revision
+            }
+        }
     }
     public mutating func applyRecord(_ record: Record) {
         guard records[record.id]?.purged != true else { return }
@@ -117,4 +164,26 @@ public struct SyncState: Codable, Equatable, Sendable {
         if let r = result.record { applyRecord(r) }
         if let c = result.conflict { applyConflict(c); applyRecord(c.server) }
     }
+}
+
+/// Derived once per durable commit instead of rebuilding the outbox overlay in every view.
+public struct WorkspaceProjection: Sendable, Equatable {
+    public let all: [Record]
+    public let visible: [Record]
+    public let unresolved: [Conflict]
+    public let appleIssues: [Record]
+    public let pendingRecordIDs: Set<String>
+    public let blockedRecordIDs: Set<String>
+
+    public init(state: SyncState) {
+        all = state.allRecords.sorted { $0.id < $1.id }
+        visible = all.filter { !$0.deleted && $0.purged != true }
+        unresolved = state.conflicts.values.filter { !$0.resolved }.sorted { $0.id < $1.id }
+        appleIssues = all.filter { $0.appleIssue != nil && $0.purged != true }.sorted {
+            $0.title == $1.title ? $0.id < $1.id : $0.title < $1.title
+        }
+        pendingRecordIDs = Set(state.pending.map { $0.record.id })
+        blockedRecordIDs = Set(unresolved.flatMap { [$0.local.id, $0.server.id] })
+    }
+    public var conflictAttentionCount: Int { unresolved.count + appleIssues.count }
 }

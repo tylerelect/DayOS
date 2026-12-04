@@ -19,9 +19,9 @@ class BrowserSelectionTests(unittest.TestCase):
             chromium = SimpleNamespace(executable_path=str(managed))
             with patch.dict(os.environ, {'CHROMIUM': '', 'DAYOS_ALLOW_MAC_BROWSER_TESTS': '1'}):
                 self.assertEqual(browser_path(chromium), str(managed))
-            with patch.dict(os.environ, {'CHROMIUM': str(explicit)}):
+            with patch.dict(os.environ, {'CHROMIUM': str(explicit), 'DAYOS_ALLOW_MAC_BROWSER_TESTS': '1'}):
                 self.assertEqual(browser_path(chromium), str(explicit))
-            with patch.dict(os.environ, {'CHROMIUM': str(explicit) + '-missing'}):
+            with patch.dict(os.environ, {'CHROMIUM': str(explicit) + '-missing', 'DAYOS_ALLOW_MAC_BROWSER_TESTS': '1'}):
                 with self.assertRaises(RuntimeError):
                     browser_path(chromium)
 
@@ -36,6 +36,8 @@ class BrowserSelectionTests(unittest.TestCase):
             managed.chmod(0o700)
             chromium = SimpleNamespace(executable_path=str(managed))
             with patch('browser_driver.sys.platform', 'darwin'), patch.dict(os.environ, {'CHROMIUM': '', 'DAYOS_ALLOW_MAC_BROWSER_TESTS': ''}):
+                self.assertIsNone(browser_path(chromium))
+            with patch('browser_driver.sys.platform', 'darwin'), patch.dict(os.environ, {'CHROMIUM': str(managed), 'DAYOS_ALLOW_MAC_BROWSER_TESTS': ''}):
                 self.assertIsNone(browser_path(chromium))
             with patch('browser_driver.sys.platform', 'darwin'), patch.dict(os.environ, {'CHROMIUM': '', 'DAYOS_ALLOW_MAC_BROWSER_TESTS': '1'}):
                 self.assertEqual(browser_path(chromium), str(managed))

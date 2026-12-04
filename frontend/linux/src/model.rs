@@ -7,6 +7,7 @@ pub struct Record {
     pub id: String,
     pub kind: String,
     pub title: String,
+    #[serde(default, skip_serializing_if="Option::is_none")] pub project_plan: Option<crate::project_plan::ProjectPlan>,
     #[serde(default)] pub body: String,
     #[serde(default)] pub project: String,
     #[serde(default)] pub due: String,
@@ -28,7 +29,7 @@ pub struct Record {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Conflict { pub id: String, pub local: Record, pub server: Record, pub resolved: bool }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Snapshot { pub records: Vec<Record>, pub conflicts: Vec<Conflict>, #[serde(default)] pub history: String }
+pub struct Snapshot { pub records: Vec<Record>, pub conflicts: Vec<Conflict>, #[serde(default)] pub history: String, #[serde(default)] pub cursor: i64 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Mutation { pub id: String, pub base: i64, pub record: Record }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -85,7 +86,7 @@ pub fn demo(today: &str) -> Snapshot {
     Snapshot { records: data.iter().enumerate().map(|(i, &(kind,title,body,profile,due,start))| Record {
         id: format!("demo-{i}"), kind: kind.into(), title: title.into(), body: body.into(), profile: profile.into(), due: due.into(),
         start: if start.is_empty() { String::new() } else { format!("{today}T{start}:00") }, source: "Example data".into(), done: i == 3, ..Default::default()
-    }).collect(), conflicts: vec![], history: String::new() }
+    }).collect(), conflicts: vec![], history: String::new(), cursor: 0 }
 }
 #[cfg(test)]
 mod tests {

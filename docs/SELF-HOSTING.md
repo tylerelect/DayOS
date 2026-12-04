@@ -153,7 +153,7 @@ The Go executable serves the web UI from the same HTTPS origin as the API. Repla
 https://192.0.2.10:8000/
 ```
 
-Enter a separate device token in Safari/another browser. It can show AI overviews produced on your Apple devices, display calendar, projects, sources and tasks, and resolve conflicts. It does not run Apple Intelligence or cache the full workspace for offline startup; remembered sessions can persist pending edits. The native app is the main frontend.
+Enter a separate device token in Safari/another browser. It can show AI overviews produced on your Apple devices, display calendar, projects, sources and tasks, and resolve conflicts. It does not run Apple Intelligence. On HTTPS, a remembered session can reopen its last saved workspace offline and queue edits locally; the browser authenticates with the server before using that snapshot whenever the server is reachable. The native app remains the main frontend.
 
 ## 5. Connect sources and generate overviews
 

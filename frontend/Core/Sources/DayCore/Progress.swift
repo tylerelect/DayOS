@@ -32,12 +32,13 @@ public enum PlannerDates {
     }
     public static func followUp(_ record: Record, calendar: Calendar = .current) -> Date? {
         guard record.kind == "task", !record.done, !record.deleted else { return nil }
-        if let end = instant(record.end) { return end }
-        if let start = instant(record.start) { return start.addingTimeInterval(Double(max(1, record.estimatedMinutes ?? 60)) * 60) }
-        if !record.due.isEmpty, let day = try? Date(record.due, strategy: Date.ISO8601FormatStyle(timeZone: calendar.timeZone).year().month().day().dateSeparator(.dash)) {
-            return calendar.date(bySettingHour: 18, minute: 0, second: 0, of: day)
-        }
-        return instant(record.created)?.addingTimeInterval(86400)
+        let followUp: Date?
+        if let end = instant(record.end) { followUp = end }
+        else if let start = instant(record.start) { followUp = start.addingTimeInterval(Double(max(1, record.estimatedMinutes ?? 60)) * 60) }
+        else if !record.due.isEmpty, let day = try? Date(record.due, strategy: Date.ISO8601FormatStyle(timeZone: calendar.timeZone).year().month().day().dateSeparator(.dash)) {
+            followUp = calendar.date(bySettingHour: 18, minute: 0, second: 0, of: day)
+        } else { followUp = instant(record.created)?.addingTimeInterval(86400) }
+        return record.reminderSnoozedUntil.flatMap(instant) ?? followUp
     }
     public static func overlaps(_ records: [Record], excluding id: String, start: Date, end: Date) -> [Record] {
         records.filter { r in

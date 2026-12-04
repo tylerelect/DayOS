@@ -102,4 +102,13 @@ struct RecurrenceTests {
         let c = try #require(analyze(rows).first)
         #expect(c.confidence == "Low" && c.rule == nil && c.occurrences.count == 2)
     }
+    @Test func activityGroupsCountUniqueOccurrencesWithoutMergingReviewIdentity() throws {
+        let rows = events(["2026-11-02", "2026-11-09", "2026-11-16"], title: "Workout")
+        let first = try #require(analyze(rows).first)
+        let second = RecurrenceAnalysis.Candidate(id: "recurrence-review-other", title: "💪 Work out", variations: first.variations, context: first.context, occurrences: first.occurrences, historicalDays: first.historicalDays, pattern: first.pattern, confidence: first.confidence, irregularities: first.irregularities, approximateTime: first.approximateTime, rule: first.rule, nextDate: first.nextDate)
+        let groups = RecurrenceAnalysis.activityGroups([first, second])
+        let group = try #require(groups.first)
+        #expect(groups.count == 1 && group.candidates.map(\.id) == [first.id, second.id].sorted())
+        #expect(group.occurrenceCount == 3)
+    }
 }

@@ -10,9 +10,43 @@ struct ReminderLinkTests {
     @Test func markerRoundTripsAndRejectsUnmanagedURLs() throws {
         let marker = ReminderLink(id: record.id, baseline: ReminderProjection(record))
         #expect(ReminderLink(url: marker.url) == marker)
+        #expect(URLComponents(url: try #require(marker.url), resolvingAgainstBaseURL: false)?.queryItems?.count == 3)
         #expect(ReminderLink(url: URL(string: "https://example.com/task")) == nil)
         #expect(ReminderLink(url: URL(string: "dayos-reminder://task?id=x&done=2&minute=0")) == nil)
         #expect(ReminderLink(url: URL(string: "dayos-reminder://task?id=x&done=0&minute=999999999999")) == nil)
+        #expect(ReminderLink(url: URL(string: "dayos-reminder://task?id=x&done=0&minute=0&unexpected=x")) == nil)
+        let legacy = try #require(ReminderLink(url: URL(string: "dayos-reminder://task?id=x&done=0&minute=0#copy=abc")))
+        #expect(!legacy.hasSnoozeBaseline)
+        #expect(legacy.snoozeFromAlarm(alarmMinute: 60, scheduleMinute: 0) == .unsupported)
+        #expect(legacy.snoozeFromAlarm(alarmMinute: 0, scheduleMinute: 0) == .snooze(nil))
+        let snoozedBaseline = ReminderProjection(done: false, date: Date(timeIntervalSince1970: 0), snoozedUntil: Date(timeIntervalSince1970: 60))
+        let versioned = ReminderLink(id: "x", baseline: snoozedBaseline)
+        #expect(versioned.snoozeFromAlarm(alarmMinute: nil, scheduleMinute: 0) == .unsupported)
+    }
+    @Test func snoozeRoundTripsAndMergesIndependentlyFromSchedule() throws {
+        var baseline = ReminderProjection(record)
+        var dayOS = baseline
+        dayOS.snoozeMinute = Int64(start.addingTimeInterval(3600).timeIntervalSince1970 / 60)
+        let link = ReminderLink(id: record.id, baseline: baseline)
+        #expect(ReminderLink(url: link.url) == link)
+        #expect(ReminderLink(url: URL(string: "dayos-reminder://task?id=assignment-1&done=0&minute=30000000"))?.baseline.snoozeMinute == nil)
+        #expect(link.merge(dayOS: dayOS, apple: baseline) == .merged(dayOS))
+        var apple = baseline
+        apple.snoozeMinute = Int64(start.addingTimeInterval(7200).timeIntervalSince1970 / 60)
+        #expect(link.merge(dayOS: dayOS, apple: apple) == .conflict)
+        let updated = ReminderLink.apply(dayOS, to: record)
+        #expect(updated.due == record.due && updated.start == record.start && updated.end == record.end)
+        #expect(PlannerDates.instant(updated.reminderSnoozedUntil ?? "") == start.addingTimeInterval(3600))
+        baseline.snoozeMinute = dayOS.snoozeMinute
+        #expect(ReminderLink(url: ReminderLink(id: record.id, baseline: baseline).url)?.baseline == baseline)
+    }
+    @Test func fractionalSecondSnoozeWireValueParsesAtAlarmMinutePrecision() {
+        var fractional = record
+        fractional.reminderSnoozedUntil = "2026-12-04T12:34:56.789Z"
+        let projection = ReminderProjection(fractional)
+        let parsed = PlannerDates.instant("2026-12-04T12:34:56.789Z")
+        #expect(parsed != nil)
+        #expect(projection.snoozeMinute == parsed.map { Int64($0.timeIntervalSince1970 / 60) })
     }
     @Test func appleCompletionAndReopen() {
         let baseline = ReminderProjection(record)
@@ -36,6 +70,13 @@ struct ReminderLinkTests {
         #expect(PlannerDates.instant(updated.end) == nextEnd)
         #expect(updated.due == record.due && !updated.done)
         #expect(ReminderProjection(updated) == apple)
+    }
+    @Test func reminderSnoozeDoesNotChangeAppleDueProjection() {
+        var snoozed = record
+        snoozed.reminderSnoozedUntil = start.addingTimeInterval(7200).ISO8601Format()
+        let projected = ReminderProjection(snoozed)
+        #expect(projected.minute == ReminderProjection(record).minute)
+        #expect(projected.snoozeMinute == Int64(start.addingTimeInterval(7200).timeIntervalSince1970 / 60))
     }
     @Test func simultaneousDateEditsConflictButIndependentEditsMerge() {
         let baseline = ReminderProjection(record)

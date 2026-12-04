@@ -1,0 +1,168 @@
+package main
+
+import "testing"
+
+func TestProjectPlanSyncAndLegacyProtection(t *testing.T) {
+	s := testService(t)
+	p := &ProjectPlan{Enabled: true, ExtraMinutes: 30, SpeedPercent: 100, StudyDays: 5, Items: []ProjectWorkItem{{Section: "A", Title: "Lesson", Count: 2, Completed: 1, Minutes: 60}}}
+	record := Record{ID: "course", Kind: "project", Title: "Study", Due: "2026-12-07", ProjectPlan: p}
+	if !validRecord(record) {
+		t.Fatal("valid plan rejected")
+	}
+	first := submit(t, s, Mutation{ID: "course-create", Record: record}).Record
+	if first.ProjectPlan == nil || first.ProjectPlan.Items[0].Completed != 1 {
+		t.Fatal(first)
+	}
+	legacy := *first
+	legacy.ProjectPlan = nil
+	legacy.Due = ""
+	legacy.Title = "Renamed"
+	second := submit(t, s, Mutation{ID: "course-legacy", Base: first.Revision, Record: legacy}).Record
+	if second.ProjectPlan == nil || second.Due != record.Due {
+		t.Fatal("legacy edit erased plan")
+	}
+	edit := *second
+	changed := *second.ProjectPlan
+	changed.Items = append([]ProjectWorkItem{}, changed.Items...)
+	changed.Items[0].Completed = 2
+	edit.ProjectPlan = &changed
+	third := submit(t, s, Mutation{ID: "course-progress", Base: second.Revision, Record: edit}).Record
+	if third.ProjectPlan.Items[0].Completed != 2 {
+		t.Fatal(third)
+	}
+	conflict := submit(t, s, Mutation{ID: "course-stale", Base: second.Revision, Record: *second}).Conflict
+	if conflict == nil || conflict.Local.ProjectPlan.Items[0].Completed != 1 || conflict.Server.ProjectPlan.Items[0].Completed != 2 {
+		t.Fatal("plan conflict lost evidence")
+	}
+	legacy.Title = "Older offline title"
+	c := submit(t, s, Mutation{ID: "course-older", Base: first.Revision, Record: legacy}).Conflict
+	if c == nil || c.Local.ProjectPlan.Items[0].Completed != 2 {
+		t.Fatal("older edit lost plan")
+	}
+}
+func TestProjectPlanValidation(t *testing.T) {
+	p := ProjectPlan{Enabled: true, ExtraMinutes: 30, SpeedPercent: 100, StudyDays: 5, Items: []ProjectWorkItem{{Title: "Lesson", Count: 1, Minutes: 5}}}
+	r := Record{ID: "course", Kind: "project", Title: "Course", ProjectPlan: &p}
+	if !validRecord(r) {
+		t.Fatal("valid")
+	}
+	r.Due = "2026-02-30"
+	if validRecord(r) {
+		t.Fatal("invalid date")
+	}
+	r.Due = ""
+	r.Kind = "task"
+	if validRecord(r) {
+		t.Fatal("plan on task")
+	}
+	r.Kind = "project"
+	p.Items[0].Completed = 2
+	if validRecord(r) {
+		t.Fatal("invalid completion")
+	}
+	p.Items[0].Completed = 0
+	p.Items[0].Minutes = -1
+	if validRecord(r) {
+		t.Fatal("negative minutes")
+	}
+	p.Items[0].Minutes = 5
+	p.Items[0].CompletedMinutes = new(int)
+	*p.Items[0].CompletedMinutes = 1
+	if validRecord(r) {
+		t.Fatal("invalid credited runtime")
+	}
+}
+
+func TestCustomProjectAvailabilityLegacyProtection(t *testing.T) {
+	s := testService(t)
+	mask, capacity := 37, 60
+	p := &ProjectPlan{Enabled: true, ExtraMinutes: 30, SpeedPercent: 100, StudyDays: 3, WeekdayMask: &mask, DailyCapacity: &capacity, Items: []ProjectWorkItem{}}
+	r := Record{ID: "availability", Kind: "project", Title: "Course", ProjectPlan: p}
+	if !validRecord(r) {
+		t.Fatal("valid custom availability rejected")
+	}
+	first := submit(t, s, Mutation{ID: "availability-create", Record: r}).Record
+	legacy := *first
+	copyPlan := *legacy.ProjectPlan
+	legacy.ProjectPlan = &copyPlan
+	copyPlan.WeekdayMask = nil
+	copyPlan.DailyCapacity = nil
+	copyPlan.StudyDays = 5
+	second := submit(t, s, Mutation{ID: "availability-legacy", Base: first.Revision, Record: legacy}).Record
+	if second.ProjectPlan.WeekdayMask == nil || *second.ProjectPlan.WeekdayMask != 37 || *second.ProjectPlan.DailyCapacity != 60 || second.ProjectPlan.StudyDays != 3 {
+		t.Fatal("legacy settings lost")
+	}
+	reset := *second
+	resetPlan := *second.ProjectPlan
+	reset.ProjectPlan = &resetPlan
+	defaultMask, zero := 31, 0
+	resetPlan.WeekdayMask = &defaultMask
+	resetPlan.DailyCapacity = &zero
+	resetPlan.StudyDays = 5
+	third := submit(t, s, Mutation{ID: "availability-reset", Base: second.Revision, Record: reset}).Record
+	if *third.ProjectPlan.WeekdayMask != 31 || *third.ProjectPlan.DailyCapacity != 0 {
+		t.Fatal("explicit reset failed")
+	}
+	bad := 128
+	resetPlan.WeekdayMask = &bad
+	if validRecord(reset) {
+		t.Fatal("invalid mask accepted")
+	}
+}
+
+func TestStudyHistoryCompatibilityAndBooking(t *testing.T) {
+	s := testService(t)
+	history := []ProjectStudyEntry{{Date: "2026-12-02", Actual: 60, Earned: 45}}
+	p := &ProjectPlan{Enabled: true, SpeedPercent: 100, StudyDays: 5, Items: []ProjectWorkItem{{Title: "Course", Count: 1, Minutes: 180}}, History: &history}
+	r := Record{ID: "study-course", Kind: "project", Title: "Course", Due: "2026-12-07", ProjectPlan: p}
+	first := submit(t, s, Mutation{ID: "study-create", Record: r}).Record
+	legacy := *first
+	copyPlan := *first.ProjectPlan
+	copyPlan.History = nil
+	legacy.ProjectPlan = &copyPlan
+	second := submit(t, s, Mutation{ID: "study-legacy", Record: legacy, Base: first.Revision}).Record
+	if second.ProjectPlan.History == nil || len(*second.ProjectPlan.History) != 1 {
+		t.Fatal("history erased")
+	}
+	invalid := []ProjectStudyEntry{{Date: "2026-12-02", Actual: 60, Earned: 45}, {Date: "2026-12-02", Actual: 60, Earned: 45}}
+	copyPlan.History = &invalid
+	if validRecord(legacy) {
+		t.Fatal("duplicate history date accepted")
+	}
+	empty := []ProjectStudyEntry{}
+	copyPlan.History = &empty
+	reset := submit(t, s, Mutation{ID: "study-reset", Record: legacy, Base: second.Revision}).Record
+	if reset.ProjectPlan.History == nil || len(*reset.ProjectPlan.History) != 0 {
+		t.Fatal("explicit history reset lost")
+	}
+	book := Record{ID: "book-first", Kind: "task", Title: "Study", Project: r.ID, Source: projectStudySource, Due: "2026-12-03", Start: "2026-12-03T14:00:00Z", End: "2026-12-03T15:00:00Z", EstimatedMinutes: 60}
+	result := submit(t, s, Mutation{ID: "book-create", Record: book})
+	if result.Record == nil {
+		t.Fatal("booking missing")
+	}
+	replay, err := s.mutate(Mutation{ID: "book-create", Record: book}, "")
+	if err != nil || replay.Record == nil || replay.Record.Revision != result.Record.Revision {
+		t.Fatal("booking receipt not idempotent", err)
+	}
+	book.ID = "book-overlap"
+	book.Start = "2026-12-03T14:30:00Z"
+	book.End = "2026-12-03T15:30:00Z"
+	if _, err := s.mutate(Mutation{ID: "book-collision", Record: book}, ""); err != errStudyBooking {
+		t.Fatal("overlapping booking accepted", err)
+	}
+	book.ID = "book-next"
+	book.Start = "2026-12-03T15:00:00Z"
+	book.End = "2026-12-03T16:00:00Z"
+	if _, err := s.mutate(Mutation{ID: "book-adjacent", Record: book}, ""); err != nil {
+		t.Fatal("adjacent booking rejected", err)
+	}
+	allDay := true
+	submit(t, s, Mutation{ID: "all-day-create", Record: Record{ID: "all-day", Kind: "event", Title: "Away", Start: "2026-12-04", End: "2026-12-05", AllDay: &allDay}})
+	book.ID = "book-all-day"
+	book.Due = "2026-12-04"
+	book.Start = "2026-12-04T15:00:00Z"
+	book.End = "2026-12-04T16:00:00Z"
+	if _, err := s.mutate(Mutation{ID: "book-all-day-op", Record: book}, ""); err != errStudyBooking {
+		t.Fatal("all-day collision accepted", err)
+	}
+}

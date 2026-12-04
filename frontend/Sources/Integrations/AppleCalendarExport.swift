@@ -25,12 +25,12 @@ final class AppleCalendarExport {
             eventStore.reset()
             let calendars = eventStore.calendars(for: .event).filter { $0.title == "DayOS" && $0.allowsContentModifications }
             guard calendars.count == 1, let calendarID = calendars.first?.calendarIdentifier else { status = "Create exactly one writable DayOS calendar"; return }
-            let blocked = Set(store.unresolved.flatMap { [$0.local.id, $0.server.id] })
+            let blocked = store.blockedRecordIDs
             var count = 0
             var issues: [String] = []
-            for var record in store.state.allRecords where store.calendarWritesEnabled && (record.kind == "event" ? (record.appleTarget ?? "calendar") == "calendar" : record.kind == "task" && record.appleTarget == "calendar") && record.appleApproved == true && !record.deleted && !blocked.contains(record.id) {
+            for var record in store.allWorkspaceRecords where store.calendarWritesEnabled && (record.kind == "event" ? (record.appleTarget ?? "calendar") == "calendar" : record.kind == "task" && record.appleTarget == "calendar") && record.appleApproved == true && !record.deleted && !blocked.contains(record.id) {
                 try Task.checkCancellation()
-                if !store.endpoint.isEmpty && (!store.connected || store.state.pending.contains(where: { $0.record.id == record.id })) { continue }
+                if !store.endpoint.isEmpty && (!store.connected || store.pendingRecordIDs.contains(record.id)) { continue }
                 // Original-item and copy review use the same wire fields. Do not consume a
                 // decision belonging to the original Calendar/Reminders bridge.
                 guard record.appleIssue == nil || record.hasCalendarCopyReview else { continue }
@@ -194,9 +194,9 @@ final class AppleCalendarExport {
                 }
                 count += 1
             }
-            for var record in store.state.allRecords where record.deleted && ["event", "task"].contains(record.kind) && !blocked.contains(record.id) {
+            for var record in store.allWorkspaceRecords where record.deleted && ["event", "task"].contains(record.kind) && !blocked.contains(record.id) {
                 try Task.checkCancellation()
-                if !store.endpoint.isEmpty && (!store.connected || store.state.pending.contains(where: { $0.record.id == record.id })) { continue }
+                if !store.endpoint.isEmpty && (!store.connected || store.pendingRecordIDs.contains(record.id)) { continue }
                 guard record.appleDeleteRequested == true, record.appleIssue == nil,
                       (record.appleTarget ?? (record.kind == "event" ? "calendar" : "reminders")) == "calendar",
                       record.appleBaseline == nil || record.appleOriginalRemoved == true,
