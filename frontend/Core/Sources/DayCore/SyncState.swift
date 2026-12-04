@@ -49,6 +49,10 @@ public struct SyncState: Codable, Equatable, Sendable {
     public var visible: [Record] { allRecords.filter { !$0.deleted } }
     /// Coalesce only unsent edits with the same base revision. Attempted mutations are immutable.
     public mutating func edit(_ updated: Record) {
+        edit(updated, coalescingAt: pending.lastIndex(where: { $0.record.id == updated.id }))
+    }
+    /// Batch import path: caller supplies the latest pending index for this record.
+    public mutating func edit(_ updated: Record, coalescingAt index: Int?) {
         guard records[updated.id]?.purged != true, updated.purged != true else { return }
         var record = updated
         if record.deleted {
@@ -59,7 +63,8 @@ public struct SyncState: Codable, Equatable, Sendable {
             record.appleOriginalRemoved = nil
             record.appleCopyRemoved = nil
         }
-        if let last = pending.lastIndex(where: { $0.record.id == record.id }), !attempted.contains(pending[last].id),
+        if let last = index, pending.indices.contains(last), pending[last].record.id == record.id,
+           !attempted.contains(pending[last].id),
            pending[last].base == record.revision {
             pending[last].record = record
         } else {

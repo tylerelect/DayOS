@@ -1,10 +1,13 @@
 """Use an explicit browser, a Playwright-managed Chromium, or a system browser."""
 import os
 from pathlib import Path
+import sys
 
 
 def browser_path(chromium):
     explicit = os.environ.get('CHROMIUM')
+    if sys.platform == 'darwin' and os.environ.get('DAYOS_ALLOW_MAC_BROWSER_TESTS') != '1' and not explicit:
+        return None
     if explicit:
         if not Path(explicit).is_file() or not os.access(explicit, os.X_OK):
             raise RuntimeError(f'CHROMIUM is not an executable: {explicit}')

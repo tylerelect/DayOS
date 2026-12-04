@@ -80,7 +80,7 @@ import DayCore
         return String(fragment.dropFirst("copy=".count))
     }
 
-    private func syncOriginals(_ reminders: [EKReminder], store: AppStore) -> [String] {
+    private func syncOriginals(_ reminders: [EKReminder], store: AppStore, batch: AppleImportBatch) -> [String] {
         var issues: [String] = []
         let groups = Dictionary(grouping: reminders) { originalID($0) }
         for (id, items) in groups {
@@ -100,7 +100,7 @@ import DayCore
                 }
                 remote.appleContainer = Capture.stableID("container", item.calendar.calendarIdentifier)
                 remote.fitImportedTextToWireLimits()
-                try store.reconcileApple(remote, writer: true) { local in
+                try store.reconcileApple(remote, writer: true, batch: batch) { local in
                     guard item.calendar.allowsContentModifications else { throw AppError(message: "Read-only reminder list.") }
                     if recurring, local.done != remote.done {
                         guard local.done, !remote.done, !local.due.isEmpty,
@@ -184,14 +184,20 @@ import DayCore
         let workspace = store.workspaceVersion
         let fetched = await identifiers(in: selected)
         guard !Task.isCancelled, mode == currentMode, workspace == store.workspaceVersion,
-              !originals || store.originalReminderSyncEnabled else { return }
+              !store.syncing, !originals || store.originalReminderSyncEnabled else { return }
         guard let ids = fetched else { covered = []; status = "Could not read Apple reminder lists."; return }
         guard store.state.recoveryRequired != true else { return }
         let reminders = Set(ids).compactMap { eventStore.calendarItem(withIdentifier: $0) as? EKReminder }
         if originals, reminders.count == Set(ids).count {
             missingOriginals = missing(store.records, among: reminders, lists: selected)
         }
-        var issues = originals ? syncOriginals(reminders.filter { ReminderLink(url: $0.url) == nil }, store: store) : []
+        var issues: [String] = []
+        if originals {
+            let batch = store.beginAppleImportBatch()
+            issues = syncOriginals(reminders.filter { ReminderLink(url: $0.url) == nil }, store: store, batch: batch)
+            do { try store.finishAppleImportBatch(batch) }
+            catch { issues.append("Could not save imported reminders: \(error.localizedDescription)") }
+        }
         guard copyLists.count == 1, let list = copyLists.first else {
             covered = []
             let missingSummary = missingOriginals.isEmpty ? "" : " · \(missingOriginals.count) missing — review before removing"

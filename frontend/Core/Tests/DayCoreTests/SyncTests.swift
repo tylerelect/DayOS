@@ -112,6 +112,68 @@ struct SyncTests {
         #expect(state.conflicts[mutation.id] == resolved)
     }
 
+    @Test func conflictDifferencesIncludeHiddenAppleAndCompletionFields() {
+        let submitted = Record(id: "same", kind: "task", title: "Task", done: true, source: "Manual")
+        var server = submitted
+        server.revision = 8
+        server.completedAt = "2026-12-03T10:00:00Z"
+        server.appleIdentity = "event-original"
+        server.appleBaseline = "baseline-a"
+        server.appleIssue = "Changed in Apple"
+        server.appleTarget = "reminders"
+        let differences = submitted.differences(from: server)
+        #expect(differences.contains { $0.contains("Completion history") })
+        #expect(differences.contains { $0.contains("Apple item identity") && $0.contains("event-original") })
+        #expect(differences.contains { $0.contains("Apple sync baseline") && $0.contains("baseline-a") })
+        #expect(differences.contains { $0.contains("Apple review issue") && $0.contains("Changed in Apple") })
+        #expect(differences.contains { $0.contains("Apple destination") && $0.contains("reminders") })
+    }
+
+    @Test func calendarIdentityIgnoresDeviceLocalIdentifiersAndSeparatesOccurrences() {
+        let source = CalendarIdentity.source("icloud-account", title: "iCloud", type: "caldav")
+        let firstContainer = CalendarIdentity.container(source: source, title: "Personal", type: "local")
+        let secondContainer = CalendarIdentity.container(source: source, title: "Personal", type: "local")
+        #expect(firstContainer == secondContainer)
+
+        let firstDevice = CalendarIdentity.event(source: source, calendar: "Personal", externalID: "portable-event",
+                                                 fallback: "ignored", recurrence: "weekly", occurrence: "2026-12-03T15:00:00Z")
+        let secondDevice = CalendarIdentity.event(source: source, calendar: "Personal", externalID: "portable-event",
+                                                  fallback: "ignored", recurrence: "weekly", occurrence: "2026-12-03T15:00:00Z")
+        #expect(firstDevice == secondDevice)
+        #expect(firstDevice != CalendarIdentity.event(source: source, calendar: "Personal", externalID: "portable-event",
+                                                      fallback: "ignored", recurrence: "weekly", occurrence: "2026-12-10T15:00:00Z"))
+        #expect(firstDevice != CalendarIdentity.event(source: source, calendar: "Work", externalID: "portable-event",
+                                                      fallback: "ignored", recurrence: "weekly", occurrence: "2026-12-03T15:00:00Z"))
+        #expect(CalendarIdentity.event(source: source, calendar: "Personal", externalID: "",
+                                       fallback: "same content", recurrence: "", occurrence: "") ==
+                 CalendarIdentity.event(source: source, calendar: "Personal", externalID: "",
+                                        fallback: "same content", recurrence: "", occurrence: ""))
+    }
+
+    @Test func repeatedCalendarImportCoalescesAndLargeImportRemainsOneOperationPerRecord() {
+        let source = CalendarIdentity.source("icloud-account", title: "iCloud", type: "caldav")
+        let first = CalendarIdentity.event(source: source, calendar: "Personal", externalID: "shared-id",
+                                           fallback: "", recurrence: "", occurrence: "")
+        let second = CalendarIdentity.event(source: source, calendar: "Personal", externalID: "shared-id",
+                                            fallback: "", recurrence: "", occurrence: "")
+        #expect(first == second)
+
+        var state = SyncState()
+        var indexes: [String: Int] = [:]
+        let repeated = Record(id: "calendar-shared", kind: "event", title: "Imported once")
+        state.edit(repeated, coalescingAt: indexes[repeated.id])
+        indexes[repeated.id] = state.pending.count - 1
+        state.edit(repeated, coalescingAt: indexes[repeated.id])
+        #expect(state.pending.count == 1)
+
+        for index in 0..<2_500 {
+            let record = Record(id: "event-\(index)", kind: "event", title: "Event \(index)")
+            state.edit(record, coalescingAt: indexes[record.id])
+            indexes[record.id] = state.pending.count - 1
+        }
+        #expect(state.pending.count == 2_501)
+    }
+
     @Test func importedTextFitsWireLimitsWithoutBreakingUTF8() {
         let title = String(repeating: "a", count: 999) + "🙂"
         let body = String(repeating: "🙂", count: 50_001)

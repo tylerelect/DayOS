@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -89,6 +90,66 @@ type service struct {
 	tokens     []string
 	tick       *tickConnector
 	macWorkers map[string]macWorker
+}
+
+// conflictValue excludes server revisions and bridge bookkeeping, never user record content.
+func conflictValue(r Record) Record {
+	r.Revision = 0
+	r.Created = ""
+	if r.AllDay != nil && !*r.AllDay {
+		r.AllDay = nil
+	}
+	if r.Priority == "none" {
+		r.Priority = ""
+	}
+	for _, value := range []*string{&r.Due, &r.Start, &r.End} {
+		if parsed, err := time.Parse(time.RFC3339Nano, *value); err == nil {
+			*value = parsed.UTC().Format(time.RFC3339Nano)
+		}
+	}
+	r.AppleCopyBaseline = ""
+	r.AppleIdentity, r.AppleContainer, r.AppleObserved = "", "", ""
+	r.AppleIssue, r.AppleResolution, r.AppleBaseline = "", "", ""
+	// Keep user-facing link choices, recurrence scope, completion history, and delete intent meaningful.
+	return r
+}
+
+func equivalentRecord(a, b Record) bool { return reflect.DeepEqual(conflictValue(a), conflictValue(b)) }
+
+func conflictPairKey(c Conflict) string {
+	a, b := encode(conflictValue(c.Local)), encode(conflictValue(c.Server))
+	if b < a {
+		a, b = b, a
+	}
+	return c.Local.ID + "\x00" + a + "\x00" + b
+}
+
+// Resolve semantically empty and duplicate conflicts in-place, preserving both submitted snapshots.
+func (s *service) reconcileRedundantConflicts() error {
+	rows, err := s.db.query("SELECT payload FROM conflicts")
+	if err != nil {
+		return err
+	}
+	seen := make(map[string]bool)
+	for _, row := range rows {
+		c, err := decode[Conflict](row[0])
+		if err != nil {
+			return err
+		}
+		if c.Resolved {
+			continue
+		}
+		key := conflictPairKey(c)
+		if equivalentRecord(c.Local, c.Server) || seen[key] {
+			c.Resolved = true
+			if err := s.saveConflict(c); err != nil {
+				return err
+			}
+			continue
+		}
+		seen[key] = true
+	}
+	return nil
 }
 
 var idPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
@@ -347,11 +408,31 @@ func (s *service) mutate(m Mutation, history string) (res Result, e error) {
 			if local.Priority == "" && local.Kind == "task" && old.Kind == "task" {
 				local.Priority = old.Priority
 			}
-			c := Conflict{ID: m.ID, Local: local, Server: old}
-			if err = s.saveConflict(c); err != nil {
-				return err
+			if equivalentRecord(local, old) {
+				res.Record = &old
+			} else {
+				c := Conflict{ID: m.ID, Local: local, Server: old}
+				rows, err := s.db.query("SELECT payload FROM conflicts")
+				if err != nil {
+					return err
+				}
+				for _, row := range rows {
+					known, err := decode[Conflict](row[0])
+					if err != nil {
+						return err
+					}
+					if !known.Resolved && conflictPairKey(known) == conflictPairKey(c) {
+						c = known
+						break
+					}
+				}
+				if c.ID == m.ID {
+					if err = s.saveConflict(c); err != nil {
+						return err
+					}
+				}
+				res.Conflict = &c
 			}
-			res.Conflict = &c
 		} else {
 			var v Record
 			if isMacID(m.Record.ID) {
@@ -439,6 +520,9 @@ func (s *service) changes(after int64, history string) (Page, error) {
 	defer s.mu.Unlock()
 	p := Page{Cursor: after, Changes: []Change{}}
 	if e := s.checkHistory(history); e != nil {
+		return p, e
+	}
+	if e := s.transaction(s.reconcileRedundantConflicts); e != nil {
 		return p, e
 	}
 	maxSeq, latest, e := s.history()

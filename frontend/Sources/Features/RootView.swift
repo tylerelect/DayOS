@@ -180,7 +180,7 @@ struct RootView: View {
         Button { showSettings = true } label: {
             navigationIcon("cog")
                 .overlay(alignment: .topTrailing) {
-                    let count = store.unresolved.count + store.appleConflicts.count + store.recoveryBadgeCount
+                    let count = store.conflictAttentionCount + store.recoveryBadgeCount
                     if count > 0 {
                         Text(count > 99 ? "99+" : String(count)).font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.white).padding(3).background(.red, in: Capsule())
@@ -190,7 +190,7 @@ struct RootView: View {
         }
         .accessibilityLabel("Settings")
         .accessibilityIdentifier("settings-button")
-        .accessibilityValue("\(store.unresolved.count + store.appleConflicts.count + store.recoveryBadgeCount) workspace issues")
+        .accessibilityValue("\(store.conflictAttentionCount + store.recoveryBadgeCount) workspace issues")
     }
 
     private func navigationIcon(_ name: String) -> some View {

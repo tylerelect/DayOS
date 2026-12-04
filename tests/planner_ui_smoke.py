@@ -13,7 +13,7 @@ with sync_playwright() as p, contextlib.ExitStack() as cleanup:
     page.route('https://fixture.test/**', lambda route: route.fulfill(body=html, content_type='text/html'))
     page.goto('https://fixture.test/'); page.add_style_tag(content=(ROOT/'style.css').read_text())
     page.evaluate('''() => {
-      let seq=0, ids=0; const rows=new Map(), changes=[];window.fixturePurgeConflict=false;window.fixturePurgeCalls=0;
+      let seq=0, ids=0; const rows=new Map(), changes=[], conflicts=new Map();window.fixturePurgeConflict=false;window.fixturePurgeCalls=0;
       if(!crypto.randomUUID) Object.defineProperty(crypto,'randomUUID',{value:()=>`test-${++ids}`});
       const today=new Date(), a=new Date(today); a.setHours(10,0,0,0);const b=new Date(+a+3600000);
       const record=(id,kind,title,extra={})=>({id,kind,title,body:'',project:'',due:'',start:'',end:'',done:false,deleted:false,source:'Synthetic',model:'',created:new Date().toISOString(),revision:0,...extra});
@@ -24,7 +24,7 @@ with sync_playwright() as p, contextlib.ExitStack() as cleanup:
       save(record('meeting','event','Meeting',{start:new Date(+a+1800000).toISOString(),end:new Date(+b+1800000).toISOString()}));
       save(record('subject','subject','Computer science'));
       for(let i=1;i<=3;i++){const start=new Date(a);start.setDate(start.getDate()-7*i);save(record('weekly-'+i,'event','Weekly workout',{start:start.toISOString(),end:new Date(+start+3600000).toISOString()}));}
-      window.fixtureSave=save; window.fixtureRows=rows; window.fixtureRecord=record; window.fetch=async(url,opts)=>{let result;if(url.includes('changes?after=')){const after=Number(url.split('after=')[1]);result={history:'fixture',cursor:seq,changes:changes.filter(c=>c.record.revision>after),more:false};}else if(url.endsWith('mutations')){const m=JSON.parse(opts.body);if((rows.get(m.record.id)?.revision||0)!==m.base)throw Error('Unexpected stale fixture write');result={history:'fixture',record:save(m.record)};}else if(url.endsWith('purge')){window.fixturePurgeCalls++;const m=JSON.parse(opts.body),current=rows.get(m.id);if(window.fixturePurgeConflict||current?.revision!==m.expected)return {ok:false,status:409};const purged={...current,revision:++seq,purged:true};rows.set(m.id,purged);changes.push({record:purged});result={history:'fixture',record:purged};}else throw Error(url);return {ok:true,status:200,json:async()=>result};};
+      window.fixtureSave=save; window.fixtureRows=rows; window.fixtureRecord=record; window.fixtureConflict=c=>{seq++;c.server.revision=seq;c.local.revision=seq-1;conflicts.set(c.id,c);changes.push({conflict:c});}; window.fetch=async(url,opts)=>{let result;if(url.includes('changes?after=')){const after=Number(url.split('after=')[1]);result={history:'fixture',cursor:seq,changes:changes.filter(c=>(c.record?.revision??c.conflict?.server?.revision??0)>after),more:false};}else if(url.endsWith('conflicts/resolve')){const request=JSON.parse(opts.body),c={...conflicts.get(request.id),resolved:true};conflicts.set(c.id,c);result={history:'fixture',conflict:c};}else if(url.endsWith('mutations')){const m=JSON.parse(opts.body);if((rows.get(m.record.id)?.revision||0)!==m.base)throw Error('Unexpected stale fixture write');result={history:'fixture',record:save(m.record)};}else if(url.endsWith('purge')){window.fixturePurgeCalls++;const m=JSON.parse(opts.body),current=rows.get(m.id);if(window.fixturePurgeConflict||current?.revision!==m.expected)return {ok:false,status:409};const purged={...current,revision:++seq,purged:true};rows.set(m.id,purged);changes.push({record:purged});result={history:'fixture',record:purged};}else throw Error(url);return {ok:true,status:200,json:async()=>result};};
     }''')
     page.add_script_tag(content=(ROOT/'recurrence.js').read_text());page.add_script_tag(content=(ROOT/'ocr.js').read_text());page.add_script_tag(content=(ROOT/'app.js').read_text());page.locator('#token').fill('fixture');page.locator('#connect').click()
     expect(page.locator('#workspace')).to_be_visible();expect(page.get_by_role('heading',name='Did you finish Finish homework?')).to_be_visible();expect(page.locator('.heatmap button')).to_have_count(84)
@@ -136,6 +136,11 @@ with sync_playwright() as p, contextlib.ExitStack() as cleanup:
     series_issue.get_by_role('button',name='Keep DayOS version',exact=True).click()
     page.wait_for_function("() => fixtureRows.get('series-apple-issue').appleDeleteSeries === true")
     assert any(message=='Delete the entire Apple Reminders series?' for message in confirmations)
+    page.evaluate("fixtureConflict({id:'sync-metadata-conflict',local:fixtureRecord('sync-metadata-record','event','Metadata conflict',{appleIdentity:'original-apple-event',appleBaseline:'baseline-local'}),server:fixtureRecord('sync-metadata-record','event','Metadata conflict',{appleIdentity:'original-apple-event',appleBaseline:'baseline-server'}),resolved:false})")
+    page.get_by_role('button',name='Conflicts',exact=True).click()
+    expect(page.get_by_text('Apple sync baseline — server: baseline-server · submitted: baseline-local',exact=True)).to_be_visible(timeout=5000)
+    expect(page.get_by_text(re.compile('Server revision .* Submitted revision'))).to_be_visible()
+    page.get_by_role('button',name='Keep server version',exact=True).click()
     # An authorized Apple worker, not the browser, acknowledges resolved issues.
     page.evaluate("""() => {for(const id of ['apple-issue','deleted-apple-issue','series-apple-issue']) {
         const r=fixtureRows.get(id);fixtureSave({...r,appleIssue:'',appleObserved:'',appleResolution:'',appleDeleteRequested:false});

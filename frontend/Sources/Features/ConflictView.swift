@@ -36,6 +36,8 @@ struct ConflictView: View {
                 Section(conflict.local.title) {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("What changed").font(.headline)
+                        Text("Server revision \(conflict.server.revision) · Submitted revision \(conflict.local.revision)")
+                            .font(.caption).foregroundStyle(.secondary)
                         ForEach(conflict.local.differences(from: conflict.server), id: \.self) { difference in
                             Text(difference)
                         }
@@ -79,6 +81,42 @@ struct ConflictView: View {
             }
             Text((allDay ? "All day · " : "") + times.joined(separator: " – "))
                 .font(.subheadline).foregroundStyle(.secondary)
+        }
+        DisclosureGroup("All fields and sync metadata") {
+            let fields: [(String, String)] = [
+                ("Type", record.kind), ("Project", record.project), ("Due", record.due),
+                ("Completed", record.done ? "Yes" : "No"), ("Deleted", record.deleted ? "Yes" : "No"),
+                ("Permanently removed", record.purged == true ? "Yes" : "No"),
+                ("Priority", record.priority ?? "None"), ("Profile", record.profile ?? "None"),
+                ("Repeat", record.recurrence ?? "None"), ("Parent", record.parent ?? "None"),
+                ("Planned minutes", record.estimatedMinutes.map { String($0) } ?? "None"),
+                ("All day", PlannerDates.isAllDay(record) ? "Yes" : "No"),
+                ("Calendar override", record.calendarOverride == true ? "Yes" : "No"),
+                ("Created", record.created), ("Completion history", record.completedAt ?? "None"),
+                ("Source", record.source), ("Model", record.model),
+                ("Apple copy baseline", record.appleCopyBaseline ?? "None"),
+                ("Apple copy removed", record.appleCopyRemoved.map { $0 ? "Yes" : "No" } ?? "Unspecified"),
+                ("Apple item identity", record.appleIdentity ?? "None"),
+                ("Apple calendar or list", record.appleContainer ?? "None"),
+                ("Observed Apple version", record.appleObserved ?? "None"),
+                ("Apple review issue", record.appleIssue ?? "None"),
+                ("Apple resolution", record.appleResolution ?? "None"),
+                ("Apple sync baseline", record.appleBaseline ?? "None"),
+                ("Apple event repeats", record.appleRecurringEvent.map { $0 ? "Yes" : "No" } ?? "Unspecified"),
+                ("Future occurrences", record.appleFutureEvents.map { $0 ? "Yes" : "No" } ?? "Unspecified"),
+                ("Apple completion source", record.appleCompletionOf ?? "None"),
+                ("Apple reminder repeats", record.appleRecurringReminder.map { $0 ? "Yes" : "No" } ?? "Unspecified"),
+                ("Delete Apple series", record.appleDeleteSeries.map { $0 ? "Yes" : "No" } ?? "Unspecified"),
+                ("Apple original removed", record.appleOriginalRemoved.map { $0 ? "Yes" : "No" } ?? "Unspecified"),
+                ("Apple copy link", record.appleLink ?? "None"),
+                ("Apple copy approved", record.appleApproved.map { $0 ? "Yes" : "No" } ?? "Unspecified"),
+                ("Apple destination", record.appleTarget ?? "None"),
+                ("Apple deletion requested", record.appleDeleteRequested.map { $0 ? "Yes" : "No" } ?? "Unspecified"),
+                ("Revision", String(record.revision))
+            ]
+            ForEach(fields, id: \.0) { label, value in
+                LabeledContent(label, value: value).textSelection(.enabled)
+            }
         }
     }
 }

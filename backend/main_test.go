@@ -82,6 +82,133 @@ func TestConflictResolutionStale(t *testing.T) {
 		t.Fatalf("stale resolution not rejected %+v %v", result, e)
 	}
 }
+
+func TestStaleEquivalentWriteDoesNotCreateConflictOrReplaceAppleMetadata(t *testing.T) {
+	s := testService(t)
+	created := submit(t, s, Mutation{ID: "equiv-create", Record: task("equiv", "Same")})
+	server := *created.Record
+	server.AppleIdentity = "original-event"
+	server.AppleBaseline = "baseline-v2"
+	server = mustSaveRecord(t, s, server)
+	stale := *created.Record
+	stale.Revision = created.Record.Revision
+	result := submit(t, s, Mutation{ID: "equiv-stale", Base: created.Record.Revision, Record: stale})
+	if result.Conflict != nil || result.Record == nil || result.Record.Revision != server.Revision {
+		t.Fatalf("equivalent stale mutation became conflict: %+v", result)
+	}
+	if result.Record.AppleIdentity != server.AppleIdentity || result.Record.AppleBaseline != server.AppleBaseline {
+		t.Fatalf("server Apple metadata was overwritten: %+v", result.Record)
+	}
+}
+
+func TestChangesSafelyResolvesEquivalentAndDuplicateConflicts(t *testing.T) {
+	s := testService(t)
+	base := task("dedupe", "Same")
+	local := base
+	local.Revision = 4
+	local.Created = "device-created-time"
+	local.AppleIdentity = "device-link-a"
+	server := base
+	server.Revision = 7
+	server.Created = "server-created-time"
+	server.AppleIdentity = "device-link-b"
+	first := Conflict{ID: "equivalent-one", Local: local, Server: server}
+	second := Conflict{ID: "equivalent-two", Local: local, Server: server}
+	if err := s.transaction(func() error {
+		if err := s.saveConflict(first); err != nil {
+			return err
+		}
+		return s.saveConflict(second)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	meaningfulLocal := local
+	meaningfulLocal.Title = "Edited title"
+	duplicateA := Conflict{ID: "duplicate-a", Local: meaningfulLocal, Server: server}
+	duplicateB := Conflict{ID: "duplicate-b", Local: meaningfulLocal, Server: server}
+	historyLocal := local
+	historyLocal.CompletedAt = "2026-12-03T12:00:00Z"
+	historyServer := server
+	historyServer.CompletedAt = "2026-12-03T13:00:00Z"
+	historyConflict := Conflict{ID: "completion-history", Local: historyLocal, Server: historyServer}
+	if err := s.transaction(func() error {
+		if err := s.saveConflict(duplicateA); err != nil {
+			return err
+		}
+		if err := s.saveConflict(duplicateB); err != nil {
+			return err
+		}
+		return s.saveConflict(historyConflict)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.changes(0, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"equivalent-one", "equivalent-two", "duplicate-b"} {
+		rows, err := s.db.query("SELECT payload FROM conflicts WHERE id=?", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := decode[Conflict](rows[0][0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !c.Resolved {
+			t.Errorf("redundant conflict %s remains unresolved", id)
+		}
+		if c.Local.Title != (map[string]string{"equivalent-one": "Same", "equivalent-two": "Same", "duplicate-b": "Edited title"})[id] {
+			t.Errorf("conflict evidence was changed for %s: %+v", id, c)
+		}
+	}
+	rows, err := s.db.query("SELECT payload FROM conflicts WHERE id='duplicate-a'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := decode[Conflict](rows[0][0])
+	if err != nil || kept.Resolved {
+		t.Fatalf("genuine conflict did not remain actionable: %+v %v", kept, err)
+	}
+	rows, err = s.db.query("SELECT payload FROM conflicts WHERE id=?", historyConflict.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err = decode[Conflict](rows[0][0])
+	if err != nil || kept.Resolved {
+		t.Fatalf("completion history conflict was hidden: %+v %v", kept, err)
+	}
+}
+
+func TestRepeatedEquivalentConflictUsesExistingUnresolvedConflict(t *testing.T) {
+	s := testService(t)
+	created := submit(t, s, Mutation{ID: "dedupe-create", Record: task("same-conflict", "Base")})
+	current := *created.Record
+	current.Title = "Server edit"
+	current = mustSaveRecord(t, s, current)
+	local := *created.Record
+	local.Title = "Submitted edit"
+	first := submit(t, s, Mutation{ID: "same-conflict-a", Base: created.Record.Revision, Record: local})
+	local.AppleIdentity = "new-device-link"
+	second := submit(t, s, Mutation{ID: "same-conflict-b", Base: created.Record.Revision, Record: local})
+	if first.Conflict == nil || second.Conflict == nil || first.Conflict.ID != second.Conflict.ID {
+		t.Fatalf("equivalent conflict was duplicated: first=%+v second=%+v", first, second)
+	}
+	rows, err := s.db.query("SELECT payload FROM conflicts")
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("want one preserved conflict; got %d, %v", len(rows), err)
+	}
+}
+
+func mustSaveRecord(t *testing.T, s *service, r Record) Record {
+	t.Helper()
+	var saved Record
+	if err := s.transaction(func() error { var err error; saved, err = s.saveRecord(r); return err }); err != nil {
+		t.Fatal(err)
+	}
+	return saved
+}
 func TestConcurrentMutations(t *testing.T) {
 	s := testService(t)
 	var wg sync.WaitGroup

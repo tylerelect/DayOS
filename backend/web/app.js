@@ -193,7 +193,7 @@ async function openJournal(value) {
     }
 }
 function queued(id) { return outbox.some(m => m.record.id === id); }
-function queueLabel() { return outbox.length ? ' · ' + outbox.length + ' pending ' + (journalKey ? '(saved on this browser)' : '(this tab only)') : ''; }
+function queueLabel() { return outbox.length ? ' · ' + outbox.length + ' queued edits ' + (journalKey ? '(saved on this browser)' : '(this tab only)') : ''; }
 function syncStatus(message) {
     const status = $('status'), label = message + queueLabel();
     // Keep an unchanged heartbeat from replacing the live region's text node.
@@ -769,10 +769,11 @@ async function purgeNow(record, before, completed = false, proof = history) {
 }
 function diff(c) {
     const changes = [];
-    for (const [key, label] of Object.entries({kind:'Type',title:'Title',body:'Details',project:'Project',due:'Due',start:'Start',end:'End',done:'Completed',deleted:'Deleted',source:'Source',model:'Model',parent:'Parent',estimatedMinutes:'Planned minutes',allDay:'All day',calendarOverride:'Calendar override',profile:'Profile',recurrence:'Repeat',appleLink:'Apple copy',appleApproved:'Apple copy approved',appleTarget:'Apple destination',appleDeleteRequested:'Apple deletion requested'})) {
+    for (const [key, label] of Object.entries({kind:'Type',title:'Title',body:'Details',project:'Project',due:'Due',start:'Start',end:'End',done:'Completed',completedAt:'Completion history',deleted:'Deleted',purged:'Permanently removed',source:'Source',model:'Model',created:'Created',parent:'Parent',estimatedMinutes:'Planned minutes',priority:'Priority',allDay:'All day',calendarOverride:'Calendar override',profile:'Profile',recurrence:'Repeat',appleCopyBaseline:'Apple copy baseline',appleCopyRemoved:'Apple copy removed',appleIdentity:'Apple item identity',appleContainer:'Apple calendar or list',appleObserved:'Observed Apple version',appleIssue:'Apple review issue',appleResolution:'Apple resolution',appleBaseline:'Apple sync baseline',appleRecurringEvent:'Apple event repeats',appleFutureEvents:'Future occurrences',appleCompletionOf:'Apple completion source',appleRecurringReminder:'Apple reminder repeats',appleDeleteSeries:'Delete Apple series',appleOriginalRemoved:'Apple original removed',appleLink:'Apple copy link',appleApproved:'Apple copy approved',appleTarget:'Apple destination',appleDeleteRequested:'Apple deletion requested'})) {
         const values = [c.server, c.local].map(r => {
             if (key === 'allDay') return isAllDay(r);
-            if (['calendarOverride','appleApproved','appleDeleteRequested'].includes(key)) return r[key] === true;
+            if (['calendarOverride','appleApproved','appleDeleteRequested','appleCopyRemoved','appleFutureEvents','appleDeleteSeries','appleOriginalRemoved'].includes(key)) return r[key] === true;
+            if (['appleRecurringEvent','appleRecurringReminder'].includes(key)) return r[key] === undefined || r[key] === null ? 'Unspecified' : r[key] === true;
             return r[key] ?? '';
         });
         if (values[0] === values[1]) continue;
@@ -783,6 +784,7 @@ function diff(c) {
             }
             if (key === 'project' || key === 'parent') return records.get(value)?.title || value || 'None';
             if (key === 'recurrence' && value) return recurrenceScheduleLabel(value);
+            if (key === 'body' && String(value).length > 240) return String(value).slice(0, 240) + '…';
             if (typeof value === 'boolean') return value ? 'Yes' : 'No';
             return String(value || 'None');
         };
@@ -790,6 +792,28 @@ function diff(c) {
         changes.push(label + ' — server: ' + format(values[0]) + ' · submitted: ' + format(values[1]));
     }
     return changes;
+}
+function conflictComparison(c) {
+    const disclosure = el('details'), summary = el('summary', 'Compare full versions');
+    disclosure.append(summary);
+    let loaded = false;
+    disclosure.addEventListener('toggle', () => {
+        if (!disclosure.open || loaded) return;
+        loaded = true;
+        const fields = [['Type','kind'],['Title','title'],['Details','body'],['Project','project'],['Due','due'],['Start','start'],['End','end'],['Completed','done'],['Completion history','completedAt'],['Deleted','deleted'],['Permanently removed','purged'],['Source','source'],['Model','model'],['Created','created'],['Parent','parent'],['Planned minutes','estimatedMinutes'],['Priority','priority'],['All day','allDay'],['Calendar override','calendarOverride'],['Profile','profile'],['Repeat','recurrence'],['Apple copy baseline','appleCopyBaseline'],['Apple copy removed','appleCopyRemoved'],['Apple item identity','appleIdentity'],['Apple calendar or list','appleContainer'],['Observed Apple version','appleObserved'],['Apple review issue','appleIssue'],['Apple resolution','appleResolution'],['Apple sync baseline','appleBaseline'],['Apple event repeats','appleRecurringEvent'],['Future occurrences','appleFutureEvents'],['Apple completion source','appleCompletionOf'],['Apple reminder repeats','appleRecurringReminder'],['Delete Apple series','appleDeleteSeries'],['Apple original removed','appleOriginalRemoved'],['Apple copy link','appleLink'],['Apple copy approved','appleApproved'],['Apple destination','appleTarget'],['Apple deletion requested','appleDeleteRequested'],['Revision','revision']];
+        for (const [heading, record] of [['Server version',c.server],['Submitted version',c.local]]) {
+            const section = el('section'), title = el('h3', heading);
+            section.append(title);
+            for (const [label,key] of fields) {
+                const value = key === 'allDay' ? isAllDay(record) : record[key];
+                const line = el('p', label + ': ' + (value === undefined || value === null || value === '' ? 'None' : typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value)));
+                if (key === 'body' || key === 'appleIssue') line.className = 'conflict-full-text';
+                section.append(line);
+            }
+            disclosure.append(section);
+        }
+    });
+    return disclosure;
 }
 function activeOverview(all) {
     const over = all.filter(r => r.kind === 'overview').sort((a, b) => b.created.localeCompare(a.created));
@@ -899,9 +923,11 @@ function render() {
         for (const c of unresolved) {
             const a = el('article');
             a.append(el('h2', (c.local.deleted || c.server.deleted ? 'Deleted record: ' : '') + c.local.title));
+            a.append(el('p', `Server revision ${c.server.revision} · Submitted revision ${c.local.revision}`));
             const differences = diff(c);
             for (const difference of differences) a.append(el('p', difference));
             if (!differences.length) a.append(el('p', 'No visible content differences'));
+            a.append(conflictComparison(c));
             for (const choice of ['local', 'server'])
                 a.append(action(choice === 'local' ? 'Keep submitted version' : 'Keep server version', async () => {
                     if (busy || writing || recoveryRequired)

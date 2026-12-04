@@ -102,24 +102,57 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
 
     public func differences(from other: Self) -> [String] {
         var result: [String] = []
+        if kind != other.kind { result.append("Type: \(other.kind) → \(kind)") }
         if title != other.title { result.append("Title: \(other.title) → \(title)") }
         if due != other.due { result.append("Due: \(other.due.isEmpty ? "None" : other.due) → \(due.isEmpty ? "None" : due)") }
         let thisPriority = priority.flatMap { $0.isEmpty ? nil : $0 } ?? "none"
         let otherPriority = other.priority.flatMap { $0.isEmpty ? nil : $0 } ?? "none"
         if thisPriority != otherPriority { result.append("Priority: \(otherPriority.capitalized) → \(thisPriority.capitalized)") }
         if body != other.body { result.append("Details differ") }
-        if project != other.project { result.append("Project differs") }
-        if parent != other.parent || estimatedMinutes != other.estimatedMinutes { result.append("Study plan differs") }
+        if project != other.project { result.append("Project: \(other.project.isEmpty ? "None" : other.project) → \(project.isEmpty ? "None" : project)") }
+        if parent != other.parent { result.append("Parent: \(other.parent ?? "None") → \(parent ?? "None")") }
+        if estimatedMinutes != other.estimatedMinutes { result.append("Planned minutes: \(other.estimatedMinutes.map { String($0) } ?? "None") → \(estimatedMinutes.map { String($0) } ?? "None")") }
         if !sameScheduleValue(start, other.start) { result.append("Start: \(other.scheduleValue(other.start)) → \(scheduleValue(start))") }
         if !sameScheduleValue(end, other.end) { result.append("End: \(other.scheduleValue(other.end)) → \(scheduleValue(end))") }
         if PlannerDates.isAllDay(self) != PlannerDates.isAllDay(other) {
             result.append("All-day: \(PlannerDates.isAllDay(other) ? "Yes" : "No") → \(PlannerDates.isAllDay(self) ? "Yes" : "No")")
         }
         if (calendarOverride == true) != (other.calendarOverride == true) { result.append("Calendar override: \(other.calendarOverride == true ? "On" : "Off") → \(calendarOverride == true ? "On" : "Off")") }
-        if profile != other.profile || recurrence != other.recurrence || appleLink != other.appleLink || appleApproved != other.appleApproved || appleTarget != other.appleTarget { result.append("Series or Apple sync settings differ") }
+        if profile != other.profile { result.append("Profile: \(other.profile ?? "None") → \(profile ?? "None")") }
+        if recurrence != other.recurrence { result.append("Repeat: \(other.recurrence ?? "None") → \(recurrence ?? "None")") }
         if done != other.done { result.append(done ? "Marked complete" : "Reopened") }
         if deleted != other.deleted { result.append(deleted ? "Deleted" : "Restored") }
-        if source != other.source || model != other.model { result.append("Source or model differs") }
+        if source != other.source { result.append("Source: \(other.source) → \(source)") }
+        if model != other.model { result.append("Model: \(other.model.isEmpty ? "None" : other.model) → \(model.isEmpty ? "None" : model)") }
+        func metadata(_ label: String, _ old: String?, _ new: String?) {
+            guard old != new else { return }
+            result.append("\(label): \(old ?? "None") → \(new ?? "None")")
+        }
+        func flag(_ label: String, _ old: Bool?, _ new: Bool?) {
+            guard old != new else { return }
+            result.append("\(label): \(old.map { $0 ? "Yes" : "No" } ?? "Unspecified") → \(new.map { $0 ? "Yes" : "No" } ?? "Unspecified")")
+        }
+        metadata("Completion history", other.completedAt, completedAt)
+        metadata("Created", other.created, created)
+        metadata("Apple copy baseline", other.appleCopyBaseline, appleCopyBaseline)
+        flag("Apple copy removed", other.appleCopyRemoved, appleCopyRemoved)
+        metadata("Apple item identity", other.appleIdentity, appleIdentity)
+        metadata("Apple calendar or list", other.appleContainer, appleContainer)
+        metadata("Observed Apple version", other.appleObserved, appleObserved)
+        metadata("Apple review issue", other.appleIssue, appleIssue)
+        metadata("Apple resolution", other.appleResolution, appleResolution)
+        metadata("Apple sync baseline", other.appleBaseline, appleBaseline)
+        flag("Apple event repeats", other.appleRecurringEvent, appleRecurringEvent)
+        flag("Future occurrences", other.appleFutureEvents, appleFutureEvents)
+        metadata("Apple completion source", other.appleCompletionOf, appleCompletionOf)
+        flag("Apple reminder repeats", other.appleRecurringReminder, appleRecurringReminder)
+        flag("Delete Apple series", other.appleDeleteSeries, appleDeleteSeries)
+        flag("Apple original removed", other.appleOriginalRemoved, appleOriginalRemoved)
+        metadata("Apple copy link", other.appleLink, appleLink)
+        flag("Apple copy approved", other.appleApproved, appleApproved)
+        metadata("Apple destination", other.appleTarget, appleTarget)
+        flag("Apple deletion requested", other.appleDeleteRequested, appleDeleteRequested)
+        flag("Permanently removed", other.purged, purged)
         if result.isEmpty { result.append("No visible content differences") }
         return result
     }

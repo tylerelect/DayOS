@@ -23,7 +23,8 @@ struct SyncStatusBar: View {
             Text(text).font(.caption.weight(.semibold)).foregroundStyle(tint).lineLimit(1)
             if detailed {
                 Spacer()
-                Text("\(store.state.pending.count) pending").font(.caption).foregroundStyle(.secondary)
+                Text("\(store.state.pending.count) queued edits · \(store.conflictAttentionCount) conflicts")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         }
         .accessibilityElement(children: .combine)

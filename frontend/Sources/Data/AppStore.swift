@@ -6,6 +6,37 @@ import EventKit
 import UIKit
 #endif
 
+@MainActor final class AppleImportBatch {
+    fileprivate let workspaceVersion: UUID
+    fileprivate var state: SyncState
+    fileprivate var recordsByID: [String: Record]
+    fileprivate var pendingByID: [String: Mutation]
+    fileprivate var pendingIndices: [String: Int]
+    fileprivate var unresolvedIDs: Set<String>
+
+    fileprivate init(state: SyncState, workspaceVersion: UUID) {
+        self.state = state
+        self.workspaceVersion = workspaceVersion
+        self.recordsByID = Dictionary(uniqueKeysWithValues: state.allRecords.map { ($0.id, $0) })
+        self.pendingByID = Dictionary(grouping: state.pending, by: { $0.record.id }).compactMapValues(\.last)
+        self.pendingIndices = Dictionary(state.pending.enumerated().map { ($0.element.record.id, $0.offset) }, uniquingKeysWith: { _, new in new })
+        self.unresolvedIDs = Set(state.conflicts.values.filter { !$0.resolved }.flatMap { [$0.local.id, $0.server.id] })
+    }
+
+    fileprivate func stage(_ records: [Record]) {
+        for record in records {
+            let previousIndex = pendingIndices[record.id]
+            let coalesces = previousIndex.map { !state.attempted.contains(state.pending[$0].id) && state.pending[$0].base == record.revision } ?? false
+            let previousCount = state.pending.count
+            state.edit(record, coalescingAt: previousIndex)
+            recordsByID[record.id] = record
+            if state.pending.count > previousCount { pendingIndices[record.id] = state.pending.count - 1 }
+            let index = coalesces ? previousIndex : pendingIndices[record.id]
+            if let index, state.pending[index].record.id == record.id { pendingByID[record.id] = state.pending[index] }
+        }
+    }
+}
+
 @MainActor @Observable
 final class AppStore {
     var recoveryBadgeCount: Int {
@@ -221,19 +252,22 @@ final class AppStore {
         didSet { UserDefaults.standard.set(originalCalendarWrites, forKey: "DayOS.originalCalendarWrites") }
     }
 
-    func reconcileApple(_ remote: Record, writer: Bool, apply: (Record) throws -> Record?, remove: (Record) throws -> Void) throws {
-        guard state.recoveryRequired != true, !syncing,
-              !unresolved.contains(where: { $0.local.id == remote.id || $0.server.id == remote.id }) else { return }
-        let pending = state.pending.last { $0.record.id == remote.id }
+    func reconcileApple(_ remote: Record, writer: Bool, batch: AppleImportBatch? = nil, apply: (Record) throws -> Record?, remove: (Record) throws -> Void) throws {
+        let workingState = batch?.state ?? state
+        let hasConflict = batch?.unresolvedIDs.contains(remote.id) ?? unresolved.contains(where: { $0.local.id == remote.id || $0.server.id == remote.id })
+        guard workingState.recoveryRequired != true, !syncing, !hasConflict else { return }
+        let pending: Mutation?
+        if let batch { pending = batch.pendingByID[remote.id] }
+        else { pending = state.pending.last { $0.record.id == remote.id } }
         guard endpoint.isEmpty || pending == nil else { return }
         func digest(_ record: Record) throws -> String {
             Capture.stableID("baseline", String(decoding: try JSONEncoder().encode(record.originalAppleValues), as: UTF8.self))
         }
         let observed = try digest(remote)
-        guard var local = pending?.record ?? state.records[remote.id] else {
+        guard var local = pending?.record ?? batch?.recordsByID[remote.id] ?? state.records[remote.id] else {
             var imported = remote
             imported.appleBaseline = observed
-            try persistEdit(imported)
+            if let batch { batch.stage([imported]) } else { try persistEdit(imported) }
             return
         }
         // A copy decision is not permission to overwrite the separately linked original.
@@ -249,7 +283,11 @@ final class AppStore {
         case .importApple:
             if AppleReconciliation.shouldArchiveCompletion(before, next: remote, current: current) {
                 let id = Capture.stableID("reminder-completion", local.id + "|" + local.due)
-                if state.records[id] == nil && !state.pending.contains(where: { $0.record.id == id }) {
+                let existing: Record?
+                let queued: Mutation?
+                if let batch { existing = batch.recordsByID[id]; queued = batch.pendingByID[id] }
+                else { existing = state.records[id]; queued = state.pending.last(where: { $0.record.id == id }) }
+                if existing == nil && queued == nil {
                     var completed = Record(id: id, kind: "task", title: local.title, body: local.body,
                                            project: local.project, due: local.due, done: true,
                                            source: "Apple Reminder completion", created: local.completedAt ?? Date().ISO8601Format())
@@ -291,7 +329,9 @@ final class AppStore {
                     ? "Apple changed since the last sync. Review this item before removing it."
                     : remote.differences(from: local).joined(separator: "\n").prefix(1800).description
             }
-            if local != before { try persistEdit(local) }
+            if local != before {
+                if let batch { batch.stage([local]) } else { try persistEdit(local) }
+            }
             return
         }
         local.source = acknowledged.source
@@ -303,7 +343,8 @@ final class AppStore {
         local.appleIssue = nil
         local.appleResolution = nil
         if local != before {
-            if let history { try persistEdits([history, local]) }
+            if let batch { batch.stage(history.map { [$0, local] } ?? [local]) }
+            else if let history { try persistEdits([history, local]) }
             else { try persistEdit(local) }
         }
     }
@@ -324,6 +365,9 @@ final class AppStore {
 
     var appleConflicts: [Record] {
         state.allRecords.filter { $0.appleIssue != nil }.sorted { $0.title < $1.title }
+    }
+    var conflictAttentionCount: Int {
+        state.conflicts.values.filter { !$0.resolved }.count + state.allRecords.filter { $0.appleIssue != nil }.count
     }
 
     func refreshSources() async {
@@ -362,6 +406,13 @@ final class AppStore {
     }
     // Persist the complete next state before publishing it to SwiftUI.
     private func commit(_ next: SyncState) throws { try cache.save(next); state = next }
+    func beginAppleImportBatch() -> AppleImportBatch { AppleImportBatch(state: state, workspaceVersion: workspaceVersion) }
+    func finishAppleImportBatch(_ batch: AppleImportBatch) throws {
+        guard batch.workspaceVersion == workspaceVersion else { throw AppError(message: "Workspace changed during Calendar import.") }
+        guard batch.state != state else { return }
+        try commit(batch.state)
+        requestSync()
+    }
     private func requestSync() {
         Task { await sync() }
     }
@@ -428,6 +479,7 @@ final class AppStore {
     // Stable import IDs preserve local revisions, calendar overrides and deletion tombstones.
     func importRecords(_ incoming: [Record]) throws -> Int {
         var next = state; let existing = Dictionary(uniqueKeysWithValues: next.allRecords.map { ($0.id, $0) }); var count = 0
+        var pendingIndices = Dictionary(next.pending.enumerated().map { ($0.element.record.id, $0.offset) }, uniquingKeysWith: { _, new in new })
         for var r in incoming {
             r.fitImportedTextToWireLimits()
             if let old = existing[r.id] {
@@ -440,7 +492,11 @@ final class AppStore {
                 // Don't silently replace a user-edited imported record. Preserve the source as a separate capture if needed.
                 if old.source != r.source { continue }
             } else if let old = next.records[r.id], old.deleted { continue }
-            next.edit(r); count += 1
+            let index = pendingIndices[r.id]
+            let previousCount = next.pending.count
+            next.edit(r, coalescingAt: index)
+            if next.pending.count > previousCount { pendingIndices[r.id] = next.pending.count - 1 }
+            count += 1
         }
         if count > 0 { try commit(next); requestSync() }
         return count
@@ -464,7 +520,7 @@ final class AppStore {
     }
     // Pull first, persist attempted IDs, flush a bounded batch, then pull remote changes again.
     func sync(writeLimit: Int = 100) async {
-        guard !syncing, state.recoveryRequired != true, !endpoint.isEmpty, !token.isEmpty else { return }
+        guard !syncing, !calendarImport.isBusy, state.recoveryRequired != true, !endpoint.isEmpty, !token.isEmpty else { return }
         syncing = true; defer { syncing = false }
         do {
             let api = try client()

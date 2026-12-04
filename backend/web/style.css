@@ -870,3 +870,4 @@ button:disabled {
 .linked-record { display:flex; flex-direction:column; gap:.25rem; align-items:flex-start; padding:.45rem 0; overflow-wrap:anywhere; }
 .linked-record > * { max-width:100%; }
 .apple-conflict-preview { white-space:pre-wrap; overflow-wrap:anywhere; }
+.conflict-full-text { white-space:pre-wrap; overflow-wrap:anywhere; }

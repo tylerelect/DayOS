@@ -51,13 +51,13 @@ struct SettingsView: View {
                 if embedded {
                     NavigationLink(value: NativeNavigation.Route.section(.conflicts)) {
                         Label("Conflicts", image: "git-merge")
-                    }.badge(store.unresolved.count + store.appleConflicts.count)
+                    }.badge(store.conflictAttentionCount)
                     NavigationLink(value: NativeNavigation.Route.section(.recovery)) {
                         Label("Recovery", image: "rotate-ccw")
                     }.badge(store.recoveryBadgeCount)
                     NavigationLink(value: NativeNavigation.Route.section(.trash)) { Label("Recently Deleted", image: "trash") }
                 } else {
-                    NavigationLink { ConflictView(store: store).navigationTitle("Conflicts") } label: { Label("Conflicts", image: "git-merge") }.badge(store.unresolved.count + store.appleConflicts.count)
+                    NavigationLink { ConflictView(store: store).navigationTitle("Conflicts") } label: { Label("Conflicts", image: "git-merge") }.badge(store.conflictAttentionCount)
                     NavigationLink { RecoveryView(store: store).navigationTitle("Recovery") } label: { Label("Recovery", image: "rotate-ccw") }.badge(store.recoveryBadgeCount)
                     NavigationLink { RecentlyDeletedView(store: store).navigationTitle("Recently Deleted") } label: { Label("Recently Deleted", image: "trash") }
                 }
@@ -270,8 +270,10 @@ private struct MissingCalendarEventsView: View {
                             set: { if !$0 { deletion = nil } }
                         )) {
                             Button("Remove from DayOS", role: .destructive) {
-                                do { try store.calendarImport.confirmMissing(record, app: store); error = "" }
-                                catch { self.error = error.localizedDescription }
+                                Task {
+                                    do { try await store.calendarImport.confirmMissing(record, app: store); error = "" }
+                                    catch { self.error = error.localizedDescription }
+                                }
                             }
                         } message: {
                             Text("Confirm only if you deleted this event in Apple Calendar. Any separately linked DayOS copy will also be removed when its integration syncs.")

@@ -162,6 +162,7 @@ source ~/.dayos-test-env/bin/activate
 python -m pip install playwright
 python -m playwright install chromium
 export DAYOS_TEST_PYTHON="$VIRTUAL_ENV/bin/python"
+export DAYOS_ALLOW_MAC_BROWSER_TESTS=1 # required on macOS to explicitly allow Chromium launch
 go install golang.org/x/vuln/cmd/govulncheck@latest
 export PATH="$PATH:$(go env GOPATH)/bin"
 ./all_test
