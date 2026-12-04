@@ -30,6 +30,7 @@ import CryptoKit
     static var enabled: Bool { UserDefaults.standard.bool(forKey: "DayOS.reminders") }
     private static var checking = false
     private static var nextCheck = Date.distantPast
+    private static var changeID = 0
     static func install(store: AppStore) {
         delegate.store = store
         let center = UNUserNotificationCenter.current()
@@ -44,16 +45,31 @@ import CryptoKit
         let text = [record.title, record.start, record.end, record.due, PlannerDates.followUp(record)?.ISO8601Format() ?? ""].joined(separator: "\u{1F}")
         return SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
-    static func setEnabled(_ value: Bool) async {
-        UserDefaults.standard.set(value, forKey: "DayOS.reminders")
+    @discardableResult
+    static func setEnabled(_ value: Bool) async -> Bool {
+        changeID += 1
+        let requestID = changeID
         nextCheck = .distantPast
-        if value { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) }
-        else {
+        if value {
+            guard (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) == true else {
+                guard requestID == changeID else { return false }
+                UserDefaults.standard.set(false, forKey: "DayOS.reminders")
+                return false
+            }
+            guard requestID == changeID else { return false }
+            UserDefaults.standard.set(true, forKey: "DayOS.reminders")
+        } else {
+            UserDefaults.standard.set(false, forKey: "DayOS.reminders")
             UserDefaults.standard.removeObject(forKey: "DayOS.taskReminderStamps")
             let c = UNUserNotificationCenter.current()
-            c.removePendingNotificationRequests(withIdentifiers: await c.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("dayos.task.") })
-            c.removeDeliveredNotifications(withIdentifiers: await c.deliveredNotifications().map { $0.request.identifier }.filter { $0.hasPrefix("dayos.task.") })
+            let pending = await c.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("dayos.task.") }
+            guard requestID == changeID else { return true }
+            c.removePendingNotificationRequests(withIdentifiers: pending)
+            let delivered = await c.deliveredNotifications().map { $0.request.identifier }.filter { $0.hasPrefix("dayos.task.") }
+            guard requestID == changeID else { return true }
+            c.removeDeliveredNotifications(withIdentifiers: delivered)
         }
+        return true
     }
     static func refresh(records: [Record], force: Bool = false) async {
         guard enabled, !checking, force || Date() >= nextCheck else { return }

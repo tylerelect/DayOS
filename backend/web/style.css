@@ -161,10 +161,12 @@ progress {
   grid-template-columns: repeat(14,minmax(0,1fr));
   margin: .7rem 0;
 }
-.heatmap span {
+.heatmap span,.heatmap button {
   aspect-ratio: 1;
   border-radius: 3px;
   background: color-mix(in srgb,currentColor 12%,transparent);
+  padding: 0;
+  min-width: 0;
 }
 .heatmap .heat-1 {
   background: #a7d9b0;

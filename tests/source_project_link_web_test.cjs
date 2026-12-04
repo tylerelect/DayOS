@@ -1,0 +1,13 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const source = fs.readFileSync(path.join(__dirname, '..', 'backend', 'web', 'app.js'), 'utf8');
+assert.match(source, /if \(r\.kind === 'source'\)\s*a\.append\(action\('Link project'/, 'source cards expose project linking');
+const start = source.indexOf('function linkSourceDialog(');
+const end = source.indexOf('function deleteControl(', start);
+assert.ok(start >= 0 && end > start, 'source linking dialog exists');
+const flow = source.slice(start, end);
+assert.match(flow, /\{ \.\.\.record, project: select\.value \}/, 'source link preserves the record revision payload');
+assert.match(flow, /\['project', 'subject'\]/, 'link picker accepts projects and subjects');
+console.log('PASS: web source cards can link to projects');

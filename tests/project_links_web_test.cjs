@@ -1,0 +1,13 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const source = fs.readFileSync(path.join(__dirname, '..', 'backend', 'web', 'app.js'), 'utf8');
+const start = source.indexOf("if (r.kind === 'project') {");
+const end = source.indexOf("if (r.kind === 'event')", start);
+assert.ok(start >= 0 && end > start, 'project card linked-record disclosure exists');
+const flow = source.slice(start, end);
+assert.match(flow, /item\.project === r\.id/, 'linked records use stable project IDs');
+assert.match(flow, /taskDialog\(item\)/, 'linked tasks open the task editor');
+assert.match(flow, /eventDialog\(item\)/, 'linked events open the event editor');
+console.log('PASS: web project cards disclose linked records and editors');

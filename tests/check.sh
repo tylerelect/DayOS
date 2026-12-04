@@ -23,6 +23,10 @@ node "$root/tests/theme_web_test.cjs"
 node "$root/tests/outbox_web_test.cjs"
 node "$root/tests/calendar_move_web_test.cjs"
 node "$root/tests/purge_delay_web_test.cjs"
+node "$root/tests/ticktick_web_publish_test.cjs"
+node "$root/tests/progress_web_test.cjs"
+node "$root/tests/project_links_web_test.cjs"
+node "$root/tests/source_project_link_web_test.cjs"
 node "$root/tests/ocr_web_test.cjs"
 for f in "$root"/deploy/*.sh; do bash -n "$f"; done
 if command -v swift >/dev/null 2>&1 && command -v swiftc >/dev/null 2>&1; then

@@ -32,7 +32,7 @@ final class AppleCalendarExport {
                 let end = date(record.end) ?? (record.kind == "task" && record.start.isEmpty && !record.due.isEmpty ? start.flatMap { Calendar.current.date(byAdding: .day, value: 1, to: $0) } : nil)
                 guard let start, let end, end > start else { continue }
                 let rules = Self.recurrenceRules(record.recurrence)
-                guard record.recurrence?.isEmpty != false || rules != nil else { status = "Unsupported recurrence rule for \(record.title)"; continue }
+                guard record.recurrence?.isEmpty != false || rules != nil else { issue = "Unsupported recurrence rule for \(record.title)"; continue }
                 let url = URL(string: "dayos://event/\(record.id)")!
                 let rangeStart = Calendar.current.date(byAdding: .year, value: -1, to: start) ?? start
                 let rangeEnd = Calendar.current.date(byAdding: .year, value: 5, to: start) ?? end
@@ -50,7 +50,7 @@ final class AppleCalendarExport {
                 let observed = existing.map(fingerprint)
                 if let observed, observed != desired, observed != record.appleCopyBaseline {
                     if desired == record.appleCopyBaseline {
-                        guard let imported = importedCopy(event, into: record) else {
+                        guard let imported = importedCopy(event, into: record, desired: desired) else {
                             issue = "Apple Calendar copy change cannot be represented safely: " + record.title
                             continue
                         }
@@ -133,9 +133,25 @@ final class AppleCalendarExport {
         PlannerDates.calendarInstant(value)
     }
 
-    private func importedCopy(_ event: EKEvent, into record: Record) -> Record? {
-        guard record.kind == "event", !event.isDetached, event.occurrenceDate == nil else { return nil }
-        if let zone = event.timeZone, zone != TimeZone.current { return nil }
+    func importedCopy(_ event: EKEvent, into record: Record, desired: String) -> Record? {
+        guard !event.isDetached else { return nil }
+        if record.kind == "task" {
+            // A task deadline and scheduled session have different meanings; never infer one from the other.
+            // EventKit may populate occurrenceDate on a standalone synthetic event; only recurring occurrences are unsafe here.
+            guard !event.hasRecurrenceRules || event.occurrenceDate == nil else { return nil }
+            guard Self.fingerprint(title: record.title, notes: record.body, start: event.startDate, end: event.endDate, allDay: event.isAllDay, rules: event.recurrenceRules) == desired,
+                  let title = event.title, title.utf8.count <= 1000,
+                  (event.notes ?? "").utf8.count <= 200_000 else { return nil }
+            var imported = record
+            imported.title = title
+            imported.body = event.notes ?? ""
+            imported.appleCopyBaseline = fingerprint(event)
+            return imported
+        }
+        // Standalone synthetic events may expose occurrenceDate; recurring occurrences still require review.
+        guard record.kind == "event", !event.hasRecurrenceRules || event.occurrenceDate == nil else { return nil }
+        // All-day events are civil dates; EventKit may report a provider timezone that must not reject them.
+        if !event.isAllDay, let zone = event.timeZone, zone != TimeZone.current { return nil }
         let recurrence = Self.recurrenceValue(event.recurrenceRules)
         guard recurrence.supported else { return nil }
         let start: String

@@ -40,7 +40,9 @@ struct AcademicsView: View {
                 Text(task.title).strikethrough(task.done)
                 Text([task.due.isEmpty ? nil : "Due " + PlannerDates.display(task.due), task.priorityLabel, task.estimatedMinutes.map { "\($0) min" }, PlannerDates.instant(task.start)?.formatted()].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
             }
-            Spacer(); Button("Edit", systemImage: "pencil") { edit(task) }.labelStyle(.iconOnly).buttonStyle(.borderless)
+            Spacer()
+            if !task.done { Button("Postpone") { store.postponeID = task.id }.buttonStyle(.borderless) }
+            Button("Edit", systemImage: "pencil") { edit(task) }.labelStyle(.iconOnly).buttonStyle(.borderless)
         }
     }
 }

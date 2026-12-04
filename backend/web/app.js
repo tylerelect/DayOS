@@ -10,6 +10,7 @@ let busy = false;
 let timer = null;
 let outbox = [];
 let writing = false;
+let tickPublishEnabled = false;
 
 // Imported text is never treated as HTML.
 const el = (tag, text) => {
@@ -591,13 +592,28 @@ function card(r) {
         if (details)
             a.append(details);
     }
+    if (r.kind === 'project') {
+        const linked = [...records.values()].filter(item => item.project === r.id && !item.deleted && !item.purged).sort((x, y) => x.title.localeCompare(y.title) || x.id.localeCompare(y.id));
+        const details = el('details');
+        details.append(el('summary', `${linked.length} linked records`));
+        for (const item of linked) {
+            if (item.kind === 'task') details.append(action(item.title, () => taskDialog(item)));
+            else if (item.kind === 'event') details.append(action(item.title, () => eventDialog(item)));
+            else details.append(el('p', item.title));
+        }
+        a.append(details);
+    }
     if (r.kind === 'event')
         a.append(action('Edit', () => eventDialog(r)));
     if (r.kind === 'task') {
         a.append(action(r.done ? 'Reopen' : 'Complete', () => mutate({ ...r, done: !r.done })));
         if (!r.done)
             a.append(action('Postpone / schedule', () => taskDialog(r, true)));
+        if (!r.done && tickPublishEnabled && r.source !== 'TickTick')
+            a.append(action('Copy to TickTick', () => tickPublishDialog(r)));
     }
+    if (r.kind === 'source')
+        a.append(action('Link project', () => linkSourceDialog(r)));
     if (['task', 'project', 'subject'].includes(r.kind) || (r.kind === 'source' && r.source === 'Web'))
         a.append(action('Edit', async () => {
             if (r.kind === 'task') {
@@ -616,6 +632,26 @@ function card(r) {
         }));
     a.append(deleteControl(r));
     return a;
+}
+function linkSourceDialog(record) {
+    const dialog = $('task-dialog');
+    dialog.replaceChildren();
+    const select = el('select');
+    const none = el('option', 'None'); none.value = ''; select.append(none);
+    for (const project of [...records.values()].filter(r => !r.deleted && !r.purged && ['project', 'subject'].includes(r.kind)).sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id))) {
+        const option = el('option', project.title); option.value = project.id; select.append(option);
+    }
+    select.value = record.project || '';
+    const status = el('p');
+    const save = action('Save', async () => {
+        save.disabled = true;
+        try {
+            if (await mutate({ ...record, project: select.value })) dialog.close();
+            else status.textContent = 'Link not saved. Check sync or recovery.';
+        } finally { save.disabled = false; }
+    });
+    dialog.append(el('h2', 'Link source to project'), el('p', record.title), el('label', 'Project / subject'), select, save, action('Cancel', () => dialog.close()), status);
+    dialog.showModal();
 }
 function deleteControl(record, close) {
     const controls = el('span');
@@ -1332,7 +1368,8 @@ function refreshPrompts() {
 
 function renderProgress(all, items) {
     const tasks = all.filter(r => r.kind === 'task'), done = tasks.filter(r => r.done), a = el('article');
-    a.append(el('h2', 'Progress'), el('p', `${done.length} of ${tasks.length} tasks complete · ${tasks.length - done.length} open`));
+    const today = dayKey(new Date()), overdue = tasks.filter(r => !r.done && r.due && r.due < today).length;
+    a.append(el('h2', 'Progress'), el('p', `${done.length} of ${tasks.length} tasks complete · ${tasks.length - done.length} open · ${overdue} overdue`));
     const bar = el('progress');
     bar.max = Math.max(1, tasks.length);
     bar.value = done.length;
@@ -1347,7 +1384,13 @@ function renderProgress(all, items) {
     const grid = el('div');
     grid.className = 'heatmap';
     for (let i = 83; i >= 0; i--) {
-        const date = dayKey(addDays(new Date(), -i)), n = counts.get(date) || 0, b = el('span');
+        const date = dayKey(addDays(new Date(), -i)), n = counts.get(date) || 0, b = action('', () => {
+            const dialog = $('task-dialog');
+            dialog.replaceChildren(el('h2', 'Completed ' + date));
+            const matches = done.filter(r => r.completedAt && dayKey(validDate(r.completedAt)) === date);
+            dialog.append(...(matches.length ? matches.map(r => el('p', r.title)) : [el('p', 'No recorded completions.')]), action('Close', () => dialog.close()));
+            dialog.showModal();
+        });
         b.className = 'heat-' + Math.min(n, 4);
         b.title = `${date}: ${n} completed`;
         b.setAttribute('aria-label', b.title);
@@ -1876,6 +1919,7 @@ async function tickDialog() {
         if (!res.ok)
             throw Error('HTTP ' + res.status);
         const data = await res.json();
+        tickPublishEnabled = data.publishEnabled === true;
         status.textContent = data.enabled ? data.message + (data.lastSuccess ? ' · Last success ' + data.lastSuccess : '') : 'Not configured on server. See docs/INTEGRATIONS.md in the source.';
         if (data.running || data.message === 'Refresh queued') {
             await new Promise(r => setTimeout(r, 1500));
@@ -1888,6 +1932,57 @@ async function tickDialog() {
     } }
     dialog.append(action('Import now', () => get(true)), action('Check status', () => get()));
     await get();
+}
+
+async function refreshTickPublishAvailability() {
+    if (!token) return;
+    try {
+        const response = await fetch('/api/ticktick/status', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000) });
+        if (!response.ok) return;
+        const data = await response.json();
+        tickPublishEnabled = data.publishEnabled === true;
+        if (kind === 'task') render();
+    } catch {}
+}
+
+async function tickPublishDialog(record) {
+    const dialog = $('task-dialog');
+    dialog.replaceChildren();
+    const status = el('p', 'Loading eligible TickTick lists…');
+    const select = el('select');
+    select.append(el('option', 'Choose a list'));
+    select.options[0].value = '';
+    const publish = action('Publish new copy', async () => {
+        if (!select.value || publish.disabled) return;
+        publish.disabled = true;
+        status.textContent = 'Publishing…';
+        try {
+            const response = await fetch('/api/ticktick/publish', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'DayOS-History': history }, body: JSON.stringify({ id: record.id, revision: record.revision, project: select.value }), cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(20000) });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw Error(data.error || 'TickTick publish failed (HTTP ' + response.status + ')');
+            status.textContent = data.status === 'published' ? 'This copy was published to TickTick.' : data.status === 'uncertain' ? 'TickTick did not confirm the result. Check the destination list; DayOS will not send this copy again.' : 'TickTick denied the copy. Check token permissions and the destination list.';
+            publish.disabled = data.status !== 'denied';
+        } catch (e) {
+            status.textContent = e.message;
+            // Any failed request may follow a provider-side create; never retry it automatically.
+            publish.disabled = true;
+            status.textContent = 'TickTick did not confirm the result. Check the destination list before trying again; DayOS will not retry automatically.';
+        }
+    });
+    dialog.append(el('h2', 'Copy to TickTick'), el('p', record.title), el('small', 'Your title and details are sent as a new task. Dates and other fields stay in DayOS.'), select, publish, action('Close', () => dialog.close()), status);
+    dialog.showModal();
+    try {
+        const response = await fetch('/api/ticktick/publish/projects', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000) });
+        const projects = await response.json().catch(() => []);
+        if (!response.ok) throw Error('Could not load TickTick lists (HTTP ' + response.status + ')');
+        for (const project of projects) {
+            if (typeof project?.id !== 'string' || typeof project?.name !== 'string') continue;
+            const option = el('option', project.name); option.value = project.id; select.append(option);
+        }
+        status.textContent = projects.length ? 'Choose a destination list.' : 'No eligible TickTick lists are available.';
+    } catch (e) {
+        status.textContent = e.message;
+    }
 }
 // Walk the exported active conversation branch with cycle detection; stable IDs make repeated imports idempotent.
 async function importChats() {
@@ -2076,6 +2171,7 @@ async function connect(value, restoring = false) {
             pauseForRecovery();
         else
             await sync();
+        await refreshTickPublishAvailability();
         clearInterval(timer);
         timer = setInterval(sync, 1000);
     }

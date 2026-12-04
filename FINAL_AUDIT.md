@@ -24,8 +24,10 @@ Status describes the inspected source, not a promise of production acceptance. P
 | Go backend | Partial (85%) | Persistence, validation, authentication, synchronization and request processing have unit, race and process checks. A source vulnerability scan found no known vulnerabilities; production load remains unverified. |
 | Linux frontend | Partial; editing source implemented | Revisioned create/edit/complete/delete/restore, pending writes, conflict choices, recovery archive and retention controls exist. Cargo/GTK compilation and UI testing remain unavailable; advanced platform parity is outstanding. |
 | Documentation | Partial (80%) | Integration and testing instructions updated for this revision. Older release notes are historical and not a substitute for current device acceptance. |
-| Testing | Partial (65%) | Portable Go/Swift/security/process checks, selected Playwright flows, iOS/macOS builds and synthetic Maestro flows ran. This follow-up ran 65 Swift tests, JavaScript regression checks and Go compatibility tests/vet. Full `all_test` stopped at the Go version gate; Playwright fixture navigation was blocked. Real-provider, full-screen matrix and physical-device testing remain outstanding. |
-| Source and testing guide | Partial (90%) | A sanitized complete source archive and separate updated Maestro guide are supplied for this follow-up. |
+| Testing | Partial (75%) | On 2026-12-03, `./all_test` passed on macOS: Apple SDK builds, Go tests and race checks, 66 Swift tests, process checks, and three Playwright smoke flows. Maestro and `govulncheck` were skipped; Linux compilation, real providers and physical devices remain unverified. |
+| Source and testing guide | Partial (90%) | Current source and Maestro guide are in the repository. The existing source archive is stale and is not a delivery artifact. |
+
+Calendar copy follow-up: task title and notes edits can now be imported when the Apple copy's schedule and recurrence match the DayOS baseline. Schedule changes still require review. A synthetic EventKit fixture was added; this follow-up has not yet been built or tested.
 
 The original Apple calendars and lists are not accessed by the Go server. Apple operations require an authorized Apple device. No live server, real account or production data was used for these checks.
 
@@ -58,3 +60,11 @@ Verification for this revision: 66 portable Swift tests passed, Go tests and vet
 ## Mac browser-test follow-up (2026-12-03)
 
 The operator logs confirm both Apple builds, 66 Swift tests, Go unit/race checks, JavaScript regressions, TLS/restart tests, SwiftData persistence and the Playwright synchronization test passed. Planner UI smoke stopped on outdated Apple recurrence text and, in a subsequent local run, an immediate-purge status assertion. This archive includes the corrected recurrence assertion and the five-second purge/Undo test with fixture request counting and server-conflict checks. Python syntax and archive integrity were verified; the full corrected Playwright run, vulnerability scan, Maestro and Linux build remain unverified. No application source changed in this packaging revision.
+
+## Current full test run — 2026-12-03
+
+`./all_test` passed on macOS with the local Playwright environment and Chrome. It included macOS and iOS SDK builds, Go tests and race checks, 66 Swift tests, process and persistence checks, and browser smoke flows. Maestro was skipped because no dedicated synthetic simulator was selected; `govulncheck` was unavailable. Cargo/GTK builds run only on Linux in this script. Real Apple and TickTick integrations, Mac AI processing, physical devices, and full UI parity remain unverified. Earlier entries below describe historical runs and do not override this result.
+
+## Follow-up verification — 2026-12-03
+
+After the Calendar copy, Reminders status, notification, task, and web changes, macOS and iOS SDK builds, Go checks, 66 Swift tests, process checks, and browser synchronization passed. The full script stopped on an outdated heatmap selector; the corrected planner Playwright flow then exposed a mobile overflow, which was fixed. The planner and theme browser flows passed separately after that fix. The entire script was not rerun after the final CSS change. Maestro, live provider acceptance, and Linux GTK compilation remain outstanding.

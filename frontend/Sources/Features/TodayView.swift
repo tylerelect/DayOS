@@ -169,6 +169,8 @@ struct TodayView: View {
                     HStack {
                         Button("Complete", systemImage: "circle") { var v = r; v.done = true; _ = store.edit(v) }.labelStyle(.iconOnly).buttonStyle(.plain)
                         Button { edit(r) } label: { VStack(alignment: .leading) { Text(r.title); if let priority = r.priorityLabel { Text(priority).font(.caption).foregroundStyle(.secondary) }; if !r.due.isEmpty { Text("Due " + PlannerDates.display(r.due)).font(.caption).foregroundStyle(.secondary) } } }.buttonStyle(.plain)
+                        Spacer(minLength: 0)
+                        Button("Postpone") { store.postponeID = r.id }.buttonStyle(.borderless)
                     }
                 }
                 Button("New task", systemImage: "plus") { edit(Record(kind: "task", title: "")) }
@@ -246,15 +248,20 @@ struct DailyPlanDetail: View {
             let records = category.records(in: plan)
             if records.isEmpty { ContentUnavailableView("Nothing here today", systemImage: category.symbol) }
             ForEach(records) { record in
-                Button { edit(record) } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(record.title).foregroundStyle(.primary)
-                        if let priority = record.priorityLabel { Text(priority).font(.caption).foregroundStyle(.secondary) }
-                        if PlannerDates.isAllDay(record) { Text("All day").font(.caption).foregroundStyle(.secondary) }
-                        else if let date = PlannerDates.instant(record.start) { Text(date.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary) }
-                        else if !record.due.isEmpty { Text("Due \(PlannerDates.display(record.due))").font(.caption).foregroundStyle(.secondary) }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }.buttonStyle(.plain)
+                HStack {
+                    Button { edit(record) } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(record.title).foregroundStyle(.primary)
+                            if let priority = record.priorityLabel { Text(priority).font(.caption).foregroundStyle(.secondary) }
+                            if PlannerDates.isAllDay(record) { Text("All day").font(.caption).foregroundStyle(.secondary) }
+                            else if let date = PlannerDates.instant(record.start) { Text(date.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary) }
+                            else if !record.due.isEmpty { Text("Due \(PlannerDates.display(record.due))").font(.caption).foregroundStyle(.secondary) }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }.buttonStyle(.plain)
+                    if record.kind == "task", !record.done {
+                        Button("Postpone") { store.postponeID = record.id }.buttonStyle(.borderless)
+                    }
+                }
             }
         }.navigationTitle(category.title)
     }

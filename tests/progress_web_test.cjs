@@ -1,0 +1,12 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const source = fs.readFileSync(require('node:path').join(__dirname, '..', 'backend', 'web', 'app.js'), 'utf8');
+const start = source.indexOf('function renderProgress(');
+const end = source.indexOf('// One palette drives', start);
+assert.ok(start >= 0 && end > start, 'web progress renderer exists');
+const flow = source.slice(start, end);
+assert.match(flow, /overdue = tasks\.filter/, 'progress reports overdue tasks');
+assert.match(flow, /el\('h2', 'Completed ' \+ date\)/, 'heatmap cells open completion details');
+assert.match(flow, /matches = done\.filter/, 'completion details use recorded completion dates');
+console.log('PASS: web progress reports overdue tasks and completion details');

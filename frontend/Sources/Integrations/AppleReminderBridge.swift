@@ -194,7 +194,8 @@ import DayCore
         var issues = originals ? syncOriginals(reminders.filter { ReminderLink(url: $0.url) == nil }, store: store) : []
         guard copyLists.count == 1, let list = copyLists.first else {
             covered = []
-            status = issues.first ?? (originals ? "Original reminders checked. Create one writable DayOS list for approved copies." : "Create one writable DayOS list for approved copies.")
+            let missingSummary = missingOriginals.isEmpty ? "" : " · \(missingOriginals.count) missing — review before removing"
+            status = (issues.first ?? (originals ? "Original reminders checked. Create one writable DayOS list for approved copies." : "Create one writable DayOS list for approved copies.")) + missingSummary
             return
         }
         let blocked = Set(store.unresolved.flatMap { [$0.local.id, $0.server.id] })
@@ -327,7 +328,8 @@ import DayCore
             } catch { verified.remove(id); issues.append("Could not sync \(record.title): \(error.localizedDescription)") }
         }
         covered = verified
-        status = issues.isEmpty ? "\(verified.count) linked · \(imported) changes imported" + (currentMode == .writer && !canWrite ? " · waiting for DayOS sync" : "") : "\(issues.count) issue(s) · " + issues[0]
+        let missingSummary = missingOriginals.isEmpty ? "" : " · \(missingOriginals.count) missing — review before removing"
+        status = issues.isEmpty ? "\(verified.count) linked · \(imported) changes imported" + missingSummary + (currentMode == .writer && !canWrite ? " · waiting for DayOS sync" : "") : "\(issues.count) issue(s) · " + issues[0] + missingSummary
     }
 }
 

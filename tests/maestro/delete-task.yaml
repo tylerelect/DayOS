@@ -11,14 +11,15 @@ appId: local.dayos.ios
       - inputText: "Synthetic deletion check"
       - tapOn: "Save"
 - assertVisible: "Synthetic deletion check"
-- tapOn: "Delete"
+- tapOn:
+    id: "delete-record-Synthetic deletion check"
 - assertVisible: "Delete from DayOS?"
 - tapOn:
     point: "50%,70%"
 - assertNotVisible: "Delete from DayOS?"
 - assertVisible: "Synthetic deletion check"
-- tapOn: "Delete"
 - tapOn:
-    text: "Delete"
-    index: 0
+    id: "delete-record-Synthetic deletion check"
+- tapOn:
+    id: "confirm-delete-record-Synthetic deletion check"
 - assertNotVisible: "Synthetic deletion check"

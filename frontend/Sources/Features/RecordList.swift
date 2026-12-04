@@ -46,6 +46,9 @@ struct RecordList: View {
                         }
                     }
                     AdaptiveActions {
+                        if kind == "task", !r.done {
+                            Button("Postpone") { store.postponeID = r.id }.buttonStyle(.borderless)
+                        }
                         if ["task", "project", "source"].contains(kind) { Button(kind == "source" && r.source != "Manual" ? "Link project" : "Edit") { edit(r) }.buttonStyle(.borderless) }
                         if kind == "source" { Button("Analyze locally") { Task { await store.generate(deep: false, focused: r) } }.disabled(store.generating).buttonStyle(.borderless) }
                         if kind == "overview" {
@@ -55,7 +58,9 @@ struct RecordList: View {
                         if kind == "task", store.tickPublishEnabled, !r.done, r.source != "TickTick" {
                             Button("Copy to TickTick") { tickCopy = r }.buttonStyle(.borderless)
                         }
-                        Button("Delete", role: .destructive) { deletion = r }.buttonStyle(.borderless)
+                        Button("Delete", role: .destructive) { deletion = r }
+                            .buttonStyle(.borderless)
+                            .accessibilityIdentifier("delete-record-\(r.title)")
                     }
                 }
                 .padding(.vertical, 5)
@@ -70,7 +75,7 @@ struct RecordList: View {
                         }
                         _ = store.edit(selected.confirmedDeletion)
                         deletion = nil
-                    }
+                    }.accessibilityIdentifier("confirm-delete-record-\(selected.title)")
                 }
             }
         }

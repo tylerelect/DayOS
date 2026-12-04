@@ -33,9 +33,30 @@ struct DayOSApp: App {
                   AppleCalendarExport.recurrenceRules("FREQ=YEARLY") == nil else {
                 throw AppError(message: "Calendar recurrence fingerprint compatibility or unsupported-rule rejection failed")
             }
+            let taskCopy = EKEvent(eventStore: apple)
+            taskCopy.title = "Edited in Calendar"
+            taskCopy.notes = "Updated notes"
+            taskCopy.startDate = now
+            taskCopy.endDate = now.addingTimeInterval(3600)
+            let copyTask = Record(kind: "task", title: "Original", body: "Notes", due: "2030-01-02", start: now.ISO8601Format(), end: taskCopy.endDate.ISO8601Format())
+            let desired = AppleCalendarExport.fingerprint(title: copyTask.title, notes: copyTask.body, start: now, end: taskCopy.endDate, allDay: false, rules: nil)
+            let bridge = AppleCalendarExport()
+            guard let importedCopy = bridge.importedCopy(taskCopy, into: copyTask, desired: desired),
+                  importedCopy.title == taskCopy.title, importedCopy.body == taskCopy.notes,
+                  importedCopy.due == copyTask.due, importedCopy.start == copyTask.start, importedCopy.end == copyTask.end else {
+                throw AppError(message: "Calendar task copy did not preserve its deadline and schedule")
+            }
+            taskCopy.startDate = now.addingTimeInterval(900)
+            guard bridge.importedCopy(taskCopy, into: copyTask, desired: desired) == nil else {
+                throw AppError(message: "Changed Calendar task schedule must be reviewed")
+            }
             let suffix = UUID().uuidString
             let dates = Calendar.current
             let tomorrow = dates.startOfDay(for: Date()).addingTimeInterval(36 * 3600)
+            guard !apple.calendars(for: .event).contains(where: { $0.title == "DayOS" }),
+                  !apple.calendars(for: .reminder).contains(where: { $0.title == "DayOS" }) else {
+                throw AppError(message: "Fixture requires a fresh simulator without DayOS calendars or lists")
+            }
             let eventList = EKCalendar(for: .event, eventStore: apple)
             eventList.title = "Synthetic calendar " + suffix
             eventList.source = eventSource
@@ -73,6 +94,11 @@ struct DayOSApp: App {
             reminder.dueDateComponents = dates.dateComponents([.year,.month,.day,.hour,.minute], from: tomorrow)
             reminder.addRecurrenceRule(EKRecurrenceRule(recurrenceWith: .daily, interval: 1, end: EKRecurrenceEnd(occurrenceCount: 3)))
             try apple.save(reminder, commit: true)
+            let missingReminder = EKReminder(eventStore: apple)
+            missingReminder.calendar = reminderList
+            missingReminder.title = "Synthetic missing reminder " + suffix
+            missingReminder.dueDateComponents = dates.dateComponents([.year,.month,.day], from: tomorrow)
+            try apple.save(missingReminder, commit: true)
 
             let app = try AppStore()
             guard app.endpoint.isEmpty else { throw AppError(message: "Fixture must be unpaired") }
@@ -127,13 +153,16 @@ struct DayOSApp: App {
             appleCalendarCopy.addAlarm(EKAlarm(absoluteDate: importedStart.addingTimeInterval(-3600)))
             try apple.save(appleCalendarCopy, span: .thisEvent)
             await app.appleCalendar.refresh(store: app)
-            guard let importedCopy = app.state.records[calendarCopyID],
+            guard let importedCopy = app.records.first(where: { $0.id == calendarCopyID }),
                   importedCopy.title == appleCalendarCopy.title,
                   importedCopy.body == appleCalendarCopy.notes,
                   importedCopy.allDay == true,
                   importedCopy.start == PlannerDates.dayKey(importedStart),
                   importedCopy.end == PlannerDates.dayKey(importedEnd) else {
-                throw AppError(message: "Apple Calendar copy edits were not imported without losing the all-day range")
+                let actual = app.records.first(where: { $0.id == calendarCopyID }).map {
+                    "title=\($0.title.debugDescription), body=\($0.body.debugDescription), allDay=\(String(describing: $0.allDay)), start=\($0.start.debugDescription), end=\($0.end.debugDescription)"
+                } ?? "record missing"
+                throw AppError(message: "Apple Calendar copy edits were not imported without losing the all-day range; status=\(app.appleCalendar.status.debugDescription); expected title=\(appleCalendarCopy.title.debugDescription), start=\(PlannerDates.dayKey(importedStart)), end=\(PlannerDates.dayKey(importedEnd)); actual=\(actual)")
             }
             copyPredicate = apple.predicateForEvents(withStart: importedStart.addingTimeInterval(-86400),
                 end: importedEnd.addingTimeInterval(86400), calendars: [copyList])
@@ -148,7 +177,7 @@ struct DayOSApp: App {
             retainedCopy.notes = "Concurrent Apple edit " + suffix
             try apple.save(retainedCopy, span: .thisEvent)
             await app.appleCalendar.refresh(store: app)
-            guard app.state.records[calendarCopyID]?.title == localConflict.title,
+            guard app.records.first(where: { $0.id == calendarCopyID })?.title == localConflict.title,
                   app.appleCalendar.status.contains("Calendar copy changed in Apple") else {
                 throw AppError(message: "Concurrent Calendar copy edits were overwritten instead of retained for review")
             }
@@ -160,7 +189,7 @@ struct DayOSApp: App {
             currentCopy.recurrenceRules = [EKRecurrenceRule(recurrenceWith: .daily, interval: 1, end: EKRecurrenceEnd(occurrenceCount: 3))]
             try apple.save(currentCopy, span: .futureEvents)
             await app.appleCalendar.refresh(store: app)
-            guard app.state.records[calendarCopyID]?.recurrence == nil,
+            guard app.records.first(where: { $0.id == calendarCopyID })?.recurrence == nil,
                   app.appleCalendar.status.contains("cannot be represented safely") else {
                 throw AppError(message: "Unsupported Apple recurrence was imported or overwritten")
             }
@@ -171,6 +200,16 @@ struct DayOSApp: App {
             guard var task = app.records.first(where: { $0.title == reminder.title }), task.appleRecurringReminder == true else {
                 throw AppError(message: "Recurring reminder did not import")
             }
+            guard let missing = app.records.first(where: { $0.title == missingReminder.title }) else {
+                throw AppError(message: "Missing-reminder fixture did not import")
+            }
+            try apple.remove(missingReminder, commit: true)
+            await app.appleReminders.refresh(store: app, force: true)
+            guard app.appleReminders.missingOriginals.contains(where: { $0.id == missing.id }),
+                  app.appleReminders.status.contains("missing") else {
+                throw AppError(message: "Missing Apple reminder was not surfaced for review")
+            }
+            try await app.appleReminders.confirmMissing(missing, store: app)
             let due = task.due
             task.done = true
             try app.persistEdit(task)
@@ -218,9 +257,9 @@ struct DayOSApp: App {
             let copyID = copy.id
             try app.persistEdit(copy)
             await app.appleReminders.refresh(store: app, force: true)
-            let copyPredicate = apple.predicateForReminders(in: [reminderCopyList])
+            let reminderCopyPredicate = apple.predicateForReminders(in: [reminderCopyList])
             let copyIdentifier = await withCheckedContinuation { continuation in
-                _ = apple.fetchReminders(matching: copyPredicate) { @Sendable reminders in
+                _ = apple.fetchReminders(matching: reminderCopyPredicate) { @Sendable reminders in
                     continuation.resume(returning: reminders?.first(where: { ReminderLink(url: $0.url)?.id == copyID })?.calendarItemIdentifier)
                 }
             }
@@ -233,7 +272,7 @@ struct DayOSApp: App {
             try app.persistEdit(copy)
             await app.appleReminders.refresh(store: app, force: true)
             let retainedAppleTitle = await withCheckedContinuation { continuation in
-                _ = apple.fetchReminders(matching: copyPredicate) { @Sendable reminders in
+                _ = apple.fetchReminders(matching: reminderCopyPredicate) { @Sendable reminders in
                     continuation.resume(returning: reminders?.first(where: { ReminderLink(url: $0.url)?.id == copyID })?.title)
                 }
             }

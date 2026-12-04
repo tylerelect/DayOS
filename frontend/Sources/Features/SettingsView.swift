@@ -16,6 +16,9 @@ struct SettingsView: View {
     @State private var working = false
     @State private var captureDraft: CaptureDraft?
     @State private var status = ""
+    @State private var notificationStatus = ""
+    @State private var revertingNotificationToggle = false
+    @State private var notificationChangeID = UUID()
     @State private var reminders = TaskReminders.enabled
     @AppStorage("DayOS.mode") private var mode = "School"
     var body: some View {
@@ -164,7 +167,29 @@ struct SettingsView: View {
             case .notifications:
                 Section {
                     Toggle("Task follow-up notifications", isOn: $reminders)
-                        .onChange(of: reminders) { _, value in Task { await TaskReminders.setEnabled(value); await store.refreshTaskNotifications(force: true) } }
+                        .onChange(of: reminders) { _, value in
+                            if revertingNotificationToggle {
+                                revertingNotificationToggle = false
+                                return
+                            }
+                            let changeID = UUID()
+                            notificationChangeID = changeID
+                            Task {
+                                let allowed = await TaskReminders.setEnabled(value)
+                                guard notificationChangeID == changeID else { return }
+                                if value && !allowed {
+                                    revertingNotificationToggle = true
+                                    reminders = false
+                                    notificationStatus = "Notifications are blocked. Allow DayOS notifications in system settings before enabling this option."
+                                } else {
+                                    notificationStatus = value ? "Notifications enabled." : "Notifications disabled; existing DayOS alerts were removed."
+                                    await store.refreshTaskNotifications(force: true)
+                                }
+                            }
+                        }
+                    if !notificationStatus.isEmpty {
+                        Text(notificationStatus).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             case .intelligence:
                 Section {
