@@ -45,12 +45,16 @@ public struct ProjectStudySlot: Sendable, Equatable, Identifiable {
 public enum ProjectStudyScheduler {
     public static let source = "DayOS project study"
     public static func slots(project: Record, records: [Record], now: Date = Date(), calendar: Calendar = .current, startHour: Int = 9, endHour: Int = 21, horizon: Int = 14) -> [ProjectStudySlot] {
-        guard let plan = project.projectPlan, plan.enabled, (0...23).contains(startHour), (1...24).contains(endHour), startHour < endHour else { return [] }
+        guard !project.done, !project.deleted, project.purged != true, let plan = project.projectPlan, plan.enabled, (0...23).contains(startHour), (1...24).contains(endHour), startHour < endHour else { return [] }
         let m = plan.metrics(deadline: project.due, today: now, calendar: calendar)
         let cap = plan.dailyCapacity.flatMap { $0 > 0 ? $0 : nil } ?? m.dailyMinutes ?? 60
         let live = records.filter { !$0.deleted && $0.purged != true && ["task", "event"].contains($0.kind) && !$0.done }
-        let reserved = live.filter { $0.project == project.id && $0.source == source }.compactMap { r -> (Date, Date)? in
-            guard let a = PlannerDates.instant(r.start), let b = PlannerDates.instant(r.end), b > max(a, now), project.due.isEmpty || PlannerDates.dayKey(a, calendar: calendar) <= project.due else { return nil }; return (max(a,now), b)
+        let dailyReservations = live.filter { $0.project == project.id && $0.source == source }.compactMap { r -> (Date, Date)? in
+            guard let a = PlannerDates.instant(r.start), let b = PlannerDates.instant(r.end), b > a else { return nil }; return (a, b)
+        }
+        let reserved = dailyReservations.compactMap { a, b -> (Date, Date)? in
+            guard b > max(a, now), project.due.isEmpty || PlannerDates.dayKey(a, calendar: calendar) <= project.due else { return nil }
+            return (max(a, now), b)
         }
         var left = max(0, Int(ceil(m.remainingMinutes)) - reserved.reduce(0) { $0 + Int($1.1.timeIntervalSince($1.0)/60) })
         var slots: [ProjectStudySlot] = []
@@ -61,11 +65,10 @@ public enum ProjectStudyScheduler {
             guard plan.effectiveMask & (1 << ((calendar.component(.weekday, from: day)+5)%7)) != 0 else { continue }
             guard let opening = calendar.date(bySettingHour: startHour, minute: 0, second: 0, of: day), let closing = endHour == 24 ? interval.end : calendar.date(bySettingHour: endHour, minute: 0, second: 0, of: day) else { continue }
             var cursor = max(opening, Date(timeIntervalSince1970: ceil(now.timeIntervalSince1970/60)*60))
-            var budget = min(left, max(0, cap - reserved.reduce(0) { $0 + max(0, Int(min($1.1,interval.end).timeIntervalSince(max($1.0,interval.start))/60)) }))
+            var budget = min(left, max(0, cap - dailyReservations.reduce(0) { $0 + max(0, Int(min($1.1,interval.end).timeIntervalSince(max($1.0,interval.start))/60)) }))
             let busy = live.compactMap { r -> (Date,Date)? in
-                guard let a = PlannerDates.calendarInstant(r.start, calendar: calendar) else { return nil }
-                let b = PlannerDates.calendarInstant(r.end, calendar: calendar) ?? a.addingTimeInterval(Double(max(1,r.estimatedMinutes ?? 60))*60)
-                guard a < closing && b > opening else { return nil }; return (a,b)
+                guard let interval = PlannerDates.scheduledInterval(r, calendar: calendar), interval.start < closing, interval.end > opening else { return nil }
+                return (interval.start, interval.end)
             }.sorted { $0.0 < $1.0 }
             for block in busy + [(closing,closing)] {
                 guard cursor < closing && budget > 0 else { break }
@@ -77,9 +80,9 @@ public enum ProjectStudyScheduler {
         }
         return slots
     }
-    public static func task(project: Record, slot: ProjectStudySlot) -> Record {
-        var r = Record(kind: "task", title: String((project.title + " — Study").prefix(240)), project: project.id, due: PlannerDates.dayKey(slot.start), start: slot.start.ISO8601Format(), end: slot.end.ISO8601Format(), source: source)
-        r.profile = project.profile; r.estimatedMinutes = slot.minutes; return r
+    public static func task(project: Record, slot: ProjectStudySlot, calendar: Calendar = .current) -> Record {
+        var r = Record(kind: "task", title: String((project.title + " — Study").prefix(240)), project: project.id, due: PlannerDates.dayKey(slot.start, calendar: calendar), start: slot.start.ISO8601Format(), end: slot.end.ISO8601Format(), source: source)
+        r.profile = project.profile; r.estimatedMinutes = slot.minutes; r.studyTimeZone = calendar.timeZone.identifier; return r
     }
 }
 
@@ -97,17 +100,76 @@ extension ProjectPlan {
             if let dot = text.firstIndex(of: "."), let n = Int(text[..<dot]), n > 0 { return "section:\(n)" }
             return text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         }
+        var existingPlan = ProjectPlan(); existingPlan.items = existing
+        var incomingPlan = ProjectPlan(); incomingPlan.items = incoming
+        guard existingPlan.valid, incomingPlan.valid else { return nil }
+        // Reject duplicate imported identities rather than invent which occurrence is intended.
+        let unique = Set(incoming.map { "\($0.section.utf8.count):\($0.section)\($0.title.utf8.count):\($0.title)|\($0.count)|\($0.isCourse)" })
+        guard unique.count == incoming.count else { return nil }
         var output = existing, added = 0, updated = 0, retained = 0, conflicts = 0
-        for item in incoming {
-            let indices = output.indices.filter { key(output[$0]) == key(item) }
-            if indices.isEmpty { output.append(item); added += 1; continue }
-            let count = indices.reduce(0) { $0 + output[$1].count }, minutes = indices.reduce(0) { $0 + output[$1].minutes }
-            guard count == item.count, minutes == item.minutes else { conflicts += 1; continue }
-            // A single aggregate can safely take a higher completion count; exact rows
-            // must be preserved because the screenshot does not identify completed lessons.
-            if indices.count == 1, let i = indices.first, output[i].count > 1, item.completed > output[i].completed {
-                output[i].setCompleted(item.completed); updated += 1
-            } else { retained += 1 }
+        func sameIdentity(_ a: ProjectWorkItem, _ b: ProjectWorkItem) -> Bool {
+            a.section == b.section && a.title == b.title && a.count == b.count && a.isCourse == b.isCourse
+        }
+        func mergeProgress(_ old: ProjectWorkItem, _ incoming: ProjectWorkItem) -> ProjectWorkItem? {
+            guard sameIdentity(old, incoming), old.minutes == incoming.minutes else { return nil }
+            // A reviewed import can add evidence, but not erase a user's allowance or classification.
+            if let allowance = incoming.studyAllowance, allowance != (old.studyAllowance ?? -1) { return nil }
+            if incoming.completed < old.completed { return old }
+            var next = old
+            if incoming.completed == old.completed {
+                if let exact = incoming.completedMinutes {
+                    if let known = old.completedMinutes, known != exact { return nil }
+                    next.completedMinutes = exact
+                }
+                return next
+            }
+            if let known = old.completedMinutes, incoming.completed < incoming.count {
+                guard let exact = incoming.completedMinutes, exact >= known else { return nil }
+            }
+            next.completed = incoming.completed
+            next.completedMinutes = incoming.completedMinutes ?? (incoming.completed == incoming.count && old.completedMinutes != nil ? incoming.minutes : nil)
+            return next
+        }
+        let incomingGroups = Dictionary(grouping: incoming.filter(\.isCourse), by: key)
+        for groupKey in incoming.map(key).filter({ incomingGroups[$0] != nil }).reduce(into: [String](), { if !$0.contains($1) { $0.append($1) } }) {
+            guard let rows = incomingGroups[groupKey] else { continue }
+            let indices = output.indices.filter { output[$0].isCourse && key(output[$0]) == groupKey }
+            if indices.isEmpty { output.append(contentsOf: rows); added += rows.count; continue }
+            let old = indices.map { output[$0] }
+            if old == rows { retained += rows.count; continue }
+            let count = old.reduce(0) { $0 + $1.count }, minutes = old.reduce(0) { $0 + $1.minutes }
+            guard count == rows.reduce(0, { $0 + $1.count }), minutes == rows.reduce(0, { $0 + $1.minutes }) else { conflicts += 1; continue }
+            if old.count == 1, let i = indices.first, old[0].count > 1, rows.count > 1 {
+                if (old[0].studyAllowance == nil || old[0].studyAllowance == -1),
+                   old[0].completed == rows.reduce(0, { $0 + $1.completed }),
+                   abs(old[0].creditedMinutes - rows.reduce(0, { $0 + $1.creditedMinutes })) < 0.0001 {
+                    let replacement = rows.map { row -> ProjectWorkItem in
+                        var next = row
+                        if next.workKind == nil { next.workKind = old[0].workKind }
+                        return next
+                    }
+                    output.replaceSubrange(i...i, with: replacement); updated += 1
+                } else { conflicts += 1 }
+            } else if old.count == rows.count {
+                var replacements: [(Int, ProjectWorkItem)] = []
+                for i in indices {
+                    let matches = rows.filter { sameIdentity(output[i], $0) }
+                    guard matches.count == 1, old.filter({ sameIdentity(output[i], $0) }).count == 1,
+                          let next = mergeProgress(output[i], matches[0]) else { continue }
+                    replacements.append((i, next))
+                }
+                guard replacements.count == indices.count else { conflicts += 1; continue }
+                for (i, next) in replacements {
+                    if next == output[i] { retained += 1 } else { output[i] = next; updated += 1 }
+                }
+            } else { conflicts += 1 }
+        }
+        for row in incoming where !row.isCourse {
+            let matches = output.indices.filter { !output[$0].isCourse && output[$0].section == row.section && output[$0].title == row.title }
+            if matches.isEmpty { output.append(row); added += 1 }
+            else if matches.count == 1, let i = matches.first, let next = mergeProgress(output[i], row) {
+                if next == output[i] { retained += 1 } else { output[i] = next; updated += 1 }
+            } else { conflicts += 1 }
         }
         var plan = ProjectPlan(); plan.items = output
         guard plan.valid else { return nil }

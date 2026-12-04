@@ -176,7 +176,7 @@ func (s *service) purgeBefore(id string, expected int64, history, before string,
 			}
 			stamp := old.Created
 			if !old.Deleted {
-				if !completed || old.Kind != "task" || !old.Done || old.Recurrence != "" || old.AppleIdentity != "" || old.AppleLink != "" || old.AppleBaseline != "" || old.AppleCopyBaseline != "" || old.AppleApproved || old.AppleIssue != "" {
+				if !completed || old.Kind != "task" || !old.Done || old.Source == "DayOS milestone" || old.Recurrence != "" || old.AppleIdentity != "" || old.AppleLink != "" || old.AppleBaseline != "" || old.AppleCopyBaseline != "" || old.AppleApproved || old.AppleIssue != "" {
 					return errPurgeBlocked
 				}
 				stamp = old.CompletedAt

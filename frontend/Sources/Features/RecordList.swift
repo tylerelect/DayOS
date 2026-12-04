@@ -32,7 +32,7 @@ struct RecordList: View {
             ForEach(items) { r in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .top) {
-                        if kind == "task" { Button(r.done ? "Reopen" : "Complete", systemImage: r.done ? "checkmark.circle.fill" : "circle") { var changed = r; changed.done.toggle(); _ = store.edit(changed) }.labelStyle(.iconOnly).buttonStyle(.plain) }
+                        if kind == "task" { Button(r.done ? "Reopen" : "Complete", systemImage: r.done ? "checkmark.circle.fill" : "circle") { _ = store.toggleReminderCompletion(r) }.labelStyle(.iconOnly).buttonStyle(.plain) }
                         if kind == "project" {
                             NavigationLink(value: NativeNavigation.Route.project(r.id)) {
                                 VStack(alignment: .leading, spacing: 6) {
@@ -46,6 +46,7 @@ struct RecordList: View {
                     }
                     if !r.body.isEmpty && kind != "overview" { Text(r.body).font(.subheadline).textSelection(.enabled) }
                     if !r.due.isEmpty { Text("Due \(PlannerDates.display(r.due))").font(.caption) }
+                    if let issue = r.appleAlarmIssue, !issue.isEmpty { Text(issue).font(.caption).foregroundStyle(.orange) }
                     if kind == "task", let priority = r.priorityLabel { Text(priority).font(.caption).foregroundStyle(.secondary) }
                     if !r.start.isEmpty { Text(PlannerDates.display(r.start, dateOnly: PlannerDates.isAllDay(r))).font(.caption) }
                     let sourceLabel = [r.source, r.model].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -53,8 +54,9 @@ struct RecordList: View {
                     if let project = projectsByID[r.project] { Label(project.title, systemImage: "folder").font(.caption).foregroundStyle(.secondary) }
                     AdaptiveActions {
                         if kind == "task", !r.done {
-                            Button("Postpone") { store.postponeID = r.id }.buttonStyle(.borderless)
+                            Button("Postpone") { store.reminderSnoozeID = r.id }.buttonStyle(.borderless)
                                 .accessibilityIdentifier("postpone-record-\(r.title)")
+                            Button("Reschedule work") { store.postponeID = r.id }.buttonStyle(.borderless)
                         }
                         if ["task", "project", "source"].contains(kind) { Button(kind == "source" && r.source != "Manual" ? "Link project" : "Edit") { edit(r) }.buttonStyle(.borderless) }
                         if kind == "source" { Button("Analyze locally") { Task { await store.generate(deep: false, focused: r) } }.disabled(store.generating).buttonStyle(.borderless) }
@@ -76,12 +78,11 @@ struct RecordList: View {
                     set: { if !$0 && deletion?.id == r.id { deletion = nil } }
                 ), titleVisibility: .visible, presenting: deletion) { selected in
                     Button("Delete", role: .destructive) {
-                        guard store.records.contains(selected) else {
+                        guard store.canEditCurrent(selected) else {
                             store.notice = "The record changed. Review it again before deleting."
                             return
                         }
-                        _ = store.edit(selected.confirmedDeletion)
-                        deletion = nil
+                        if store.edit(selected.confirmedDeletion) { deletion = nil }
                     }.accessibilityIdentifier("confirm-delete-record-\(selected.title)")
                 }
             }

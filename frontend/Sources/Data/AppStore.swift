@@ -261,7 +261,8 @@ final class AppStore {
         didSet { UserDefaults.standard.set(originalCalendarWrites, forKey: "DayOS.originalCalendarWrites") }
     }
 
-    func reconcileApple(_ remote: Record, writer: Bool, batch: AppleImportBatch? = nil, apply: (Record) throws -> Record?, remove: (Record) throws -> Void) throws {
+    func reconcileApple(_ remote: Record, writer: Bool, batch: AppleImportBatch? = nil, reconcileAlert: ((inout Record) throws -> Void)? = nil, apply: (Record) throws -> Record?, remove: (Record) throws -> Void) throws {
+        if let batch, batch.workspaceVersion != workspaceVersion || batch.stateVersion != stateVersion { return }
         let workingState = batch?.state ?? state
         let hasConflict = batch?.unresolvedIDs.contains(remote.id) ?? unresolved.contains(where: { $0.local.id == remote.id || $0.server.id == remote.id })
         guard workingState.recoveryRequired != true, !syncing, !hasConflict else { return }
@@ -280,7 +281,7 @@ final class AppStore {
             return
         }
         // A copy decision is not permission to overwrite the separately linked original.
-        guard !local.hasCalendarCopyReview else { return }
+        guard !local.hasCalendarCopyReview, local.purged != true, !blockedRecordIDs.contains(local.id) else { return }
         let current = try digest(local)
         let canWrite = writer && (endpoint.isEmpty || connected)
         let before = local
@@ -348,12 +349,17 @@ final class AppStore {
         }
         local.source = acknowledged.source
         local.appleIdentity = acknowledged.appleIdentity
+        if reconcileAlert != nil, let oldContainer = before.appleContainer, oldContainer != acknowledged.appleContainer {
+            // A moved original must establish a new list-specific alarm baseline.
+            local.appleAlarmBaseline = ""; local.appleAlarmReview = ""
+        }
         local.appleContainer = acknowledged.appleContainer
         local.appleRecurringEvent = acknowledged.appleRecurringEvent
         local.appleFutureEvents = nil
         local.appleObserved = nil
         local.appleIssue = nil
         local.appleResolution = nil
+        if !local.deleted, canWrite, let reconcileAlert { try reconcileAlert(&local) }
         if local != before {
             if let batch { batch.stage(history.map { [$0, local] } ?? [local]) }
             else if let history { try persistEdits([history, local]) }
@@ -394,16 +400,37 @@ final class AppStore {
         if !messages.isEmpty { sourceStatus = messages.joined(separator: " · ") }
         await refreshTickStatus()
     }
+    @ObservationIgnored private var reminderRefreshBusy = false
+    @ObservationIgnored private var reminderRefreshQueued = false
+    @ObservationIgnored private var reminderRefreshForce = false
     func refreshTaskNotifications(force: Bool = false) async {
+        if reminderRefreshBusy { reminderRefreshQueued = true; reminderRefreshForce = reminderRefreshForce || force; return }
+        reminderRefreshBusy = true
+        defer {
+            reminderRefreshBusy = false
+            if reminderRefreshQueued {
+                let nextForce = reminderRefreshForce
+                reminderRefreshQueued = false; reminderRefreshForce = false
+                Task { await self.refreshTaskNotifications(force: nextForce) }
+            }
+        }
+        let workspace = workspaceVersion
+        let previousCoverage = appleReminders.covered
         await appleReminders.refresh(store: self, force: force)
-        guard TaskReminders.enabled else { return }
-        await TaskReminders.refresh(records: reminderRecords.filter { !appleReminders.covered.contains($0.id) }, force: force)
+        guard workspace == workspaceVersion, TaskReminders.enabled else { return }
+        // A verified alarm from an earlier scan is not proof that an unacknowledged
+        // paired mutation (or an offline writer) is represented in Apple.
+        let pending = pendingRecordIDs
+        let localFallback = reminderRecords.filter { record in
+            (!endpoint.isEmpty && (!connected || pending.contains(record.id))) || !appleReminders.covers(record)
+        }
+        await TaskReminders.refresh(records: localFallback, force: force || previousCoverage != appleReminders.covered)
     }
     func refreshAppleCalendar() async { await appleCalendar.refresh(store: self) }
     var records: [Record] { projection.visible }
     var reminderRecords: [Record] {
         guard state.recoveryRequired != true else { return [] }
-        return records.filter { $0.kind == "task" && !blockedRecordIDs.contains($0.id) && $0.appleIssue == nil }
+        return records.filter { $0.kind == "task" && !blockedRecordIDs.contains($0.id) && !pendingPurges.contains($0.id) && $0.appleIssue == nil }
     }
     var unresolved: [Conflict] { projection.unresolved }
     var activeOverview: Record? {
@@ -506,6 +533,11 @@ final class AppStore {
         guard !records.contains(where: { state.records[$0.id]?.purged == true || $0.purged == true }) else {
             throw AppError(message: "This item was permanently removed.")
         }
+        // A conversion is pinned to its authoritative revision. Do not coalesce or
+        // queue successors until its receipt arrives (including bridge refreshes).
+        guard !records.contains(where: { updated in state.pending.contains { $0.record.id == updated.id && $0.record.conversionIntent != nil } }) else {
+            throw AppError(message: "Wait for the pending type conversion to sync before editing this item.")
+        }
         var next = state
         var pendingIndices = Dictionary(next.pending.enumerated().map { ($0.element.record.id, $0.offset) }, uniquingKeysWith: { _, new in new })
         for record in records {
@@ -513,25 +545,46 @@ final class AppStore {
             next.edit(record, coalescingAt: pendingIndices[record.id])
             if next.pending.count > previousCount { pendingIndices[record.id] = next.pending.count - 1 }
         }
+        let previousRecords = Dictionary(uniqueKeysWithValues: state.allRecords.map { ($0.id, $0) })
+        let changedReminder = records.contains { updated in
+            guard updated.kind == "task" || previousRecords[updated.id]?.kind == "task" else { return false }
+            if previousRecords[updated.id]?.kind != updated.kind { return true }
+            guard let previous = previousRecords[updated.id] else { return true }
+            return previous.done != updated.done || previous.deleted != updated.deleted || TaskReminders.stamp(previous) != TaskReminders.stamp(updated) || previous.appleApproved != updated.appleApproved || previous.appleTarget != updated.appleTarget
+        }
         try commit(next)
         requestSync()
+        if changedReminder { Task { await refreshTaskNotifications(force: true) } }
     }
     @discardableResult func edit(_ record: Record) -> Bool {
         do { try persistEdit(record); return true }
         catch { notice = "Could not save: \(error.localizedDescription)"; return false }
     }
+    func canEditCurrent(_ record: Record) -> Bool {
+        state.recoveryRequired != true && record.conversionIntent == nil && !record.deleted && record.purged != true && record.appleIssue == nil && !blockedRecordIDs.contains(record.id) && !pendingPurges.contains(record.id) && records.contains(record)
+    }
+    func canActOnReminder(_ record: Record) -> Bool {
+        record.kind == "task" && !record.done && canEditCurrent(record)
+    }
+    @discardableResult func toggleReminderCompletion(_ record: Record) -> Bool {
+        guard record.kind == "task", canEditCurrent(record) else { notice = "Task changed or needs review."; return false }
+        if !record.done { return applyReminderAction(record, delete: false) }
+        var updated = record; updated.done = false
+        return edit(updated)
+    }
+    @discardableResult func applyReminderAction(_ record: Record, delete: Bool) -> Bool {
+        guard canActOnReminder(record) else { notice = "Task changed or needs review."; return false }
+        var updated = delete ? record.confirmedDeletion : record
+        if !delete { updated.done = true; updated.reminderSnoozedUntil = "" }
+        guard edit(updated) else { return false }
+        Task { await refreshTaskNotifications(force: true) }
+        return true
+    }
     @discardableResult func snoozeReminder(_ record: Record, until: Date?) -> Bool {
-        guard record.kind == "task", !record.done, !record.deleted,
-              records.contains(record), record.appleIssue == nil,
-              !blockedRecordIDs.contains(record.id), state.recoveryRequired != true else { return false }
+        guard canActOnReminder(record), until.map({ $0 > Date() }) ?? true else { return false }
         var updated = record
         updated.reminderSnoozedUntil = until.map { $0.ISO8601Format() } ?? ""
         guard edit(updated) else { return false }
-        if record.appleLink != nil {
-            notice = "Saved in DayOS. The managed Apple alarm is syncing when supported; DayOS keeps a local alert if it needs review."
-        } else if record.appleBaseline != nil {
-            notice = "Snoozed in DayOS. The original Apple reminder is unchanged and may alert at its original time."
-        }
         Task { await refreshTaskNotifications(force: true) }
         return true
     }
@@ -602,7 +655,13 @@ final class AppStore {
     // Pull first, persist attempted IDs, flush a bounded batch, then pull remote changes again.
     func sync(writeLimit: Int = 100, preparingCalendarImport: Bool = false) async {
         guard !syncing, (!calendarImport.isBusy || preparingCalendarImport), state.recoveryRequired != true, !endpoint.isEmpty, !token.isEmpty else { return }
-        syncing = true; defer { syncing = false }
+        let priorReminders = reminderRecords.map { ($0.id, TaskReminders.stamp($0)) }
+        let priorMap = Dictionary(uniqueKeysWithValues: priorReminders)
+        syncing = true; defer {
+            syncing = false
+            let currentMap = Dictionary(uniqueKeysWithValues: reminderRecords.map { ($0.id, TaskReminders.stamp($0)) })
+            if priorMap != currentMap { Task { await self.refreshTaskNotifications(force: true) } }
+        }
         do {
             let api = try client()
             if state.needsHistoryOnboarding {
@@ -790,6 +849,7 @@ final class AppStore {
             next.reconcile(with: snapshot)
             try commit(next)
             workspaceVersion = UUID()
+            TaskReminders.rotateWorkspaceProof()
             connected = true
             status = "Workspace loaded · review recovered versions"
         } catch SyncTransportError.historyChanged {

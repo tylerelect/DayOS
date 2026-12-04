@@ -18,6 +18,7 @@ struct RecordEditor: View {
     }
     @Environment(\.dismiss) private var dismiss
     @State private var pendingDeletion: Record?
+    @State private var showConversion = false
     @State private var hasDue = false
     @State private var date = Date()
     @State private var scheduled = false
@@ -37,6 +38,7 @@ struct RecordEditor: View {
     @State private var courseWorking = false
     @State private var courseStatus = ""
     @State private var showCourseImport = false
+    @State private var confirmCourseReplacement = false
     private func convertCourseText() {
         guard let result = ProjectPlan.sectionSummaries(courseText) else { courseStatus = "No valid section summaries, or conflicting rows. Review the recognized text."; return }
         var converted = plan; converted.items = result.items
@@ -51,17 +53,30 @@ struct RecordEditor: View {
     private var parsedPlan: ProjectPlan? {
         guard let items = ProjectPlan.parse(planText) else { return nil }
         guard let history = ProjectPlan.parseHistory(studyHistoryText) else { return nil }
-        var result = plan; result.items = items; result.history = history
+        var result = plan; result.items = items; result.history = history; result.rowSchema = 1
         return result.valid ? result : nil
     }
-    private var overlaps: [Record] { scheduled ? PlannerDates.overlaps(store.records, excluding: draft.id, start: start, end: end) : [] }
+    private var overlaps: [Record] { (scheduled || draft.kind == "event") ? PlannerDates.overlaps(store.records, excluding: draft.id, start: allDay ? Calendar.current.startOfDay(for: start) : start, end: allDay ? Calendar.current.startOfDay(for: end) : end) : [] }
     private var validEventRange: Bool {
         if draft.kind != "event" { return true }
         return allDay ? Calendar.current.startOfDay(for: end) > Calendar.current.startOfDay(for: start) : end > start
     }
+    private var appleDestination: String { draft.appleTarget ?? (draft.kind == "event" ? "calendar" : "reminders") }
+    private func canDefaultAppleCopy() -> Bool {
+        guard onSave == nil, original.revision == 0, original.source == "Manual", original.title.isEmpty,
+              (original.parent ?? "").isEmpty, (original.recurrence ?? "").isEmpty,
+              original.appleLink == nil, original.appleBaseline == nil, original.appleIdentity == nil,
+              original.appleApproved == nil, !store.records.contains(where: { $0.id == original.id }),
+              ["task", "event"].contains(original.kind) else { return false }
+        let entity: EKEntityType = appleDestination == "calendar" ? .event : .reminder
+        let enabled = entity == .event ? store.calendarWritesEnabled : store.appleReminders.mode == .writer
+        return enabled && EKEventStore.authorizationStatus(for: entity) == .fullAccess &&
+            EKEventStore().calendars(for: entity).filter { $0.title == "DayOS" && $0.allowsContentModifications }.count == 1
+    }
     private func projectLabel(_ p: Record) -> String {
         let duplicates = store.records.filter { ["project", "subject"].contains($0.kind) && $0.title == p.title }
-        guard duplicates.count > 1 else { return p.title }
+        let category = p.kind == "subject" ? "Subject" : "Project"
+        guard duplicates.count > 1 else { return p.title + " · " + category }
         let origin = p.source.isEmpty ? p.kind.capitalized : p.source
         return p.title + " · " + origin + (duplicates.filter { $0.source == p.source }.count > 1 ? " · " + String(p.id.suffix(6)) : "")
     }
@@ -72,8 +87,9 @@ struct RecordEditor: View {
                 if !["task", "event", "project"].contains(draft.kind) {
                     TextField("Details", text: $draft.body, axis: .vertical).lineLimit(2...6).disabled(draft.kind == "source" && draft.source != "Manual" && onSave == nil)
                 }
+                if draft.kind == "event", let association = store.records.first(where: { $0.id == draft.project }) { Text("Linked: " + projectLabel(association)).font(.caption) }
                 if ["task", "source"].contains(draft.kind) {
-                    Picker("Project", selection: $draft.project) {
+                    Picker("Project / subject", selection: $draft.project) {
                         Text("None").tag("")
                         ForEach(store.records.filter { ["project", "subject"].contains($0.kind) }.sorted { $0.title < $1.title }) { p in Text(projectLabel(p)).tag(p.id) }
                     }
@@ -82,9 +98,18 @@ struct RecordEditor: View {
                     Text("Unassigned").tag("")
                     ForEach(["School", "Work", "Personal"], id: \.self) { Text($0).tag($0) }
                 }
-                if draft.kind == "task" || draft.kind == "event" {
-                    Toggle((draft.appleTarget ?? (draft.kind == "event" ? "calendar" : "reminders")) == "calendar" ? "Sync with Apple Calendar" : "Sync with Apple Reminders", isOn: Binding(get: { draft.appleApproved == true }, set: { draft.appleApproved = $0 }))
+                if onSave == nil && ["task", "event"].contains(original.kind) && store.records.contains(original) {
+                    Button(original.kind == "task" ? "Convert to Calendar event…" : "Convert to reminder…") { showConversion = true }
+                    Text("Conversion uses the saved item; other unsaved changes in this editor are not included.").font(.caption).foregroundStyle(.secondary)
                 }
+                if ["task", "event"].contains(draft.kind) {
+                    if draft.appleBaseline != nil && draft.appleLink == nil {
+                        Text("Original Apple item · selected fields sync on the authorized writer.").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Toggle(appleDestination == "calendar" ? "Publish copy to Apple Calendar" : "Publish copy to Apple Reminders", isOn: Binding(get: { draft.appleApproved == true }, set: { draft.appleApproved = $0 }))
+                    }
+                }
+                if let issue = draft.appleAlarmIssue, !issue.isEmpty { Text(issue).font(.caption).foregroundStyle(.orange) }
                 if draft.kind == "event" {
                     if draft.appleBaseline != nil && !store.originalCalendarWrites {
                         Text("Turn on original Calendar sync in Settings to send changes to Apple Calendar.")
@@ -115,6 +140,7 @@ struct RecordEditor: View {
                     Toggle("Target date", isOn: $hasDue)
                     if hasDue { DatePicker("Finish by", selection: $date, displayedComponents: .date) }
                     Toggle("Track workload", isOn: $plan.enabled)
+                    if store.records.contains(where: { $0.id == original.id }) { Toggle("Project completed", isOn: $draft.done) }
                     if plan.enabled {
                         DisclosureGroup("Workload settings and import") {
                             Stepper("Extra study: \(plan.extraMinutes) min", value: $plan.extraMinutes, in: 0...1440)
@@ -125,7 +151,7 @@ struct RecordEditor: View {
                             }
                             Stepper("Daily capacity: \(plan.dailyCapacity ?? 0) min", value: Binding(get: { plan.dailyCapacity ?? 0 }, set: { plan.dailyCapacity = $0 }), in: 0...1440, step: 5)
                             Text("Zero capacity disables the finish forecast. Targets are recommendations, not calendar bookings.").font(.caption).foregroundStyle(.secondary)
-                            Text("Workload import (tab-separated): Section, Title, Count, Completed, Minutes, optional Completed minutes. Paste or edit rows; Save replaces this project's workload.").font(.caption)
+                            Text("Workload import (tab-separated): Section, Title, Count, Completed, Minutes, optional Completed minutes, Work kind (course/independent), Study allowance (-1 inherited, 0 none). File imports merge; review manual changes before Save.").font(.caption)
                             Button("Import workload file") { workloadImporting = true }
                             if !courseStatus.isEmpty { Text(courseStatus).font(.caption).foregroundStyle(.secondary) }
                             TextEditor(text: $planText).font(.system(.caption, design: .monospaced)).frame(minHeight: 150).accessibilityLabel("Project workload TSV")
@@ -138,7 +164,7 @@ struct RecordEditor: View {
                             DisclosureGroup("Import course screenshot / text", isExpanded: $showCourseImport) {
                                 Button("Recognize screenshot on device") { courseImporting = true }.disabled(courseWorking)
                                 TextEditor(text: $courseText).frame(minHeight: 100).accessibilityLabel("Recognized course text")
-                                Button("Replace workload draft from text") { convertCourseText() }.disabled(courseWorking || courseText.isEmpty)
+                                Button("Replace workload draft from text…") { if planText.isEmpty { convertCourseText() } else { confirmCourseReplacement = true } }.disabled(courseWorking || courseText.isEmpty)
                                 Button("Merge sections into workload draft") { mergeCourseText() }.disabled(courseWorking || courseText.isEmpty)
                                 Text("Recognizes section summaries only. Merge preserves exact lessons and existing progress; Replace starts a new draft. Review before Save.").font(.caption).foregroundStyle(.secondary)
                                 if courseWorking { ProgressView() }
@@ -154,8 +180,10 @@ struct RecordEditor: View {
                 if ["task", "event", "project"].contains(draft.kind) {
                     DisclosureGroup("More") {
                         TextField("Notes", text: $draft.body, axis: .vertical).lineLimit(2...6)
-                        if draft.kind == "task" || draft.kind == "event" {
-                            Picker("Apple destination", selection: Binding(get: { draft.appleTarget ?? (draft.kind == "event" ? "calendar" : "reminders") }, set: { draft.appleTarget = $0 })) {
+                        if ["task", "event"].contains(draft.kind) && (draft.appleBaseline == nil || draft.appleLink != nil) {
+                            Picker("Apple destination", selection: Binding(get: { appleDestination }, set: { target in
+                                if target != appleDestination { draft.appleTarget = target; draft.appleApproved = false }
+                            })) {
                                 Text("Apple Calendar").tag("calendar")
                                 Text("Apple Reminders").tag("reminders")
                             }.disabled(draft.appleLink != nil)
@@ -190,7 +218,7 @@ struct RecordEditor: View {
                             set: { if !$0 { pendingDeletion = nil } }
                         ), titleVisibility: .visible, presenting: pendingDeletion) { selected in
                             Button("Delete", role: .destructive) {
-                                guard workspaceVersion == store.workspaceVersion, store.state.recoveryRequired != true, store.records.contains(selected) else {
+                                guard workspaceVersion == store.workspaceVersion, store.state.recoveryRequired != true, store.canEditCurrent(selected) else {
                                     store.notice = "The item changed. Review it again before deleting."
                                     return
                                 }
@@ -205,6 +233,12 @@ struct RecordEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Save") {
+                    if onSave == nil, workspaceVersion == store.workspaceVersion {
+                        let current = store.allWorkspaceRecords.first { $0.id == original.id }
+                        if store.blockedRecordIDs.contains(original.id) || store.pendingPurges.contains(original.id) || current?.purged == true || (current != nil && current != original) || (original.revision > 0 && current == nil) {
+                            store.notice = "Item changed or needs review. Your draft remains open."; return
+                        }
+                    }
                     draft.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
                     if draft.kind == "task" || draft.kind == "project" { draft.due = hasDue ? date.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day().dateSeparator(.dash)) : "" }
                     if draft.kind == "project" {
@@ -235,6 +269,11 @@ struct RecordEditor: View {
                     }
                 }.disabled(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.title.utf8.count > 1000 || draft.body.utf8.count > 200000 || (draft.kind == "task" && scheduled && end <= start) || !validEventRange || (draft.kind == "project" && parsedPlan == nil)) }
             }
+            .sheet(isPresented: $showConversion) { RecordConversionView(store: store, original: original) { dismiss() } }
+            .confirmationDialog("Replace all workload rows?", isPresented: $confirmCourseReplacement, titleVisibility: .visible) {
+                Button("Replace workload draft", role: .destructive) { convertCourseText() }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("Existing course progress, independent rows and overrides in this draft would be replaced. Use Merge to retain them.") }
             .fileImporter(isPresented: $courseImporting, allowedContentTypes: [.image]) { result in
                 Task {
                     courseWorking = true; defer { courseWorking = false }
@@ -258,23 +297,15 @@ struct RecordEditor: View {
                           ProjectPlan.parse(contents) != nil else {
                         throw AppError(message: "Choose a valid UTF-8 workload file under 600 KB.")
                     }
-                    planText = contents
-                    courseStatus = "Workload loaded. Review before saving."
+                    guard let current = ProjectPlan.parse(planText), let incoming = ProjectPlan.parse(contents),
+                          let merged = ProjectPlan.mergeCourseSections(existing: current, incoming: incoming) else { throw AppError(message: "Could not merge workload. Review the current draft.") }
+                    var converted = plan; converted.items = merged.items; planText = converted.tsv
+                    courseStatus = "Added \(merged.added), updated \(merged.updated), retained \(merged.retained), conflicts \(merged.conflicts). Review before saving."
                 } catch { courseStatus = error.localizedDescription }
             }
             .onAppear {
                 guard !initialized else { return }; initialized = true
-                if onSave == nil, original.revision == 0, original.source == "Manual", original.title.isEmpty,
-                   (original.parent ?? "").isEmpty,
-                   !store.records.contains(where: { $0.id == original.id }), original.appleApproved == nil,
-                   ["task", "event"].contains(original.kind) {
-                    let entity: EKEntityType = original.kind == "event" ? .event : .reminder
-                    let enabled = original.kind == "event" ? store.calendarWritesEnabled : store.appleReminders.mode == .writer
-                    if enabled, EKEventStore.authorizationStatus(for: entity) == .fullAccess {
-                        let destinations = EKEventStore().calendars(for: entity).filter { $0.title == "DayOS" && $0.allowsContentModifications }
-                        if destinations.count == 1 { draft.appleApproved = true }
-                    }
-                }
+                if canDefaultAppleCopy() { draft.appleApproved = true }
                 if draft.kind == "project" {
                     hadPlan = draft.projectPlan != nil
                     plan = draft.projectPlan ?? ProjectPlan()

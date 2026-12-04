@@ -13,6 +13,15 @@ import DayCore
     private(set) var mode = Mode(rawValue: UserDefaults.standard.string(forKey: "DayOS.appleReminderMode") ?? "") ?? .off
     private(set) var status = "Not enabled"
     private(set) var covered: Set<String> = []
+    private var coveredProjection: [String: ReminderProjection] = [:]
+    /// Coverage only for a matching verified future managed alarm. Original alerts use local fallback.
+    func covers(_ record: Record) -> Bool {
+        guard mode != .off, authorizationStatus == .fullAccess, covered.contains(record.id),
+              record.appleIssue == nil, let projection = coveredProjection[record.id], projection == ReminderProjection(record),
+              let minute = projection.snoozeMinute ?? projection.minute,
+              Date(timeIntervalSince1970: Double(minute) * 60) > Date() else { return false }
+        return true
+    }
     private(set) var missingOriginals: [Record] = []
     private let eventStore = EKEventStore()
     private var busy = false
@@ -124,9 +133,78 @@ import DayCore
         return String(fragment.dropFirst("copy=".count))
     }
 
+    private func observedOriginalAlarm(_ item: EKReminder) -> String {
+        guard item.recurrenceRules?.isEmpty != false, item.calendar.allowsContentModifications else { return OriginalReminderAlarm.unsupported }
+        let alarms = item.alarms ?? []
+        guard alarms.count <= 1 else { return OriginalReminderAlarm.unsupported }
+        guard let alarm = alarms.first else { return OriginalReminderAlarm.none }
+        guard alarm.structuredLocation == nil, alarm.relativeOffset == 0, let date = alarm.absoluteDate else { return OriginalReminderAlarm.unsupported }
+        return OriginalReminderAlarm.value(date)
+    }
+    private func reconcileOriginalAlarm(_ item: EKReminder, record: inout Record, store: AppStore, workspace: UUID, version: UInt64) throws {
+        guard workspace == store.workspaceVersion, version == store.stateVersion,
+              mode == .writer, store.originalReminderSyncEnabled, authorizationStatus == .fullAccess,
+              store.endpoint.isEmpty || store.connected, !store.syncing, store.state.recoveryRequired != true,
+              originalID(item) == record.id, containerID(item.calendar) == record.appleContainer else { return }
+        let observed = observedOriginalAlarm(item)
+        if record.done {
+            record.appleAlarmBaseline = OriginalReminderAlarm.inactive
+            record.appleAlarmIssue = ""; record.appleAlarmReview = ""; return
+        }
+        let local = OriginalReminderAlarm.localValue(record)
+        // Reopening a completed item must not resurrect an old, elapsed native alarm.
+        // Keep the inactive baseline until a future saved alarm or an explicit edit is reviewed.
+        if record.appleAlarmBaseline == OriginalReminderAlarm.inactive, local == OriginalReminderAlarm.none,
+           let oldAlarm = OriginalReminderAlarm.date(observed), oldAlarm <= Date() {
+            record.appleAlarmIssue = ""; record.appleAlarmReview = ""; return
+        }
+        let review = OriginalReminderAlarm.Review(baseline: record.appleAlarmBaseline, local: local, observed: observed, container: containerID(item.calendar))
+        let previous = OriginalReminderAlarm.Review(record.appleAlarmReview)
+        var decision = OriginalReminderAlarm.decide(baseline: record.appleAlarmBaseline, local: local, observed: observed)
+        if observed != OriginalReminderAlarm.unsupported, local != observed, let previous {
+            // A stale explicit selection must not fall through to a provider write.
+            if previous.matches(review) {
+                if previous.choice == "apple" { decision = .adopt }
+                else if previous.choice == "dayos" { decision = .write }
+                else { decision = .review }
+            } else { decision = .review }
+        }
+        switch decision {
+        case .unsupported:
+            // Keep a known baseline if the native alarm became unrepresentable; never rewrite it.
+            if record.appleAlarmBaseline == nil { record.appleAlarmBaseline = OriginalReminderAlarm.unsupported }
+            record.appleAlarmIssue = "Original Apple alarm is recurring, read-only, relative, location-based or multiple. Retained in Apple; DayOS alerts are separate."
+            record.appleAlarmReview = ""
+        case .review:
+            record.appleAlarmIssue = "Original Apple alarm and DayOS reminder time differ. Review the saved times in Conflicts; neither alarm was overwritten."
+            record.appleAlarmReview = review.encoded
+        case .adopt:
+            record.reminderSnoozedUntil = OriginalReminderAlarm.date(observed)?.ISO8601Format() ?? ""
+            record.appleAlarmBaseline = observed; record.appleAlarmIssue = ""; record.appleAlarmReview = ""
+        case .write:
+            guard observedOriginalAlarm(item) == observed, item.calendar.allowsContentModifications else { return }
+            let oldAlarms = item.alarms
+            item.alarms = OriginalReminderAlarm.date(local).map { [EKAlarm(absoluteDate: $0)] }
+            do { try eventStore.save(item, commit: true) }
+            catch {
+                item.alarms = oldAlarms
+                record.appleAlarmIssue = "Could not save the original Apple alarm. DayOS retains its reminder time; retry on the authorized writer."
+                return
+            }
+            // A provider may normalize the alarm. Never acknowledge a different saved value.
+            guard observedOriginalAlarm(item) == local else {
+                record.appleAlarmIssue = "Apple returned a different saved alarm. Refresh and review before another write."
+                let returned = observedOriginalAlarm(item)
+                record.appleAlarmReview = returned == OriginalReminderAlarm.unsupported ? "" : OriginalReminderAlarm.Review(baseline: record.appleAlarmBaseline, local: local, observed: returned, container: containerID(item.calendar)).encoded
+                return
+            }
+            record.appleAlarmBaseline = local; record.appleAlarmIssue = ""; record.appleAlarmReview = ""
+        }
+    }
     private func syncOriginals(_ reminders: [EKReminder], store: AppStore, batch: AppleImportBatch) -> [String] {
         var issues: [String] = []
         let groups = Dictionary(grouping: reminders) { originalID($0) }
+        let workspace = store.workspaceVersion, version = store.stateVersion
         for (id, items) in groups {
             if Task.isCancelled { break }
             guard items.count == 1, let item = items.first else {
@@ -144,7 +222,14 @@ import DayCore
                 }
                 remote.appleContainer = containerID(item.calendar)
                 remote.fitImportedTextToWireLimits()
-                try store.reconcileApple(remote, writer: true, batch: batch) { local in
+                let alarm = observedOriginalAlarm(item)
+                remote.appleAlarmBaseline = remote.done ? OriginalReminderAlarm.inactive : alarm
+                if !remote.done { remote.reminderSnoozedUntil = OriginalReminderAlarm.date(alarm)?.ISO8601Format() ?? "" }
+                if alarm == OriginalReminderAlarm.unsupported { remote.appleAlarmIssue = "Original Apple alarm cannot be safely represented; retained in Apple." }
+                try store.reconcileApple(remote, writer: true, batch: batch, reconcileAlert: { local in
+                    try self.reconcileOriginalAlarm(item, record: &local, store: store, workspace: workspace, version: version)
+                    if let issue = local.appleAlarmIssue, !issue.isEmpty { issues.append("\(local.title): \(issue)") }
+                }) { local in
                     guard item.calendar.allowsContentModifications else { throw AppError(message: "Read-only reminder list.") }
                     if recurring, local.done != remote.done {
                         guard local.done, !remote.done, !local.due.isEmpty,
@@ -214,6 +299,7 @@ import DayCore
     // Reconcile only linked reminders. Pending DayOS writes and competing schedule edits are not overwritten.
     func refresh(store: AppStore, force: Bool = false) async {
         guard mode != .off, !busy, force || Date() >= nextCheck else { return }
+        covered = []; coveredProjection = [:]
         guard store.state.recoveryRequired != true else { status = "Paused for workspace recovery"; return }
         busy = true; defer { busy = false; nextCheck = Date().addingTimeInterval(5) }
         missingOriginals = []
@@ -224,14 +310,15 @@ import DayCore
             status = unavailableStatus + " DayOS notifications are used when enabled."
             return
         }
+        eventStore.reset()
         // Explicit named list only; never write to a default or unrelated list.
         let allLists = eventStore.calendars(for: .reminder)
         let copyLists = allLists.filter { $0.title == "DayOS" && $0.allowsContentModifications }
         let selected = originals ? allLists : copyLists
         guard !selected.isEmpty else { covered = []; status = "No available reminder lists."; return }
-        let workspace = store.workspaceVersion
+        let workspace = store.workspaceVersion, version = store.stateVersion
         let fetched = await identifiers(in: selected)
-        guard !Task.isCancelled, mode == currentMode, workspace == store.workspaceVersion,
+        guard !Task.isCancelled, mode == currentMode, workspace == store.workspaceVersion, version == store.stateVersion, authorizationStatus == .fullAccess,
               !store.syncing, !originals || store.originalReminderSyncEnabled else { return }
         guard let ids = fetched else { covered = []; status = "Could not read Apple reminder lists."; return }
         guard store.state.recoveryRequired != true else { return }
@@ -323,6 +410,10 @@ import DayCore
                     guard let apple = projection(item, link: link) else {
                         issues.append("Apple alarm changed in an unsupported way: \(record.title). Keep one absolute DayOS alarm or review it manually."); continue
                     }
+                    // The task-only snooze field cannot encode an event's independent alarm.
+                    guard record.kind == "task" || apple.snoozeMinute == nil else {
+                        issues.append("Apple alarm differs from this event's scheduled reminder: \(record.title). Review in Apple Reminders."); continue
+                    }
                     if apple == local { verified.insert(id) }
                     guard canWrite, !pending else { continue }
                     guard case .merged(let merged) = link.merge(dayOS: local, apple: apple) else {
@@ -389,7 +480,18 @@ import DayCore
                 }
             } catch { verified.remove(id); issues.append("Could not sync \(record.title): \(error.localizedDescription)") }
         }
-        covered = verified
+        // Only verified, still-matching projections with an actual saved absolute alarm can suppress local alerts.
+        coveredProjection = [:]
+        for id in verified {
+            guard let record = store.records.first(where: { $0.id == id }), !record.done,
+                  let item = existing[id]?.first ?? (record.appleLink.flatMap { eventStore.calendarItem(withIdentifier: $0) as? EKReminder }),
+                  let link = ReminderLink(url: item.url), let current = projection(item, link: link), current == ReminderProjection(record),
+                  let alarms = item.alarms, alarms.count == 1, let absolute = alarms.first?.absoluteDate,
+                  let expected = current.snoozeMinute ?? current.minute,
+                  Int64(floor(absolute.timeIntervalSince1970 / 60)) == expected else { continue }
+            coveredProjection[id] = current
+        }
+        covered = Set(coveredProjection.keys)
         let missingSummary = missingOriginals.isEmpty ? "" : " · \(missingOriginals.count) missing — review before removing"
         status = issues.isEmpty ? "\(verified.count) linked · \(imported) changes imported" + missingSummary + (currentMode == .writer && !canWrite ? " · waiting for DayOS sync" : "") : "\(issues.count) issue(s) · " + issues[0] + missingSummary
     }

@@ -7,8 +7,13 @@ public struct ProjectWorkItem: Codable, Equatable, Sendable {
     public var completed: Int
     public var minutes: Int
     public var completedMinutes: Int?
-    public init(section: String, title: String, count: Int, completed: Int, minutes: Int, completedMinutes: Int? = nil) {
-        self.section = section; self.title = title; self.count = count; self.completed = completed; self.minutes = minutes; self.completedMinutes = completedMinutes
+    /// Missing means legacy course. Explicit course/independent supports legacy merge.
+    public var workKind: String?
+    /// Minutes per row (not per lesson); -1 explicitly inherits.
+    public var studyAllowance: Int?
+    public var isCourse: Bool { workKind != "independent" }
+    public init(section: String, title: String, count: Int, completed: Int, minutes: Int, completedMinutes: Int? = nil, workKind: String? = nil, studyAllowance: Int? = nil) {
+        self.section = section; self.title = title; self.count = count; self.completed = completed; self.minutes = minutes; self.completedMinutes = completedMinutes; self.workKind = workKind; self.studyAllowance = studyAllowance
     }
     public var creditedMinutes: Double {
         if completed == 0 { return 0 }; if completed == count { return Double(minutes) }
@@ -44,14 +49,15 @@ public struct ProjectPlan: Codable, Equatable, Sendable {
     }
     public var history: [ProjectStudyEntry]?
     public var items: [ProjectWorkItem] = []
+    public var rowSchema: Int?
     public init() {}
     public var valid: Bool {
-        Self.validHistory(history ?? []) && (0...1440).contains(extraMinutes) && (50...300).contains(speedPercent) && (1...7).contains(studyDays) && (weekdayMask.map { (1...127).contains($0) && $0.nonzeroBitCount == studyDays } ?? true) && (dailyCapacity.map { (0...1440).contains($0) } ?? true) && items.count <= 500 && items.allSatisfy { r in
-            !r.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && r.title.utf8.count <= 500 && r.section.utf8.count <= 500 && !(r.title+r.section).contains(where: { $0 == "\t" || $0.isNewline }) && (1...10000).contains(r.count) && (0...r.count).contains(r.completed) && (0...525600).contains(r.minutes) && (r.completedMinutes.map { (0...r.minutes).contains($0) && (r.completed != 0 || $0 == 0) && (r.completed != r.count || $0 == r.minutes) } ?? true)
+        (rowSchema == nil || rowSchema == 1) && Self.validHistory(history ?? []) && (0...1440).contains(extraMinutes) && (50...300).contains(speedPercent) && (1...7).contains(studyDays) && (weekdayMask.map { (1...127).contains($0) && $0.nonzeroBitCount == studyDays } ?? true) && (dailyCapacity.map { (0...1440).contains($0) } ?? true) && items.count <= 500 && items.allSatisfy { r in
+            (r.workKind == nil || r.workKind == "course" || r.workKind == "independent") && (r.studyAllowance.map { (-1...1440).contains($0) } ?? true) && !r.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && r.title.utf8.count <= 500 && r.section.utf8.count <= 500 && !(r.title+r.section).contains(where: { $0 == "\t" || $0.isNewline }) && (1...10000).contains(r.count) && (0...r.count).contains(r.completed) && (0...525600).contains(r.minutes) && (r.completedMinutes.map { (0...r.minutes).contains($0) && (r.completed != 0 || $0 == 0) && (r.completed != r.count || $0 == r.minutes) } ?? true)
         } && items.reduce(0) { $0 + $1.count } <= 100000 && items.reduce(0) { $0 + $1.minutes } <= 525600
     }
     public var tsv: String {
-        items.map { [$0.section, $0.title, String($0.count), String($0.completed), String($0.minutes), $0.completedMinutes.map(String.init) ?? ""].joined(separator: "\t") }.joined(separator: "\n")
+        items.map { [$0.section, $0.title, String($0.count), String($0.completed), String($0.minutes), $0.completedMinutes.map(String.init) ?? "", $0.workKind ?? "", $0.studyAllowance.map(String.init) ?? ""].joined(separator: "\t") }.joined(separator: "\n")
     }
     /// Import is a replacement draft, not an automatic merge. Blank lines ignored.
     public static func parse(_ text: String) -> [ProjectWorkItem]? {
@@ -59,11 +65,14 @@ public struct ProjectPlan: Codable, Equatable, Sendable {
         var result: [ProjectWorkItem] = []
         for line in text.split(whereSeparator: \.isNewline) {
             let c = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-            if c == ["Section", "Title", "Count", "Completed", "Minutes", "Completed minutes"] { continue }
-            guard (5...6).contains(c.count), let count = Int(c[2]), let done = Int(c[3]), let minutes = Int(c[4]) else { return nil }
-            let known = c.count == 6 && !c[5].isEmpty ? Int(c[5]) : nil
-            if c.count == 6 && !c[5].isEmpty && known == nil { return nil }
-            result.append(.init(section: c[0], title: c[1], count: count, completed: done, minutes: minutes, completedMinutes: known))
+            if c == ["Section", "Title", "Count", "Completed", "Minutes", "Completed minutes"] || c == ["Section", "Title", "Count", "Completed", "Minutes", "Completed minutes", "Work kind", "Study allowance"] { continue }
+            guard (5...8).contains(c.count), let count = Int(c[2]), let done = Int(c[3]), let minutes = Int(c[4]) else { return nil }
+            let known = c.count >= 6 && !c[5].isEmpty ? Int(c[5]) : nil
+            if c.count >= 6 && !c[5].isEmpty && known == nil { return nil }
+            let kind = c.count >= 7 && !c[6].isEmpty ? c[6] : nil
+            let allowance = c.count >= 8 && !c[7].isEmpty ? Int(c[7]) : nil
+            if c.count >= 8 && !c[7].isEmpty && allowance == nil { return nil }
+            result.append(.init(section: c[0], title: c[1], count: count, completed: done, minutes: minutes, completedMinutes: known, workKind: kind, studyAllowance: allowance))
         }
         var plan = ProjectPlan(); plan.items = result
         return plan.valid ? result : nil
@@ -92,13 +101,34 @@ public struct ProjectPlan: Codable, Equatable, Sendable {
         "\(enabled ? "Enabled" : "Disabled"), \(extraMinutes) min per \(extraPerLesson ? "item" : "section"), \(speedPercent)% speed, \(weekdayNames), \(dailyCapacity ?? 0) min daily capacity\n" + tsv + "\nStudy history:\n" + historyTSV
     }
     public func metrics(deadline: String, today: Date = Date(), calendar: Calendar = .current) -> ProjectMetrics {
-        let count = items.reduce(0) { $0 + $1.count }, done = items.reduce(0) { $0 + $1.completed }
-        let runtime = items.reduce(0) { $0 + $1.minutes }, credited = items.reduce(0.0) { $0 + $1.creditedMinutes }
-        let groups = Dictionary(grouping: items) { $0.section.isEmpty ? $0.title : $0.section }
-        let extraTotal = Double(extraMinutes) * Double(extraPerLesson ? count : groups.count)
-        let extraLeft = Double(extraMinutes) * Double(extraPerLesson ? count-done : groups.values.filter { $0.contains { $0.completed < $0.count } }.count)
+        let course = items.filter(\.isCourse)
+        let count = course.reduce(0) { $0 + $1.count }, done = course.reduce(0) { $0 + $1.completed }
+        let courseMinutes = course.reduce(0) { $0 + $1.minutes }
+        let courseCredit = course.reduce(0.0) { $0 + $1.creditedMinutes }
+        let allCount = items.reduce(0) { $0 + $1.count }, allDone = items.reduce(0) { $0 + $1.completed }
         let rate = Double(max(1, speedPercent)) / 100
-        let total = Double(runtime)/rate + extraTotal, left = max(0, (Double(runtime)-credited)/rate + extraLeft)
+        var total = 0.0, remaining = 0.0
+        var groups: [String: Bool] = [:]
+        for row in items {
+            let divisor = row.isCourse ? rate : 1
+            total += Double(row.minutes) / divisor
+            remaining += (Double(row.minutes) - row.creditedMinutes) / divisor
+            let unfinished = row.completed < row.count
+            if let override = row.studyAllowance, override >= 0 {
+                total += Double(override); if unfinished { remaining += Double(override) }
+            } else if row.isCourse {
+                if extraPerLesson {
+                    total += Double(extraMinutes * row.count)
+                    remaining += Double(extraMinutes * (row.count - row.completed))
+                } else {
+                    let key = row.section.isEmpty ? row.title : row.section
+                    groups[key] = (groups[key] ?? false) || unfinished
+                }
+            }
+        }
+        total += Double(extraMinutes) * Double(groups.count)
+        remaining += Double(extraMinutes) * Double(groups.values.filter { $0 }.count)
+        let left = max(0, remaining)
         var days = 0
         if let end = PlannerDates.calendarInstant(deadline, calendar: calendar), deadline.count == 10 {
             let start = calendar.startOfDay(for: today)
@@ -123,13 +153,16 @@ public struct ProjectPlan: Codable, Equatable, Sendable {
                 }
             }
         }
-        return .init(count: count, completed: done, totalMinutes: total, remainingMinutes: left, days: days, fraction: total > 0 ? max(0, min(1, 1-left/total)) : (count > 0 ? Double(done)/Double(count) : 0), estimated: items.contains { $0.completed > 0 && $0.completed < $0.count && $0.completedMinutes == nil }, requiredStudyDays: needed, forecast: forecast, shortfall: capacity > 0 && !deadline.isEmpty ? max(0, left-Double(capacity)*Double(days)) : nil)
+        return .init(count: count, completed: done, courseMinutes: courseMinutes, courseCreditedMinutes: courseCredit, totalMinutes: total, remainingMinutes: left, days: days, weeklyMinutes: days > 0 ? Int(ceil(left / Double(days) * Double(effectiveMask.nonzeroBitCount))) : nil, fraction: total > 0 ? max(0, min(1, 1-left/total)) : (allCount > 0 ? Double(allDone)/Double(allCount) : 0), estimated: items.contains { $0.completed > 0 && $0.completed < $0.count && $0.completedMinutes == nil }, requiredStudyDays: needed, forecast: forecast, shortfall: capacity > 0 && !deadline.isEmpty ? max(0, left-Double(capacity)*Double(days)) : nil)
     }
 }
 public struct ProjectMetrics: Sendable {
     public let count: Int, completed: Int
+    public let courseMinutes: Int
+    public let courseCreditedMinutes: Double
     public let totalMinutes: Double, remainingMinutes: Double
     public let days: Int
+    public let weeklyMinutes: Int?
     public let fraction: Double
     public let estimated: Bool
     public let requiredStudyDays: Int?
@@ -137,6 +170,6 @@ public struct ProjectMetrics: Sendable {
     public let shortfall: Double?
     public var dailyMinutes: Int? { days > 0 ? Int(ceil(remainingMinutes/Double(days))) : nil }
     public var percent: Int { Int((fraction*100).rounded()) }
-    public var summary: String { "\(completed)/\(count) items · \(Self.duration(remainingMinutes)) left" + (estimated ? " (estimated)" : "") }
+    public var summary: String { "\(completed)/\(count) course items · \(Self.duration(courseCreditedMinutes))/\(Self.duration(Double(courseMinutes))) listed runtime · \(percent)% workload · \(Self.duration(remainingMinutes)) left" + (estimated ? " (estimated)" : "") + (weeklyMinutes.map { " · \($0) min/week" } ?? "") }
     public static func duration(_ minutes: Double) -> String { let n = Int(ceil(max(0, minutes))); return "\(n/60)h \(n%60)m" }
 }

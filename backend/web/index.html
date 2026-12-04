@@ -139,6 +139,13 @@
           <button id="retry" hidden>Retry pending write</button>
           <label for="search">Search records</label>
           <input id="search" type="search" placeholder="Search title or details">
+          <details id="create-menu" hidden>
+            <summary>Create</summary>
+            <button type="button" id="create-event">Calendar event</button>
+            <button type="button" id="create-reminder">Reminder / task</button>
+            <button type="button" id="create-project">Project</button>
+          </details>
+          <button type="button" id="create-context" hidden>New</button>
           <form id="new" hidden>
             <label for="title">Title</label>
             <input id="title" maxlength="240" required>

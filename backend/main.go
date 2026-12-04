@@ -139,6 +139,10 @@ func (s *service) handler() http.Handler {
 			return
 		}
 		if e != nil {
+			if errors.Is(e, errLegacyWorkload) || errors.Is(e,errKindChange) || errors.Is(e,errMergedRecord) {
+				write(w, 400, map[string]string{"error": e.Error()})
+				return
+			}
 			if errors.Is(e, errStudyBooking) {
 				write(w, 400, map[string]string{"error": "Study booking no longer available or project changed; review the queued draft."})
 				return
@@ -254,6 +258,7 @@ func (s *service) handler() http.Handler {
 			return
 		}
 		if e != nil {
+			if errors.Is(e, errLegacyWorkload) || errors.Is(e,errKindChange) || errors.Is(e,errMergedRecord) || errors.Is(e,errStudyBooking) { write(w, 400, map[string]string{"error": e.Error()}); return }
 			if errors.Is(e, errMacState) {
 				write(w, 400, map[string]string{"error": "Mac analysis requests must use the analysis API"})
 				return

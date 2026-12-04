@@ -10,7 +10,7 @@ struct ProjectProgressSummary: View {
             VStack(alignment: .leading, spacing: 5) {
                 ProgressView(value: m.fraction) { Text("Workload progress") } currentValueLabel: { Text("\(m.percent)%").monospacedDigit() }
                 Text(m.summary).font(.caption).foregroundStyle(.secondary)
-                if m.count > 0 && m.remainingMinutes > 0 {
+                if m.remainingMinutes > 0 {
                     if let daily = m.dailyMinutes { Text("\(daily) min / study day · \(m.days) days left").font(.caption) }
                     else if !record.due.isEmpty { Text("No study days remain before deadline").font(.caption).foregroundStyle(.orange) }
                     if let forecast = m.forecast { Text("Estimated finish: \(forecast.formatted(date: .abbreviated, time: .omitted))").font(.caption) }
@@ -48,10 +48,12 @@ struct ProjectDetailView: View {
     @State private var milestoneNotes = ""
     @State private var milestoneHasDate = false
     @State private var milestoneDate = Date()
+    @State private var rowEdit: WorkloadRowEdit?
     @State private var workloadTitle = ""
     @State private var workloadSection = ""
     @State private var workloadMinutes = "60"
     @State private var workloadMinuteDrafts: [String: String] = [:]
+    @State private var workloadDraftBases: [String: Record] = [:]
     var body: some View {
         List {
             if let record = store.records.first(where: { $0.id == id }) {
@@ -65,6 +67,10 @@ struct ProjectDetailView: View {
                         Text("\(p.extraMinutes) extra min per \(p.extraPerLesson ? "item" : "section") · \(p.speedPercent)% playback · \(p.weekdayNames)").font(.caption).foregroundStyle(.secondary)
                     }
                     Button("Edit project / import workload") { edit(record) }
+                    Button(record.done ? "Reopen project" : "Mark project complete") {
+                        guard canChange(record) else { return }
+                        var next = record; next.done.toggle(); _ = store.edit(next)
+                    }
                 }
                 Section("Milestones") {
                     Text("Add your own project milestones. They are separate from course progress and have no estimated duration.")
@@ -96,7 +102,7 @@ struct ProjectDetailView: View {
                             .font(.caption).foregroundStyle(.secondary)
                         TextField("Work name", text: $workloadTitle)
                         TextField("Section (for example, Labs)", text: $workloadSection)
-                        TextField("Estimated minutes", text: $workloadMinutes).keyboardType(.numberPad)
+                        TextField("Estimated minutes", text: $workloadMinutes)
                         Button("Add workload item", systemImage: "plus") { addWorkloadItem(record) }
                     }
                     Section("Study history") {
@@ -153,17 +159,25 @@ struct ProjectDetailView: View {
                                         if item.completed > 0 { Button("Reopen one", systemImage: "minus.circle") { change(record, index: i, delta: -1) }.labelStyle(.iconOnly).buttonStyle(.borderless) }
                                         if item.completed < item.count { Button("Complete one", systemImage: "plus.circle") { change(record, index: i, delta: 1) }.labelStyle(.iconOnly).buttonStyle(.borderless) }
                                     }
+                                    Button("Edit workload and exact credit…") { rowEdit = WorkloadRowEdit(base: record, index: i, item: item) }
+                                    Picker("Work type", selection: Binding(get: { item.workKind ?? "course" }, set: { updateWorkMetadata(record, index: i, item: item, kind: $0, allowance: item.studyAllowance ?? -1) })) {
+                                        Text("Course/video").tag("course")
+                                        Text("Independent").tag("independent")
+                                    }
+                                    Stepper("Study allowance: \(item.studyAllowance.map { $0 < 0 ? "Inherited" : "\($0)m" } ?? "Inherited")", value: Binding(get: { item.studyAllowance ?? -1 }, set: { updateWorkMetadata(record, index: i, item: item, kind: item.workKind ?? "course", allowance: $0) }), in: -1...1440)
                                     HStack {
-                                        Text("Estimated minutes").font(.caption).foregroundStyle(.secondary)
+                                        Text(item.isCourse ? "Course minutes" : "Independent minutes").font(.caption).foregroundStyle(.secondary)
                                         TextField("Minutes", text: Binding(
                                             get: { workloadMinuteDrafts[draftKey] ?? String(item.minutes) },
-                                            set: { workloadMinuteDrafts[draftKey] = $0 }
+                                            set: { if workloadDraftBases[draftKey] == nil { workloadDraftBases[draftKey] = record }; workloadMinuteDrafts[draftKey] = $0 }
                                         ))
-                                        .keyboardType(.numberPad)
                                         .frame(width: 72)
                                         .accessibilityLabel("Estimated minutes for \(item.title)")
                                         Button("Save minutes") { updateWorkloadMinutes(record, index: i, item: item, draftKey: draftKey) }
                                             .buttonStyle(.borderless)
+                                        if workloadDraftBases[draftKey] != nil {
+                                            Button("Reset draft") { workloadMinuteDrafts.removeValue(forKey: draftKey); workloadDraftBases.removeValue(forKey: draftKey) }.buttonStyle(.borderless)
+                                        }
                                     }
                                 }
                             }
@@ -185,6 +199,9 @@ struct ProjectDetailView: View {
         }
         .navigationTitle(store.records.first(where: { $0.id == id })?.title ?? "Project")
         .onAppear { workspace = store.workspaceVersion; reference = Date() }
+        .sheet(item: $rowEdit) { selection in
+            WorkloadRowEditor(store: store, selection: selection)
+        }
         .sheet(isPresented: $showMilestoneEditor) {
             NavigationStack {
                 Form {
@@ -210,7 +227,7 @@ struct ProjectDetailView: View {
         } message: { Text("Queues the reviewed blocks as DayOS tasks. Conflicting bookings will be preserved for review, not silently overwritten.") }
     }
     private func canChange(_ record: Record) -> Bool {
-        guard workspace == store.workspaceVersion, store.state.recoveryRequired != true, store.records.contains(record), !store.unresolved.contains(where: { $0.local.id == record.id || $0.server.id == record.id }) else {
+        guard workspace == store.workspaceVersion, store.state.recoveryRequired != true, store.records.contains(record), !record.deleted, record.purged != true, !store.blockedRecordIDs.contains(record.id), !store.pendingPurges.contains(record.id), !store.unresolved.contains(where: { $0.local.id == record.id || $0.server.id == record.id }) else {
             store.notice = "Project changed or requires sync review. Reopen it before editing."; return false
         }; return true
     }
@@ -233,8 +250,7 @@ struct ProjectDetailView: View {
     }
     private func saveMilestone() {
         guard workspace == store.workspaceVersion, store.state.recoveryRequired != true,
-              let project = store.records.first(where: { $0.id == id && $0.kind == "project" }),
-              !store.unresolved.contains(where: { $0.local.id == id || $0.server.id == id }) else {
+              let project = store.records.first(where: { $0.id == id && $0.kind == "project" }), canChange(project) else {
             store.notice = "Project changed or requires sync review. Reopen it before adding a milestone."
             return
         }
@@ -263,6 +279,12 @@ struct ProjectDetailView: View {
         milestone.done.toggle()
         _ = store.edit(milestone)
     }
+    private func updateWorkMetadata(_ record: Record, index: Int, item: ProjectWorkItem, kind: String, allowance: Int) {
+        guard canChange(record), var plan = record.projectPlan, plan.items.indices.contains(index), plan.items[index] == item else { return }
+        plan.rowSchema = 1; plan.items[index].workKind = kind; plan.items[index].studyAllowance = allowance
+        guard plan.valid else { return }
+        var next = record; next.projectPlan = plan; _ = store.edit(next)
+    }
     private func addWorkloadItem(_ record: Record) {
         guard canChange(record), var plan = record.projectPlan, plan.enabled else { return }
         let title = workloadTitle.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -270,7 +292,8 @@ struct ProjectDetailView: View {
         guard !title.isEmpty, let minutes = Int(workloadMinutes), (0...525600).contains(minutes) else {
             store.notice = "Enter a workload name and estimated minutes from 0 to 525,600."; return
         }
-        plan.items.append(.init(section: section, title: title, count: 1, completed: 0, minutes: minutes))
+        plan.rowSchema = 1
+        plan.items.append(.init(section: section, title: title, count: 1, completed: 0, minutes: minutes, workKind: "independent"))
         guard plan.valid else { store.notice = "The workload plan limit was reached or this row is invalid."; return }
         var changed = record; changed.projectPlan = plan
         guard store.edit(changed) else { return }
@@ -282,16 +305,18 @@ struct ProjectDetailView: View {
     }
     private func updateWorkloadMinutes(_ record: Record, index: Int, item: ProjectWorkItem, draftKey: String) {
         guard canChange(record), var plan = record.projectPlan, plan.enabled, plan.items.indices.contains(index),
-              plan.items[index] == item, let minutes = Int(workloadMinuteDrafts[draftKey] ?? ""), (0...525600).contains(minutes) else {
+              plan.items[index] == item, workloadDraftBases[draftKey] == record, let minutes = Int(workloadMinuteDrafts[draftKey] ?? ""), (0...525600).contains(minutes) else {
             store.notice = "Enter valid minutes and review the current project before saving."; return
         }
         plan.items[index].minutes = minutes
+        if item.completed == item.count && item.completedMinutes != nil { plan.items[index].completedMinutes = minutes }
         guard plan.valid else {
             store.notice = "This duration conflicts with saved credited minutes. Preserve the existing completion record and adjust it in the workload editor first."; return
         }
         var changed = record; changed.projectPlan = plan
         if store.edit(changed) {
             workloadMinuteDrafts.removeValue(forKey: draftKey)
+            workloadDraftBases.removeValue(forKey: draftKey)
             store.notice = "Estimated duration saved. Completion and study history were kept."
         }
     }
@@ -315,8 +340,81 @@ struct ProjectDetailView: View {
     }
     private func change(_ record: Record, index: Int, delta: Int) {
         guard canChange(record), var plan = record.projectPlan, plan.items.indices.contains(index) else { store.notice = "Project changed. Review the current version."; return }
-        plan.items[index].setCompleted(plan.items[index].completed + delta)
+        let item = plan.items[index], next = min(item.count, max(0, item.completed + delta))
+        if item.completedMinutes != nil, next > 0, next < item.count, next != item.completed {
+            store.notice = "This row has exact credited minutes. Edit its completed count and completed minutes together using Edit workload and exact credit; the existing credit has been retained."
+            return
+        }
+        plan.items[index].setCompleted(next)
         var changed = record; changed.projectPlan = plan
         _ = store.edit(changed)
+    }
+}
+
+private struct WorkloadRowEdit: Identifiable {
+    let id = UUID()
+    let base: Record
+    let index: Int
+    let item: ProjectWorkItem
+}
+private struct WorkloadRowEditor: View {
+    let store: AppStore
+    let selection: WorkloadRowEdit
+    @Environment(\.dismiss) private var dismiss
+    @State private var workspace: UUID
+    @State private var title: String
+    @State private var section: String
+    @State private var count: String
+    @State private var completed: String
+    @State private var minutes: String
+    @State private var exact: Bool
+    @State private var credit: String
+    @State private var kind: String
+    @State private var allowance: String
+    @State private var error: String?
+    init(store: AppStore, selection: WorkloadRowEdit) {
+        self.store = store; self.selection = selection
+        let item = selection.item
+        _workspace = State(initialValue: store.workspaceVersion)
+        _title = State(initialValue: item.title); _section = State(initialValue: item.section)
+        _count = State(initialValue: String(item.count)); _completed = State(initialValue: String(item.completed)); _minutes = State(initialValue: String(item.minutes))
+        _exact = State(initialValue: item.completedMinutes != nil); _credit = State(initialValue: item.completedMinutes.map(String.init) ?? "")
+        _kind = State(initialValue: item.workKind ?? "course"); _allowance = State(initialValue: String(item.studyAllowance ?? -1))
+    }
+    private var candidate: ProjectWorkItem? {
+        guard let n = Int(count), let done = Int(completed), let m = Int(minutes), let extra = Int(allowance), !exact || Int(credit) != nil else { return nil }
+        return .init(section: section, title: title.trimmingCharacters(in: .whitespacesAndNewlines), count: n, completed: done, minutes: m, completedMinutes: exact ? Int(credit) : nil, workKind: kind, studyAllowance: extra)
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Title", text: $title)
+                TextField("Section", text: $section)
+                Picker("Work type", selection: $kind) { Text("Course/video").tag("course"); Text("Independent").tag("independent") }
+                TextField("Item count", text: $count)
+                TextField("Completed count", text: $completed)
+                TextField("Listed/base minutes", text: $minutes)
+                Toggle("Use exact credited minutes", isOn: $exact)
+                if exact { TextField("Exact credited base minutes", text: $credit) }
+                else { Text("Credit is estimated by completed count. Turning off exact credit explicitly discards the exact value.").font(.caption) }
+                TextField("Allowance (-1 inherit, 0 none)", text: $allowance)
+                if let candidate, candidate.count > 0, candidate.completed >= 0, candidate.completed <= candidate.count, candidate.minutes >= 0 { Text("Credited base minutes: \(candidate.creditedMinutes.formatted())") }
+                Text("Zero completion requires zero exact credit; full completion requires all listed minutes. History stays unchanged.").font(.caption).foregroundStyle(.secondary)
+                if let error { Text(error).foregroundStyle(.red) }
+            }.navigationTitle("Edit workload row").toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Save") { save() } }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 350, minHeight: 400)
+        #endif
+    }
+    private func save() {
+        guard workspace == store.workspaceVersion, store.canEditCurrent(selection.base), var plan = selection.base.projectPlan, plan.items.indices.contains(selection.index), plan.items[selection.index] == selection.item, let candidate else { error = "Project changed or input is incomplete. Review the current draft."; return }
+        plan.items[selection.index] = candidate; plan.rowSchema = 1
+        guard plan.valid else { error = "Check counts, exact credit, duration and allowance limits."; return }
+        var next = selection.base; next.projectPlan = plan
+        do { try store.persistEdit(next); dismiss() } catch { self.error = error.localizedDescription }
     }
 }

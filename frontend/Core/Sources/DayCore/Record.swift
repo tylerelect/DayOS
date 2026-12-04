@@ -3,6 +3,8 @@ import Foundation
 public struct Record: Codable, Identifiable, Equatable, Sendable {
     public var id: String
     public var kind: String
+    /// One-shot explicit conversion request; cleared by the server on acknowledgement.
+    public var conversionIntent: String? = nil
     public var title: String
     public var body: String
     public var project: String
@@ -14,6 +16,8 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
     public var reminderSnoozedUntil: String? = nil
     public var parent: String? = nil
     public var estimatedMinutes: Int? = nil
+    /// Civil day of an approved study booking is interpreted in this IANA zone.
+    public var studyTimeZone: String? = nil
     public var projectPlan: ProjectPlan? = nil
     public var priority: String? = nil
     public var purged: Bool? = nil
@@ -29,6 +33,11 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
     public var appleIssue: String?
     public var appleResolution: String?
     public var appleBaseline: String?
+    /// Saved original reminder alarm, independent from the original content fingerprint.
+    public var appleAlarmBaseline: String?
+    public var appleAlarmIssue: String?
+    /// Versioned, pinned original-alarm review; empty explicitly clears it.
+    public var appleAlarmReview: String?
     public var appleDeleteRequested: Bool?
     public var appleRecurringReminder: Bool?
     public var appleRecurringEvent: Bool?
@@ -47,6 +56,20 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
     }
 
     public var hasLinkedAppleItem: Bool { appleBaseline != nil || appleLink != nil }
+    public var canConvertInPlace: Bool {
+        ["task", "event"].contains(kind) && ["Manual", "Web"].contains(source) && model.isEmpty && !done && !deleted && purged != true && completedAt == nil && (parent ?? "").isEmpty && (recurrence ?? "").isEmpty && appleApproved != true && [appleLink, appleIdentity, appleContainer, appleBaseline, appleCopyBaseline, appleObserved, appleIssue, appleResolution, appleCompletionOf].allSatisfy { ($0 ?? "").isEmpty } && appleAlarmBaseline == nil && appleAlarmIssue == nil && appleAlarmReview == nil && appleRecurringEvent == nil && appleRecurringReminder == nil && appleFutureEvents != true && appleDeleteRequested != true && appleDeleteSeries != true && appleOriginalRemoved != true && appleCopyRemoved != true && calendarOverride != true && conversionIntent == nil
+    }
+    /// A separately created record never inherits recurrence, provider identity, approval,
+    /// completion or study provenance. In-place conversion has the same clean field mapping.
+    public func convertedDraft(inPlace: Bool, start: String, end: String, allDay: Bool = false, due: String = "", estimate: Int? = nil) -> Record {
+        let target = kind == "task" ? "event" : "task"
+        var result = Record(id: inPlace ? id : UUID().uuidString.lowercased(), kind: target, title: title, body: body, project: project, due: target == "task" ? due : "", start: start, end: end, source: inPlace ? source : "Manual", model: inPlace ? model : "", created: inPlace ? created : Date().ISO8601Format(), revision: inPlace ? revision : 0)
+        result.profile = profile
+        if target == "event" { result.allDay = allDay; result.reminderSnoozedUntil = "" }
+        else { result.estimatedMinutes = estimate }
+        if inPlace { result.conversionIntent = "v1:\(kind):\(revision)" }
+        return result
+    }
     public var priorityLabel: String? {
         guard let priority, ["low", "medium", "high"].contains(priority) else { return nil }
         return priority.capitalized + " priority"
@@ -168,6 +191,9 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
         metadata("Apple review issue", other.appleIssue, appleIssue)
         metadata("Apple resolution", other.appleResolution, appleResolution)
         metadata("Apple sync baseline", other.appleBaseline, appleBaseline)
+        metadata("Original Apple alarm baseline", other.appleAlarmBaseline, appleAlarmBaseline)
+        metadata("Original Apple alarm review", other.appleAlarmIssue, appleAlarmIssue)
+        metadata("Original Apple alarm decision", other.appleAlarmReview, appleAlarmReview)
         flag("Apple event repeats", other.appleRecurringEvent, appleRecurringEvent)
         flag("Future occurrences", other.appleFutureEvents, appleFutureEvents)
         metadata("Apple completion source", other.appleCompletionOf, appleCompletionOf)

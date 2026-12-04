@@ -141,3 +141,7 @@ On a synthetic paired workspace, drag a timed event, an all-day event and a sche
 - Linux adds native GTK record editing, task completion, scheduling, project/priority controls, Apple destination fields, soft deletion/restoration, delayed purge, conflict choices, private durable journal, recovery archive and storage settings. Existing Luna appearance is retained. Full Linux feature parity and Cargo/GTK runtime verification remain outstanding. Apple actions still require an authorized Apple device.
 
 Synthetic acceptance: confirm a trash purge then tap Undo within five seconds, confirm a second purge and wait, verify stale revisions and linked items are rejected, test cutoff selection and opt-in completion retention, test offline/restart/retry and conflict/recovery in Linux with Cargo on Ubuntu. Do not use real Apple records.
+
+## Additional owner-run acceptance (not executed)
+
+Exercise `postpone-mode`, `postpone-amount`, `postpone-complete`, `postpone-delete` and `postpone-confirm-delete` in the new common form. Verify default notification reminder mode, direct 2-hour/3-day input, mode draft preservation, exact proposed interval, changed overlap confirmation, active session expiration, conversion review/cancel and unlinked protected copy. Existing flows may need updating for the new control layout; no Maestro run or flow update was performed.

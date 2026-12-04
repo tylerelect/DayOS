@@ -19,3 +19,14 @@ const scheduleProject={id:'course',due:'2026-12-04',projectPlan:{...historyPlan,
 const now=new Date(2026,11,3,0,0,0),at=(hour,minute=0)=>new Date(2026,11,3,hour,minute).toISOString();const busy={kind:'event',start:at(9,30),end:at(10)},allDay={kind:'event',allDay:true,start:'2026-12-04',end:'2026-12-05'};const slots=ctx.projectStudySlots(scheduleProject,[busy,allDay],now,9,12);assert.deepEqual(Array.from(slots,s=>s.minutes),[30,60]);assert.equal(slots[0].start,+new Date(at(9)));assert.equal(slots[1].start,+new Date(at(10)));
 const reserved={kind:'task',project:'course',source:'DayOS project study',start:at(9),end:at(9,30)};assert.deepEqual(Array.from(ctx.projectStudySlots(scheduleProject,[busy,allDay,reserved],now,9,12),s=>s.minutes),[60]);
 console.log('Study history, calendar allocation, and safe course merge passed');
+
+// Source-only regression: proposed interval, not original work time; title is not identity.
+{
+    const records=[{id:'exercise-a',kind:'event',title:'Exercise',start:'2026-12-04T13:45:00Z',end:'2026-12-04T14:15:00Z'},{id:'exercise-b',kind:'event',title:'Exercise',start:'2026-12-04T15:00:00Z',end:'2026-12-04T16:00:00Z'},{id:'fallback',kind:'task',start:'2026-12-04T16:00:00Z',estimatedMinutes:30},{id:'invalid',kind:'task',start:'2026-12-04T13:00:00Z',end:'bad'}];
+    const at=s=>Date.parse('2026-12-04T'+s+':00Z');
+    const ids=(a,b)=>Array.from(ctx.proposedOverlaps(records,'other',at(a),at(b)),x=>x.record.id);
+    assert.deepEqual(ids('13:30','14:00'),['exercise-a']);
+    assert.deepEqual(ids('15:00','15:30'),['exercise-b']);
+    assert.deepEqual(ids('14:15','14:45'),[]);
+    assert.deepEqual(ids('16:15','16:20'),['fallback']);
+}

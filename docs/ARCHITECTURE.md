@@ -75,3 +75,7 @@ The native client freezes up to 24 distinct-record FIFO mutations in one durable
 ## Project workload planning
 
 An optional project plan lives inside the existing record JSON and uses the durable revision/outbox protocol. Swift, JavaScript and Rust clients calculate workload and daily targets locally; the server validates the wire structure. See [release contract](../PROJECT_PLANNING_RELEASE.md). Course rows are not tasks and are not pruned by completed-task retention.
+
+### Full-stack source follow-up
+
+The Swift `PlannerDates.scheduledInterval` and browser `scheduledRange` normalize busy time for overlap checks, timeline rendering and study planning. Date-only all-day events are local civil spans with exclusive end; timed tasks without an explicit end use a positive estimate or 60 minutes. Reversed or unparseable explicit intervals are excluded. Completed tasks are not busy; historical timeline rendering may still show them. Half-open intersections are sorted by intersection start then ID. Identity is not inferred from a title. No provider deduplication rewrite was made. Conversion uses the existing outbox and a one-shot revision pin; study timezone is optional record metadata, not a new storage engine.

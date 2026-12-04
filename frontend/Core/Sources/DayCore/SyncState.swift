@@ -55,7 +55,17 @@ public struct SyncState: Codable, Equatable, Sendable {
     public mutating func edit(_ updated: Record, coalescingAt index: Int?) {
         guard records[updated.id]?.purged != true, updated.purged != true else { return }
         var record = updated
+        let previous = index.flatMap { pending.indices.contains($0) ? pending[$0].record : nil } ?? records[record.id]
+        if record.kind == "task", record.done != previous?.done {
+            if record.done, record.appleAlarmBaseline != nil {
+                record.appleAlarmBaseline = OriginalReminderAlarm.inactive
+                record.appleAlarmIssue = ""; record.appleAlarmReview = ""
+            }
+            if record.done || record.reminderSnoozedUntil.flatMap(PlannerDates.instant).map({ $0 <= Date() }) == true { record.reminderSnoozedUntil = "" }
+        }
         if record.deleted {
+            if record.appleAlarmReview != nil { record.appleAlarmReview = "" }
+            if record.appleAlarmIssue != nil { record.appleAlarmIssue = "" }
             record.appleFutureEvents = nil
         } else {
             record.appleDeleteRequested = nil
@@ -179,7 +189,7 @@ public struct WorkspaceProjection: Sendable, Equatable {
         all = state.allRecords.sorted { $0.id < $1.id }
         visible = all.filter { !$0.deleted && $0.purged != true }
         unresolved = state.conflicts.values.filter { !$0.resolved }.sorted { $0.id < $1.id }
-        appleIssues = all.filter { $0.appleIssue != nil && $0.purged != true }.sorted {
+        appleIssues = all.filter { $0.purged != true && ($0.appleIssue != nil || (!$0.deleted && !$0.done && $0.appleAlarmIssue?.isEmpty == false)) }.sorted {
             $0.title == $1.title ? $0.id < $1.id : $0.title < $1.title
         }
         pendingRecordIDs = Set(state.pending.map { $0.record.id })

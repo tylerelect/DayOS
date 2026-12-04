@@ -21,3 +21,7 @@
 ## Install and remaining acceptance
 
 Upload reviewed code to GitHub main, then run `/usr/local/sbin/dayos-daily-update` inside the DayOS LXC and hard-refresh Chrome. Rebuild both Apple app schemes from `frontend/` using `xcodegen generate` and Xcode. Verify that a manually edited imported event survives another EventKit import, that an all-day entry stays on the intended dates in a different time zone, and that generated output is concise on supported devices. These require Apple SDKs and real device/provider access, which were unavailable in the build environment. Browser tests use a synthetic API; no live deployment or exhaustive audit was performed. Earlier outstanding features and integration risks remain listed in STATUS.md.
+
+## Full-stack source follow-up (unverified)
+
+Busy interval normalization includes valid all-day spans and start-only tasks. Postpone and conversion previews distinguish separate records by ID and show intersections; manually approved overlap is still allowed. Existing original/provider identity handling is retained; proven-alias collapse and all drag/editor confirmation parity still need review. Event-specific alarms remain in Apple Calendar.

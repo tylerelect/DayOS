@@ -1,6 +1,6 @@
 package main
 
-import "testing"
+import ("testing"; "strconv")
 
 func TestProjectPlanSyncAndLegacyProtection(t *testing.T) {
 	s := testService(t)
@@ -165,4 +165,17 @@ func TestStudyHistoryCompatibilityAndBooking(t *testing.T) {
 	if _, err := s.mutate(Mutation{ID: "book-all-day-op", Record: book}, ""); err != errStudyBooking {
 		t.Fatal("all-day collision accepted", err)
 	}
+}
+
+func TestExplicitTypeConversionAndLegacyKindRejection(t *testing.T) {
+    s := testService(t)
+    original := Record{ID:"convert-me", Kind:"task", Title:"Exercise", Source:"Manual", Due:"2026-12-04", ReminderSnoozedUntil:"2026-12-04T17:00:00Z"}
+    first := submit(t,s,Mutation{ID:"convert-create",Record:original}).Record
+    next := *first; next.Kind="event"; next.Due=""; next.Start="2026-12-04T15:00:00Z"; next.End="2026-12-04T16:00:00Z"; next.ReminderSnoozedUntil=""; next.reminderSnoozePresent=true
+    if _,e:=s.mutate(Mutation{ID:"convert-implicit",Base:first.Revision,Record:next},"");e!=errKindChange { t.Fatal("implicit type change was accepted",e) }
+    next.ConversionIntent="v1:task:"+strconv.FormatInt(first.Revision,10)
+    op:=Mutation{ID:"convert-explicit",Base:first.Revision,Record:next}
+    saved,e:=s.mutate(op,"");if e!=nil||saved.Record==nil||saved.Record.Kind!="event"||saved.Record.ConversionIntent!=""||saved.Record.ReminderSnoozedUntil!="" {t.Fatal("explicit conversion failed",e)}
+    replay,e:=s.mutate(op,"");if e!=nil||replay.Record==nil||replay.Record.Revision!=saved.Record.Revision {t.Fatal("conversion receipt not replayable",e)}
+    stale,e:=s.mutate(Mutation{ID:"convert-stale",Base:first.Revision,Record:*first},"");if e!=nil||stale.Conflict==nil {t.Fatal("stale task was not preserved for review",e)}
 }

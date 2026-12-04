@@ -70,10 +70,9 @@ public struct ReminderLink: Equatable, Sendable {
         guard let alarmMinute else {
             return scheduleMinute == nil ? .snooze(nil) : .unsupported
         }
+        if hasSnoozeBaseline, alarmMinute == (baseline.snoozeMinute ?? baseline.minute) { return .snooze(baseline.snoozeMinute) }
         if alarmMinute == scheduleMinute { return .snooze(nil) }
         guard hasSnoozeBaseline else { return .unsupported }
-        let expected = baseline.snoozeMinute ?? baseline.minute
-        if alarmMinute == expected { return .snooze(baseline.snoozeMinute) }
         return .snooze(alarmMinute)
     }
     /// Merge independent changes; never silently resolve simultaneous incompatible date changes.
@@ -96,7 +95,7 @@ public struct ReminderLink: Equatable, Sendable {
         var r = record; r.done = projection.done
         r.reminderSnoozedUntil = projection.snoozeMinute.map { Date(timeIntervalSince1970: Double($0) * 60).ISO8601Format() } ?? ""
         if projection.minute != ReminderProjection(record).minute, let end = projection.date {
-            var original = record; original.done = false
+            var original = record; original.done = false; original.reminderSnoozedUntil = nil
             let oldEnd = PlannerDates.instant(record.end) ?? PlannerDates.followUp(original)
             let duration: TimeInterval
             if let start = PlannerDates.instant(record.start), let oldEnd, oldEnd > start { duration = oldEnd.timeIntervalSince(start) }

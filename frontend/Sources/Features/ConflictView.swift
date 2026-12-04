@@ -11,7 +11,24 @@ struct ConflictView: View {
             if store.unresolved.isEmpty && store.appleConflicts.isEmpty { ContentUnavailableView("No conflicts", systemImage: "checkmark.circle") }
             ForEach(store.appleConflicts) { record in
                 Section(record.title) {
-                    Text(record.appleIssue ?? "")
+                    if let issue = record.appleAlarmIssue, !issue.isEmpty, !record.done, !record.deleted {
+                        Text(issue)
+                        if let review = OriginalReminderAlarm.Review(record.appleAlarmReview), review.matches(record), record.appleIssue == nil {
+                            LabeledContent("DayOS saved time", value: OriginalReminderAlarm.Review.label(review.local))
+                            LabeledContent("Apple saved alarm", value: OriginalReminderAlarm.Review.label(review.observed))
+                            if !review.choice.isEmpty {
+                                Text("Waiting for an authorized Apple reminder writer").foregroundStyle(.secondary)
+                                Button("Cancel alarm decision") { chooseAlarm("", record: record) }
+                            } else {
+                                Button("Keep Apple alarm") { chooseAlarm("apple", record: record) }
+                                Button("Keep DayOS reminder time") { chooseAlarm("dayos", record: record) }
+                            }
+                        } else {
+                            Text("Refresh on the authorized Apple device to review supported alarm changes.").foregroundStyle(.secondary)
+                        }
+                    }
+                    if let issue = record.appleIssue {
+                    Text(issue)
                     if record.calendarCopyNeedsManualReview {
                         Text(record.deleted ? "Restore the DayOS item before reviewing its Calendar copy." : "Resolve the unsupported change in Calendar, then refresh.").foregroundStyle(.secondary)
                     } else if record.appleResolution != nil {
@@ -29,6 +46,7 @@ struct ConflictView: View {
                         } else {
                             Button("Keep DayOS version") { chooseAppleVersion("dayos", record: record) }
                         }
+                    }
                     }
                 }
             }
@@ -50,7 +68,8 @@ struct ConflictView: View {
                             .padding(.vertical, 8)
                         }
                         Button("Keep submitted version") { Task { await store.resolve(conflict, choice: "local") } }
-                            .disabled(!store.connected || store.syncing)
+                            .disabled(!store.connected || store.syncing || conflict.local.conversionIntent != nil || conflict.local.kind != conflict.server.kind)
+                        if conflict.local.conversionIntent != nil || conflict.local.kind != conflict.server.kind { Text("Type changed. Keep the current server version, then reopen it to review a new conversion.").font(.caption) }
                         Button("Keep server version") { Task { await store.resolve(conflict, choice: "server") } }
                             .disabled(!store.connected || store.syncing)
                     }
@@ -60,8 +79,18 @@ struct ConflictView: View {
         }
     }
 
+    private func chooseAlarm(_ choice: String, record: Record) {
+        guard store.canActOnReminder(record), !store.pendingRecordIDs.contains(record.id) || store.endpoint.isEmpty,
+              var review = OriginalReminderAlarm.Review(record.appleAlarmReview), review.matches(record), (choice.isEmpty ? !review.choice.isEmpty : review.choice.isEmpty) else {
+            store.notice = "Task or alarm changed. Refresh and review again."; return
+        }
+        review.choice = choice
+        var updated = record; updated.appleAlarmReview = review.encoded
+        _ = store.edit(updated)
+    }
+
     private func chooseAppleVersion(_ choice: String, record: Record) {
-        guard store.appleConflicts.contains(record) else { return }
+        guard store.appleConflicts.contains(record), record.appleIssue != nil else { return }
         var updated = record
         updated.appleResolution = choice
         if choice == "dayos" && record.deleted && record.appleRecurringReminder == true {
@@ -102,6 +131,10 @@ struct ConflictView: View {
                 ("Apple review issue", record.appleIssue ?? "None"),
                 ("Apple resolution", record.appleResolution ?? "None"),
                 ("Apple sync baseline", record.appleBaseline ?? "None"),
+                ("Reminder time", record.reminderSnoozedUntil ?? "None"),
+                ("Original Apple alarm baseline", record.appleAlarmBaseline ?? "None"),
+                ("Original Apple alarm review", record.appleAlarmIssue ?? "None"),
+                ("Original Apple alarm decision", record.appleAlarmReview ?? "None"),
                 ("Apple event repeats", record.appleRecurringEvent.map { $0 ? "Yes" : "No" } ?? "Unspecified"),
                 ("Future occurrences", record.appleFutureEvents.map { $0 ? "Yes" : "No" } ?? "Unspecified"),
                 ("Apple completion source", record.appleCompletionOf ?? "None"),

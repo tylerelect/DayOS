@@ -24,11 +24,10 @@ public enum PlannerDates {
         return b > a && a == calendar.startOfDay(for: a) && b == calendar.startOfDay(for: b)
     }
     public static func onDay(_ record: Record, day: Date, calendar: Calendar = .current) -> Bool {
-        guard !record.deleted else { return false }
+        guard !record.deleted, record.purged != true else { return false }
         if record.kind == "task" && record.due == dayKey(day, calendar: calendar) { return true }
-        guard ["event", "task"].contains(record.kind), let start = calendarInstant(record.start, calendar: calendar), let interval = calendar.dateInterval(of: .day, for: day) else { return false }
-        let end = calendarInstant(record.end, calendar: calendar) ?? start
-        return end > start ? start < interval.end && end > interval.start : interval.contains(start)
+        guard let scheduled = scheduledInterval(record, calendar: calendar), let interval = calendar.dateInterval(of: .day, for: day) else { return false }
+        return scheduled.start < interval.end && scheduled.end > interval.start
     }
     public static func followUp(_ record: Record, calendar: Calendar = .current) -> Date? {
         guard record.kind == "task", !record.done, !record.deleted else { return nil }
@@ -40,10 +39,34 @@ public enum PlannerDates {
         } else { followUp = instant(record.created)?.addingTimeInterval(86400) }
         return record.reminderSnoozedUntil.flatMap(instant) ?? followUp
     }
-    public static func overlaps(_ records: [Record], excluding id: String, start: Date, end: Date) -> [Record] {
-        records.filter { r in
-            guard r.id != id, !r.deleted, !r.done, ["task", "event"].contains(r.kind), !isAllDay(r), let a = instant(r.start), let b = instant(r.end) else { return false }
-            return a < end && b > start
+    /// A real scheduled interval, including civil all-day ranges. A missing task end
+    /// inherits a positive estimate (or 60 minutes); an invalid explicit end does not.
+    public static func scheduledInterval(_ r: Record, calendar: Calendar = .current) -> DateInterval? {
+        guard !r.deleted, r.purged != true, ["task", "event"].contains(r.kind) else { return nil }
+        let allDay = isAllDay(r, calendar: calendar)
+        guard let a = allDay ? calendarInstant(r.start, calendar: calendar) : instant(r.start) else { return nil }
+        let b: Date?
+        if r.end.isEmpty && r.kind == "task" {
+            let estimate = r.estimatedMinutes ?? 60
+            b = a.addingTimeInterval(Double((1...525600).contains(estimate) ? estimate : 60) * 60)
+        } else { b = allDay ? calendarInstant(r.end, calendar: calendar) : instant(r.end) }
+        guard let b, b > a else { return nil }
+        return DateInterval(start: a, end: b)
+    }
+    public static func overlaps(_ records: [Record], excluding id: String, start: Date, end: Date, calendar: Calendar = .current) -> [Record] {
+        guard end > start else { return [] }
+        return records.compactMap { r -> (Record, Date)? in
+            guard r.id != id, !(r.kind == "task" && r.done), let interval = scheduledInterval(r, calendar: calendar), interval.start < end, interval.end > start else { return nil }
+            return (r, max(interval.start, start))
+        }.sorted { ($0.1, $0.0.id) < ($1.1, $1.0.id) }.map { $0.0 }
+    }
+    /// Minutes and hours are elapsed; days use local calendar arithmetic across DST.
+    public static func postponedDate(anchor: Date, amount: Int, unit: String, calendar: Calendar = .current) -> Date? {
+        switch unit {
+        case "Minutes" where (1...525600).contains(amount): return anchor.addingTimeInterval(Double(amount) * 60)
+        case "Hours" where (1...8760).contains(amount): return anchor.addingTimeInterval(Double(amount) * 3600)
+        case "Days" where (1...365).contains(amount): return calendar.date(byAdding: .day, value: amount, to: anchor)
+        default: return nil
         }
     }
     /// 84 consecutive local calendar dates ending today, including across DST.

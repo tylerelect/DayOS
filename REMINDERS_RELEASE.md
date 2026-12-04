@@ -2,7 +2,7 @@
 
 ## Current notification changes
 
-A notification body opens task actions. Postpone opens a separate reminder-time picker and stores the selected time independently of the task deadline and scheduled work. The selected time syncs between DayOS clients. Supported DayOS-created Apple Reminders copies reconcile a single absolute alert with the DayOS snooze after the authorized writer syncs. Ambiguous alarm layouts require review. Original Apple reminders do not currently synchronize snooze alerts, and Apple's notification Snooze action has not been verified to expose its result through EventKit. An Apple alert can still fire at its previous time while sync is pending or unavailable.
+A notification body opens task actions. Postpone opens a separate reminder-time picker and stores the selected time independently of the task deadline and scheduled work. The selected time syncs between DayOS clients. Supported DayOS-created Apple Reminders copies reconcile a single absolute alert with the DayOS snooze after the authorized writer syncs. Ambiguous alarm layouts require review. Supported nonrecurring original reminders now have separate saved-alarm reconciliation in source; unsupported alarms require manual review; divergent supported originals have explicit pinned conflict choices. Apple's notification Snooze action is not established as observable through EventKit. An Apple alert can still fire at its previous time while sync is pending or unavailable.
 
 Use synthetic tasks to verify notification routing, recovery and deletion before relying on this change. The current revision has not been verified on an iPhone or with EventKit.
 
@@ -17,3 +17,12 @@ Re-extract source, run `cd frontend && xcodegen generate`, then build the existi
 ## Verification
 
 The portable `tests/check.sh` suite passed, including 26 Swift tests (five new reminder link/merge tests), Go unit/race/static checks, Swift syntax parsing, JavaScript syntax, portable API client type checking, and TLS/process-level recovery/sync tests. The new merge tests cover managed URL identity, completion/reopen, date shifts with preserved deadline, conflicting and independent edits, and minute-level normalization. Native EventKit API type checking, Xcode builds, iCloud round trips and actual notification delivery require Apple SDKs/devices, unavailable in this environment. Web Push and ActivityKit are not part of this patch. No guarantee of immediate iOS background sync or bug-free native behavior.
+
+
+December 4 source follow-up: see `DEVELOPER_CHANGES.md` and `docs/INTEGRATIONS.md` for the current guarded actions, alarm baseline and conservative notification fallback. Historical verification does not cover this revision. No new tests or builds were run.
+
+Follow-up source: native/browser conflict views can select or cancel a supported original saved-alarm decision, with revalidation by the writer. Work moves retain duration; only explicit extension changes it. Pending removals and stale async notification refreshes are guarded. No tests or builds performed.
+
+## Full-stack source follow-up (unverified)
+
+The native reminder and work postponement routes share a mode picker, separate drafts, relative minutes/hours/days and absolute dates. Relative days use local Calendar arithmetic (DST may adjust a nonexistent wall time); elapsed minutes/hours use seconds. Work extension is anchored to the saved end; reminder mode does not alter work. Browser reminder/work dialogs provide equivalent basic modes. See FINAL_COMPLETION_REPORT.md for incomplete parity and provider limitations. No device/build checks were run.

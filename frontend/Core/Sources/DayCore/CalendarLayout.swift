@@ -19,9 +19,9 @@ public enum CalendarLayout {
             return Double((parts.hour ?? 0) * 60 + (parts.minute ?? 0)) + Double(parts.second ?? 0) / 60
         }
         let entries = records.compactMap { r -> (Record, Double, Double)? in
-            guard !r.deleted, !PlannerDates.isAllDay(r, calendar: calendar), ["event", "task"].contains(r.kind), let a = PlannerDates.instant(r.start) else { return nil }
-            let b = PlannerDates.instant(r.end) ?? a.addingTimeInterval(1800)
-            guard b >= a, a < interval.end, b > interval.start || a == interval.start else { return nil }
+            guard !PlannerDates.isAllDay(r, calendar: calendar), let scheduled = PlannerDates.scheduledInterval(r, calendar: calendar) else { return nil }
+            let a = scheduled.start, b = scheduled.end
+            guard a < interval.end, b > interval.start else { return nil }
             let start = minute(a), end = minute(b)
             // A repeated fall-back hour uses a single wall-clock lane. Show zero-length and folded intervals as a small marker.
             return (r, start, min(1440, max(start + 5, end)))

@@ -39,3 +39,7 @@ Use an isolated test workspace with at least one recurring activity and another 
 - [ ] Verify Tasks, Inbox, Overviews, Conflicts, Recovery and Recently Deleted are reachable. Verify Mac and iPad still use their split-view conventions.
 
 No live data or deployment was changed. Preserve local credentials privately. This source-only archive excludes generated Xcode projects and private pairing material.
+
+## Full-stack source follow-up (unverified)
+
+Both existing notification reminder and explicit work-move sheets use the same postponement form, with the appropriate initial mode. Conversion opens a review sheet from the saved-record editor or postponement sheet. Native modal dismissal, cold launch and dirty-draft interaction require device verification.

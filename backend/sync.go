@@ -15,8 +15,13 @@ import (
 )
 
 type Record struct {
+    ConversionIntent string `json:"conversionIntent,omitempty"` // one-shot v1:<old kind>:<revision>; never stored canonically
+    StudyTimeZone string `json:"studyTimeZone,omitempty"` // IANA civil-day zone for new study bookings
 	ReminderSnoozedUntil   string       `json:"reminderSnoozedUntil,omitempty"`
 	reminderSnoozePresent  bool         `json:"-"`
+	AppleAlarmBaseline *string `json:"appleAlarmBaseline,omitempty"`
+	AppleAlarmIssue *string `json:"appleAlarmIssue,omitempty"`
+	AppleAlarmReview *string `json:"appleAlarmReview,omitempty"`
 	ProjectPlan            *ProjectPlan `json:"projectPlan,omitempty"`
 	ID                     string       `json:"id"`
 	Kind                   string       `json:"kind"`
@@ -74,6 +79,15 @@ func (r *Record) UnmarshalJSON(data []byte) error {
 	*r = Record(decoded)
 	_, r.reminderSnoozePresent = fields["reminderSnoozedUntil"]
 	return nil
+}
+
+// Preserve explicit clear through conflict storage and mutation receipts. Legacy omission remains omitted.
+func (r Record) MarshalJSON() ([]byte,error) {
+	type recordAlias Record
+	if r.reminderSnoozePresent && r.ReminderSnoozedUntil == "" {
+		return json.Marshal(struct { recordAlias; Clear string `json:"reminderSnoozedUntil"` }{recordAlias(r), ""})
+	}
+	return json.Marshal(recordAlias(r))
 }
 
 type Mutation struct {
@@ -192,7 +206,46 @@ func (s *service) reconcileRedundantConflicts(conflictAfter, recordAfter string)
 
 var idPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
+func validOriginalAlarmValue(v string, baseline bool) bool {
+	if v == "v1:none" {
+		return true
+	}
+	if baseline && (v == "" || v == "v1:unsupported" || v == "v1:inactive") {
+		return true
+	}
+	if len(v) > 100 || !strings.HasPrefix(v, "v1:") {
+		return false
+	}
+	_, err := time.Parse(time.RFC3339Nano, strings.TrimPrefix(v, "v1:"))
+	return err == nil
+}
+
 func validRecord(r Record) bool {
+    if r.StudyTimeZone != "" {
+        if r.Kind != "task" || r.Source != projectStudySource || len(r.StudyTimeZone)>100 || r.StudyTimeZone == "Local" { return false }
+        if _,err := time.LoadLocation(r.StudyTimeZone); err != nil { return false }
+    }
+    if r.ConversionIntent != "" {
+        parts := strings.Split(r.ConversionIntent, ":")
+        if len(parts) != 3 || parts[0] != "v1" || !((parts[1] == "task" && r.Kind == "event") || (parts[1] == "event" && r.Kind == "task")) { return false }
+        if revision, err := strconv.ParseInt(parts[2], 10, 64); err != nil || revision <= 0 { return false }
+    }
+    if r.AppleAlarmReview != nil {
+        if r.Kind != "task" || len(*r.AppleAlarmReview) > 512 { return false }
+        if *r.AppleAlarmReview != "" {
+            parts := strings.Split(*r.AppleAlarmReview, "|")
+            if len(parts) != 6 || parts[0] != "v1" || !validOriginalAlarmValue(parts[1], true) || !validOriginalAlarmValue(parts[2], false) || !validOriginalAlarmValue(parts[3], false) || !idPattern.MatchString(parts[4]) || (parts[5] != "" && parts[5] != "apple" && parts[5] != "dayos") { return false }
+        }
+    }
+	if r.AppleAlarmBaseline != nil {
+		v := *r.AppleAlarmBaseline
+		if r.Kind != "task" || len(v)>100 { return false }
+		if v != "" && v != "v1:none" && v != "v1:unsupported" && v != "v1:inactive" {
+			if !strings.HasPrefix(v,"v1:") { return false }
+			if _,err:=time.Parse(time.RFC3339Nano,strings.TrimPrefix(v,"v1:")); err!=nil { return false }
+		}
+	}
+	if r.AppleAlarmIssue != nil && (r.Kind != "task" || len(*r.AppleAlarmIssue)>2000) { return false }
 	if r.ReminderSnoozedUntil != "" {
 		if r.Kind != "task" || len(r.ReminderSnoozedUntil) > 100 {
 			return false
@@ -311,6 +364,22 @@ func (s *service) record(id string) (Record, error) {
 	}
 	return decode[Record](r[0][0])
 }
+// Deliberately narrow: no linked, generated, recurring, completed, or child records.
+func convertibleRecord(r Record) bool {
+    return (r.Kind == "task" || r.Kind == "event") && (r.Source == "Manual" || r.Source == "Web") && r.Model == "" && !r.Done && !r.Deleted && !r.Purged && r.CompletedAt == "" && r.Parent == "" && r.Recurrence == "" && !r.AppleApproved && r.AppleLink == "" && r.AppleIdentity == "" && r.AppleContainer == "" && r.AppleBaseline == "" && r.AppleCopyBaseline == "" && r.AppleObserved == "" && r.AppleIssue == "" && r.AppleResolution == "" && r.AppleAlarmBaseline == nil && r.AppleAlarmIssue == nil && r.AppleAlarmReview == nil && r.AppleRecurringEvent == nil && r.AppleRecurringReminder == nil && r.AppleCompletionOf == "" && !r.AppleFutureEvents && !r.AppleDeleteRequested && !r.AppleDeleteSeries && !r.AppleOriginalRemoved && !r.AppleCopyRemoved && !r.CalendarOverride
+}
+func (s *service) validateConversion(old, next Record) error {
+    if old.Revision <= 0 || !convertibleRecord(old) || !convertibleRecord(next) || old.Kind == next.Kind || next.ConversionIntent != "v1:"+old.Kind+":"+strconv.FormatInt(old.Revision,10) || next.Revision != old.Revision || old.Source != next.Source || old.Title != next.Title || old.Body != next.Body || old.Project != next.Project || old.Profile != next.Profile || old.Created != next.Created || next.AppleTarget != "" { return errKindChange }
+    rows, err := s.db.query(`SELECT id FROM records WHERE json_extract(payload,'$.parent')=? LIMIT 1`, old.ID)
+    if err != nil { return err }; if len(rows) != 0 { return errKindChange }
+    if next.Kind == "event" && (next.Due != "" || next.EstimatedMinutes != 0 || next.Priority != "" || next.ReminderSnoozedUntil != "" || !next.reminderSnoozePresent) { return errKindChange }
+    if next.Kind == "event" || next.Start != "" || next.End != "" {
+        a, ae := time.Parse(time.RFC3339Nano,next.Start); b, be := time.Parse(time.RFC3339Nano,next.End)
+        if next.Kind == "event" && next.AllDay != nil && *next.AllDay { a,ae=time.Parse("2006-01-02",next.Start);b,be=time.Parse("2006-01-02",next.End) }
+        if ae != nil || be != nil || !b.After(a) { return errKindChange }
+    }
+    return nil
+}
 func (s *service) saveRecord(r Record) (Record, error) {
 	if purged, e := s.isPurged(r.ID); e != nil {
 		return r, e
@@ -321,16 +390,33 @@ func (s *service) saveRecord(r Record) (Record, error) {
 	if e != nil {
 		return r, e
 	}
-	if !r.reminderSnoozePresent {
-		r.ReminderSnoozedUntil = old.ReminderSnoozedUntil
-	}
+	if old.Kind != "" && old.Kind != r.Kind {
+        if err := s.validateConversion(old,r); err != nil { return r,err }
+        r.ConversionIntent = "" // receipt retains request; canonical record does not retain intent
+    } else if r.ConversionIntent != "" { return r,errKindChange }
+    // Existing approved study tasks may be completed/deleted, but cannot evade booking
+    // validation by changing their source or project. Recheck changed live intervals.
+    if old.Source == projectStudySource && (r.Source != old.Source || r.Kind != old.Kind || r.Project != old.Project) { return r,errStudyBooking }
+    if r.StudyTimeZone == "" { r.StudyTimeZone = old.StudyTimeZone }
+    if old.StudyTimeZone != "" && r.StudyTimeZone != old.StudyTimeZone { return r,errStudyBooking }
+    if r.Source == projectStudySource && old.Kind == "" && (r.Done || r.Deleted) { return r,errStudyBooking }
+    if r.Source == projectStudySource && !r.Done && !r.Deleted && (old.Kind == "" || old.Source != r.Source || old.Done || old.Deleted || old.Start != r.Start || old.End != r.End || old.Due != r.Due || old.EstimatedMinutes != r.EstimatedMinutes || old.StudyTimeZone != r.StudyTimeZone) {
+        if err := s.validateStudyBooking(r); err != nil { return r,err }
+    }
+    if !r.reminderSnoozePresent {
+        r.ReminderSnoozedUntil = old.ReminderSnoozedUntil
+    }
 	r.reminderSnoozePresent = false
 	// Older clients cannot express plan removal. An explicit disabled plan is required.
 	if r.ProjectPlan == nil && r.Kind == "project" && old.ProjectPlan != nil {
 		r.ProjectPlan = old.ProjectPlan
 		r.Due = old.Due
 	}
-	preserveProjectSettings(r.ProjectPlan, old.ProjectPlan)
+	if r.AppleAlarmBaseline == nil { r.AppleAlarmBaseline = old.AppleAlarmBaseline }
+	if r.AppleAlarmIssue == nil { r.AppleAlarmIssue = old.AppleAlarmIssue }
+	if r.AppleAlarmReview == nil { r.AppleAlarmReview = old.AppleAlarmReview }
+	if !preserveProjectSettings(r.ProjectPlan, old.ProjectPlan) { return r, errLegacyWorkload }
+    if !validRecord(r) { return r, errMergedRecord }
 	// Older clients omit priority when editing tasks; preserve it unless the new client explicitly sends "none".
 	if r.Priority == "" && r.Kind == "task" && old.Kind == "task" {
 		r.Priority = old.Priority
@@ -376,6 +462,15 @@ func (s *service) saveRecord(r Record) (Record, error) {
 		r.AppleOriginalRemoved = false
 		r.AppleDeleteRequested = false
 	}
+	if r.Kind == "task" && r.Done != old.Done {
+		if r.Done && r.AppleAlarmBaseline != nil { inactive := "v1:inactive"; r.AppleAlarmBaseline = &inactive }
+		if until, err := time.Parse(time.RFC3339Nano,r.ReminderSnoozedUntil); r.Done || (err == nil && !until.After(time.Now())) { r.ReminderSnoozedUntil = "" }
+	}
+    if r.Kind == "task" && (r.Done || r.Deleted) {
+        empty := ""
+        if r.AppleAlarmReview != nil { r.AppleAlarmReview = &empty }
+        if r.AppleAlarmIssue != nil { r.AppleAlarmIssue = &empty }
+    }
 	// Completion time is server-owned; older clients can omit the field.
 	r.CompletedAt = ""
 	if r.Kind == "task" && r.Done {
@@ -395,8 +490,10 @@ func (s *service) saveRecord(r Record) (Record, error) {
 			}
 		}
 	}
+    if !validRecord(r) { return r,errMergedRecord }
 	// Same-revision identical saves should not create a new feed revision.
 	r.Revision = old.Revision
+	old.reminderSnoozePresent = false
 	if old.Kind != "" && reflect.DeepEqual(r, old) {
 		return old, nil
 	}
@@ -455,7 +552,12 @@ func (s *service) mutate(m Mutation, history string) (res Result, e error) {
 		}
 		if len(r) > 0 {
 			if r[0][1] != fingerprint {
-				return errDuplicateMutation
+				// Previously explicit empty was encoded as omitted. Keep already-attempted
+				// clears replayable without changing their historical receipt.
+				legacy := m
+				legacy.Record.reminderSnoozePresent = false
+				oldHash := sha256.Sum256([]byte(encode(legacy)))
+				if !m.Record.reminderSnoozePresent || m.Record.ReminderSnoozedUntil != "" || r[0][1] != hex.EncodeToString(oldHash[:]) { return errDuplicateMutation }
 			}
 			res, err = decode[Result](r[0][0])
 			return err
@@ -469,18 +571,25 @@ func (s *service) mutate(m Mutation, history string) (res Result, e error) {
 		}
 		if old.Revision != m.Base {
 			local := m.Record
-			if !local.reminderSnoozePresent {
+            if old.Kind == "" || local.Kind == old.Kind {
+            if local.StudyTimeZone == "" { local.StudyTimeZone = old.StudyTimeZone }
+            if !local.reminderSnoozePresent {
 				local.ReminderSnoozedUntil = old.ReminderSnoozedUntil
 			}
-			local.reminderSnoozePresent = false
+			local.reminderSnoozePresent = true
+			if local.AppleAlarmBaseline == nil { local.AppleAlarmBaseline = old.AppleAlarmBaseline }
+			if local.AppleAlarmIssue == nil { local.AppleAlarmIssue = old.AppleAlarmIssue }
+			if local.AppleAlarmReview == nil { local.AppleAlarmReview = old.AppleAlarmReview }
 			if local.ProjectPlan == nil && local.Kind == "project" && old.ProjectPlan != nil {
 				local.ProjectPlan = old.ProjectPlan
 				local.Due = old.Due
 			}
-			preserveProjectSettings(local.ProjectPlan, old.ProjectPlan)
+			if !preserveProjectSettings(local.ProjectPlan, old.ProjectPlan) { return errLegacyWorkload }
+            if !validRecord(local) { return errMergedRecord }
 			if local.Priority == "" && local.Kind == "task" && old.Kind == "task" {
 				local.Priority = old.Priority
 			}
+            }
 			if equivalentRecord(local, old) {
 				res.Record = &old
 			} else {
@@ -508,11 +617,6 @@ func (s *service) mutate(m Mutation, history string) (res Result, e error) {
 				res.Conflict = &c
 			}
 		} else {
-			if old.Revision == 0 && m.Record.Source == projectStudySource {
-				if err := s.validateStudyBooking(m.Record); err != nil {
-					return err
-				}
-			}
 			var v Record
 			if isMacID(m.Record.ID) {
 				v, err = s.newMacRequest(m.Record, time.Now().UTC())
@@ -533,6 +637,9 @@ func (s *service) mutate(m Mutation, history string) (res Result, e error) {
 	return
 }
 
+var errLegacyWorkload = errors.New("workload metadata needs review")
+var errMergedRecord = errors.New("merged record is invalid; review current data")
+var errKindChange = errors.New("type conversion is stale, unsupported or needs explicit review")
 var errStudyBooking = errors.New("study booking overlaps a commitment or is invalid")
 var errMissing = errors.New("conflict not found")
 var errDuplicateMutation = errors.New("mutation ID already used for another payload")
@@ -578,6 +685,7 @@ func (s *service) resolve(id, choice string, expected int64, history string) (re
 			return errMacState
 		}
 		if choice == "local" {
+            if c.Local.ConversionIntent != "" || (current.Kind != "" && c.Local.Kind != current.Kind) { return errKindChange }
 			v, err := s.saveRecord(c.Local)
 			if err != nil {
 				return err

@@ -56,7 +56,7 @@ struct TodayView: View {
     var body: some View {
         List {
             Section { ProgressDashboard(store: store, records: profileRecords, showsHeatmap: true) }
-            let projects = profileRecords.filter { $0.kind == "project" && !$0.done && $0.projectPlan?.enabled == true && ($0.projectPlan?.items.contains { $0.completed < $0.count } ?? false) }.sorted { ($0.due.isEmpty ? "9999" : $0.due, $0.title) < ($1.due.isEmpty ? "9999" : $1.due, $1.title) }
+            let projects = profileRecords.filter { $0.kind == "project" && !$0.done }.sorted { ($0.due.isEmpty ? "9999" : $0.due, $0.title) < ($1.due.isEmpty ? "9999" : $1.due, $1.title) }
             if !projects.isEmpty {
                 Section("Active projects") {
                     ForEach(projects) { project in
@@ -76,10 +76,10 @@ struct TodayView: View {
                         VStack(alignment: .leading) {
                             Text("Did you finish \(r.title)?")
                             AdaptiveActions {
-                                Button("Yes") { var t = r; t.done = true; _ = store.edit(t) }
+                                Button("Yes") { _ = store.applyReminderAction(r, delete: false) }
                                     .buttonStyle(.borderedProminent).tint(.green)
                                     .frame(maxWidth: .infinity)
-                                Button("Postpone") { store.postponeID = r.id }
+                                Button("Postpone") { store.reminderSnoozeID = r.id }
                                     .buttonStyle(.bordered)
                                     .frame(maxWidth: .infinity)
                                 Button("Delete", role: .destructive) { deletingCompletionCheck = r }
@@ -96,7 +96,7 @@ struct TodayView: View {
                                     store.notice = "The task changed. Review it again before deleting."
                                     return
                                 }
-                                if store.edit(selected.confirmedDeletion) { deletingCompletionCheck = nil }
+                                if store.applyReminderAction(selected, delete: true) { deletingCompletionCheck = nil }
                             }
                         } message: { selected in
                             if selected.hasLinkedAppleItem { Text("The linked item is removed when an authorized Apple device syncs.") }
@@ -208,7 +208,7 @@ struct TodayView: View {
                         Button("Complete", systemImage: "circle") { var v = r; v.done = true; _ = store.edit(v) }.labelStyle(.iconOnly).buttonStyle(.plain)
                         Button { edit(r) } label: { VStack(alignment: .leading) { Text(r.title); if let priority = r.priorityLabel { Text(priority).font(.caption).foregroundStyle(.secondary) }; if !r.due.isEmpty { Text("Due " + PlannerDates.display(r.due)).font(.caption).foregroundStyle(.secondary) } } }.buttonStyle(.plain)
                         Spacer(minLength: 0)
-                        Button("Postpone") { store.postponeID = r.id }.buttonStyle(.borderless)
+                        Button("Postpone") { store.reminderSnoozeID = r.id }.buttonStyle(.borderless)
                     }
                 }
                 if phoneHome { NavigationLink(value: NativeNavigation.Route.section(.tasks)) { Label("All tasks", image: "list-todo") } }
@@ -308,7 +308,7 @@ struct DailyPlanDetail: View {
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }.buttonStyle(.plain)
                     if record.kind == "task", !record.done {
-                        Button("Postpone") { store.postponeID = record.id }.buttonStyle(.borderless)
+                        Button("Postpone") { store.reminderSnoozeID = record.id }.buttonStyle(.borderless)
                     }
                 }
             }

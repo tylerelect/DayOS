@@ -76,3 +76,5 @@ Synthetic acceptance: confirm a trash purge then tap Undo within five seconds, c
 ### Test runner follow-up
 
 `./all_test` runs portable Go, JavaScript and HTTPS tests independently of Swift installation. Only Swift-specific checks are skipped when Swift is unavailable. Install Playwright's Chromium with `python -m playwright install chromium`; no `CHROMIUM` override is needed when that browser is installed. `tests/test_browser_driver.py` covers browser discovery. `tests/purge_delay_web_test.cjs` checks the five-second purge scheduling and cancellation without a browser; `tests/planner_ui_smoke.py` additionally exercises the Undo UI against a synthetic server. See the current `DEV.md` and `FINAL_AUDIT.md` for commands and verification boundaries.
+
+Full-stack follow-up adds regression source in PlannerTests.swift, project_plan_test.go and project_plan_web_test.cjs; none was executed. Owner should first compile on the supported native/Go toolchains, then run the focused and existing full checks in a synthetic workspace. See FINAL_COMPLETION_REPORT.md for the remaining acceptance matrix.

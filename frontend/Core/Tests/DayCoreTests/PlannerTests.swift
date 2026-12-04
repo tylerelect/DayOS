@@ -77,3 +77,35 @@ struct PlannerTests {
         #expect(CalendarTaskDetection.candidates([exercise,meeting], knownIDs: [task.id], now: now).isEmpty)
     }
 }
+
+extension PlannerTests {
+    @Test func proposedIntervalsAndCivilDays() throws {
+        let at: (String) throws -> Date = { try #require(PlannerDates.instant("2026-12-04T\($0):00Z")) }
+        let a = Record(id: "exercise-a", kind: "event", title: "Exercise", start: "2026-12-04T13:45:00Z", end: "2026-12-04T14:15:00Z")
+        let b = Record(id: "exercise-b", kind: "event", title: "Exercise", start: "2026-12-04T15:00:00Z", end: "2026-12-04T16:00:00Z")
+        var fallback = Record(id: "fallback", kind: "task", title: "Other", start: "2026-12-04T16:00:00Z"); fallback.estimatedMinutes = 30
+        var allDay = Record(id: "day", kind: "event", title: "Away", start: "2026-12-05", end: "2026-12-06"); allDay.allDay = true
+        let records = [a,b,fallback,allDay]
+        let first = try at("13:30"), firstEnd = try at("14:00"), second = try at("15:00"), secondEnd = try at("15:30"), adjacent = try at("14:15"), adjacentEnd = try at("14:45"), last = try at("16:10"), lastEnd = try at("16:20")
+        #expect(PlannerDates.overlaps(records, excluding: "other", start: first, end: firstEnd, calendar: calendar).map(\.id) == [a.id])
+        #expect(PlannerDates.overlaps(records, excluding: "other", start: second, end: secondEnd, calendar: calendar).map(\.id) == [b.id])
+        #expect(PlannerDates.overlaps(records, excluding: "other", start: adjacent, end: adjacentEnd, calendar: calendar).isEmpty)
+        #expect(PlannerDates.overlaps(records, excluding: "other", start: last, end: lastEnd, calendar: calendar).map(\.id) == [fallback.id])
+        #expect(PlannerDates.overlaps(records, excluding: "other", start: first.addingTimeInterval(86400), end: firstEnd.addingTimeInterval(86400), calendar: calendar).map(\.id) == [allDay.id])
+        var detroit = Calendar(identifier: .gregorian); detroit.timeZone = try #require(TimeZone(identifier: "America/Detroit"))
+        let spring = try #require(PlannerDates.instant("2026-03-07T15:00:00Z"))
+        let next = try #require(PlannerDates.postponedDate(anchor: spring, amount: 1, unit: "Days", calendar: detroit))
+        #expect(next.timeIntervalSince(spring) == 23*3600)
+        #expect(PlannerDates.postponedDate(anchor: spring, amount: 0, unit: "Days", calendar: detroit) == nil)
+    }
+    @Test func explicitConversionDraftPreservesIdentityButNotTaskAlarm() {
+        var task = Record(id: "conversion", kind: "task", title: "Study", project: "p", due: "2026-12-04", revision: 8)
+        task.reminderSnoozedUntil = "2026-12-04T18:00:00Z"; task.priority = "high"
+        let event = task.convertedDraft(inPlace: true, start: "2026-12-04T15:00:00Z", end: "2026-12-04T16:00:00Z")
+        #expect(event.id == task.id && event.kind == "event" && event.project == task.project)
+        #expect(event.conversionIntent == "v1:task:8" && event.due.isEmpty && event.reminderSnoozedUntil == "" && event.priority == nil)
+        task.appleLink = "owned"
+        #expect(!task.canConvertInPlace)
+        #expect(task.convertedDraft(inPlace: false, start: event.start, end: event.end).appleLink == nil)
+    }
+}

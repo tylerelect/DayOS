@@ -20,3 +20,7 @@ Based on the supplied DayOS 3(3) source snapshot. No live host, user Apple accou
 ## Installation and remaining verification
 
 Preserve local pairing files and credentials separately. Extract or compare the supplied source into a clean local working directory; do not replace uncommitted work blindly. Upgrade native and server code together after reviewing and backing up the workspace. No source change can clean up the existing server conflicts until the updated backend is running and clients pull its results. Do not clear the database or pending queues. First verify synthetic cross-device imports and conflict counts, then profile large queues on an isolated iOS device. Run the current Go toolchain, Apple SDK and applicable browser tests before deploying.
+
+## Full-stack source follow-up (unverified)
+
+A narrow explicit revision-pinned task/event conversion request is supported for synced, unlinked manual records. Cross-kind stale conflicts retain submitted evidence but only server choice is permitted, followed by a fresh conversion. Approved study changes and conflict resolution are revalidated; optional studyTimeZone pins new bookings. Individual batch receipts and legacy rejection recovery remain limitations. See docs/API.md.

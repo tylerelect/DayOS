@@ -157,7 +157,8 @@ struct SettingsView: View {
                     Text(store.appleReminders.status).font(.caption).foregroundStyle(.secondary)
                     Button("Sync Apple Reminders now") { Task { await store.sync(); await store.refreshTaskNotifications(force: true) } }
                         .disabled(store.appleReminders.mode == .off)
-                    Text("Apple Reminders alerts replace DayOS local alerts for verified linked tasks. Editing a linked copy's single absolute alarm syncs as a DayOS snooze. Temporary notification Snooze actions may not change the saved alarm. Multiple or relative alarms pause sync for review. DayOS's own notification setting controls fallback alerts. Disabling integration leaves existing reminders intact.").font(.caption).foregroundStyle(.secondary)
+                    Text("Calendar event alarms remain editable in Apple Calendar; DayOS does not synchronize event alarm sets. Managed reminder alarm removal that is ambiguous remains a review case.").font(.caption).foregroundStyle(.secondary)
+                    Text("Verified future alarms on managed copies may replace local alerts. An authorized original-reminder writer can reconcile a saved single absolute alarm without changing the deadline. Recurring, read-only, location-based, relative and multiple alarms stay in Apple. Supported conflicting saved alarms can be reviewed in Conflicts; unsupported alarm sets require manual review in Apple Reminders. Temporary Apple notification Snooze is not exposed as a reliable saved alarm. DayOS keeps local fallback alerts for originals and uncertain coverage; duplicate alerts are possible. Disabling integration retains Apple items.").font(.caption).foregroundStyle(.secondary)
                 }
             case .chat:
                 Section {
@@ -315,7 +316,7 @@ private struct StorageCleanupView: View {
     private var candidates: [Record] {
         store.state.allRecords.filter { r in
             guard r.purged != true, r.id != "active-overview", r.kind != "setting", !store.pendingPurges.contains(r.id) else { return false }
-            let date = r.deleted ? r.created : (r.kind == "task" && r.done && completed && (r.recurrence ?? "").isEmpty ? (r.completedAt ?? "") : "")
+            let date = r.deleted ? r.created : (r.kind == "task" && r.done && completed && r.source != "DayOS milestone" && (r.recurrence ?? "").isEmpty ? (r.completedAt ?? "") : "")
             return date.count >= 10 && String(date.prefix(10)) < before
         }
     }
