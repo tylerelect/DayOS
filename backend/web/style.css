@@ -158,7 +158,9 @@ progress {
 }
 .heatmap {
   display: grid;
-  grid-template-columns: repeat(14,minmax(0,1fr));
+  grid-template-columns: repeat(12,minmax(0,1fr));
+  grid-template-rows: repeat(7,auto);
+  grid-auto-flow: column;
   margin: .7rem 0;
 }
 .heatmap span,.heatmap button {
@@ -166,18 +168,22 @@ progress {
   border-radius: 3px;
   background: color-mix(in srgb,currentColor 12%,transparent);
   padding: 0;
+  margin: 0;
   min-width: 0;
+  border-color: var(--border);
 }
-.heatmap .heat-1 {
+.heatmap button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.publish-preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14rem; overflow: auto; }
+.heatmap .heat-1, .heatmap-legend .heat-1 {
   background: #a7d9b0;
 }
-.heatmap .heat-2 {
+.heatmap .heat-2, .heatmap-legend .heat-2 {
   background: #67b97d;
 }
-.heatmap .heat-3 {
+.heatmap .heat-3, .heatmap-legend .heat-3 {
   background: #2d9152;
 }
-.heatmap .heat-4 {
+.heatmap .heat-4, .heatmap-legend .heat-4 {
   background: #146138;
 }
 .calendar-toolbar {
@@ -858,3 +864,9 @@ button:disabled {
 #recurrence-results .review-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 #recurrence-results .review-delete { background: Canvas; color: light-dark(#a91d27,#ff9a9d); border-color: currentColor; }
 @media (max-width: 480px) { #recurrence-results .review-group label:not(.review-toggle) { grid-template-columns: 1fr; gap: .25rem; } }
+
+.heatmap-legend { display:flex; align-items:center; gap:.35rem; flex-wrap:wrap; margin-bottom:.5rem; }
+.heatmap-legend span { width:.85rem; height:.85rem; border-radius:3px; background:color-mix(in srgb,currentColor 12%,transparent); }
+.linked-record { display:flex; flex-direction:column; gap:.25rem; align-items:flex-start; padding:.45rem 0; overflow-wrap:anywhere; }
+.linked-record > * { max-width:100%; }
+.apple-conflict-preview { white-space:pre-wrap; overflow-wrap:anywhere; }

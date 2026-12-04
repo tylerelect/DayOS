@@ -213,7 +213,7 @@ import DayCore
         let canWrite = currentMode == .writer && (store.endpoint.isEmpty || store.connected) && !store.syncing
         for (id, record) in records.sorted(by: { $0.key < $1.key }) {
             if Task.isCancelled { break }
-            guard !blocked.contains(id) else { continue }
+            guard !blocked.contains(id), !record.hasCalendarCopyReview else { continue }
             let items = existing[id] ?? []
             guard items.count <= 1 else { issues.append("Duplicate links for \(record.title)"); continue }
             let item = items.first

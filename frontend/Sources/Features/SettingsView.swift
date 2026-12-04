@@ -175,6 +175,7 @@ struct SettingsView: View {
                             let changeID = UUID()
                             notificationChangeID = changeID
                             Task {
+                                guard notificationChangeID == changeID else { return }
                                 let allowed = await TaskReminders.setEnabled(value)
                                 guard notificationChangeID == changeID else { return }
                                 if value && !allowed {

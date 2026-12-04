@@ -81,7 +81,7 @@ Add or update focused YAML flows for the particular change in `tests/maestro/`. 
 
 ## EventKit recurrence fixture
 
-Use the same dedicated simulator with local Calendar and Reminders storage and no Apple account. Run from the repository root. The fixture has a separate bundle identifier, requires a simulator, checks for local EventKit sources, and creates and removes its own named lists. It checks the 21-day lookback and two-year lookahead as well as recurrence behavior. Its app entry point replaces DayOS only in a temporary copy.
+Use the same dedicated simulator with local Calendar and Reminders storage and no Apple account. Run from the repository root. The fixture has a separate bundle identifier, requires a simulator, checks for local EventKit sources, and creates and removes its own named lists. It checks the 21-day lookback and two-year lookahead as well as recurrence behavior. The Calendar-copy fixture now also checks timezone-independent all-day fingerprints, imported title/notes and exclusive end dates, preservation of the Apple alarm and link, both concurrent versions, the durable Apple review entry, stale-choice rejection, each explicit resolution choice, unsupported recurrence preservation, committed-copy readback, duplicate-link deletion refusal, restoration after correcting a duplicate, unambiguous copy deletion, and recurring-copy deletion refusal. These checks are prepared but have not been executed for this source-only revision. Its app entry point replaces DayOS only in a temporary copy.
 
 ```bash
 : "${SIM_UDID:?Select the dedicated test simulator UDID}"

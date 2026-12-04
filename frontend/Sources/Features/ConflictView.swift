@@ -12,7 +12,9 @@ struct ConflictView: View {
             ForEach(store.appleConflicts) { record in
                 Section(record.title) {
                     Text(record.appleIssue ?? "")
-                    if record.appleResolution != nil {
+                    if record.calendarCopyNeedsManualReview {
+                        Text(record.deleted ? "Restore the DayOS item before reviewing its Calendar copy." : "Resolve the unsupported change in Calendar, then refresh.").foregroundStyle(.secondary)
+                    } else if record.appleResolution != nil {
                         Text("Waiting for an authorized Apple device").foregroundStyle(.secondary)
                     } else {
                         Button("Keep Apple version") { chooseAppleVersion("apple", record: record) }

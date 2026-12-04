@@ -13,7 +13,7 @@ import CryptoKit
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .list, .sound] }
     private func handle(_ action: String, id: String, stamp: String) {
-        guard let store, store.state.recoveryRequired != true, var r = store.records.first(where: { $0.id == id }), !r.done,
+        guard TaskReminders.enabled, let store, store.state.recoveryRequired != true, var r = store.records.first(where: { $0.id == id }), !r.done, r.appleIssue == nil,
               TaskReminders.stamp(r) == stamp, !store.unresolved.contains(where: { $0.server.id == id || $0.local.id == id }) else { return }
         switch action {
         case "dayos.yes": r.done = true; _ = store.edit(r)
@@ -73,12 +73,19 @@ import CryptoKit
     }
     static func refresh(records: [Record], force: Bool = false) async {
         guard enabled, !checking, force || Date() >= nextCheck else { return }
-        checking = true; defer { checking = false; nextCheck = Date().addingTimeInterval(5) }
+        let requestID = changeID
+        checking = true
+        defer {
+            checking = false
+            // A newer setting change must not inherit this obsolete refresh's throttle.
+            if requestID == changeID { nextCheck = Date().addingTimeInterval(5) }
+        }
         let center = UNUserNotificationCenter.current()
         let candidates = records.compactMap { r -> (Record, Date)? in PlannerDates.followUp(r).map { (r, $0) } }.sorted { $0.1 < $1.1 }
         let active = Dictionary(uniqueKeysWithValues: candidates.map { ("dayos.task." + $0.0.id, stamp($0.0)) })
         let pending = await center.pendingNotificationRequests()
         let delivered = await center.deliveredNotifications()
+        guard enabled, requestID == changeID else { return }
         let stale = pending.filter { $0.identifier.hasPrefix("dayos.task.") && active[$0.identifier] != ($0.content.userInfo["stamp"] as? String) }.map(\.identifier)
         center.removePendingNotificationRequests(withIdentifiers: stale)
         center.removeDeliveredNotifications(withIdentifiers: delivered.filter { $0.request.identifier.hasPrefix("dayos.task.") && active[$0.request.identifier] != ($0.request.content.userInfo["stamp"] as? String) }.map { $0.request.identifier })
@@ -88,12 +95,23 @@ import CryptoKit
         var slots = max(0, 60 - existing.count)
         for (r, date) in candidates {
             let id = "dayos.task." + r.id; let key = stamp(r)
-            guard enabled, slots > 0, !existing.contains(id), seen[id] != key else { continue }
+            guard enabled, requestID == changeID else { return }
+            guard slots > 0, !existing.contains(id), seen[id] != key else { continue }
             let content = UNMutableNotificationContent(); content.title = "DayOS · Completion check"; content.body = "Did you finish \(r.title)?"; content.categoryIdentifier = "dayos.task"; content.sound = .default
             content.userInfo = ["task": r.id, "stamp": key]
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, date.timeIntervalSinceNow), repeats: false)
-            do { try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger)); seen[id] = key; slots -= 1 } catch { }
+            do {
+                try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+                guard enabled, requestID == changeID else {
+                    // Disable may have finished its cleanup while the add was in flight.
+                    center.removePendingNotificationRequests(withIdentifiers: [id])
+                    center.removeDeliveredNotifications(withIdentifiers: [id])
+                    return
+                }
+                seen[id] = key; slots -= 1
+            } catch { }
         }
+        guard enabled, requestID == changeID else { return }
         UserDefaults.standard.set(seen, forKey: "DayOS.taskReminderStamps")
     }
 }

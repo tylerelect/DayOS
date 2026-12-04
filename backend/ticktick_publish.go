@@ -63,8 +63,23 @@ func (s *service) reservePublish(v tickPublishRequest, history string) (string, 
 	if err != nil {
 		return "", r, err
 	}
-	if r.Revision != v.Revision || r.Kind != "task" || r.Done || r.Deleted || r.Source == "TickTick" || strings.TrimSpace(r.Title) == "" {
+	if r.Revision != v.Revision || r.Kind != "task" || r.Done || r.Deleted || r.Purged || r.AppleIssue != "" || r.Source == "TickTick" || strings.TrimSpace(r.Title) == "" {
 		return "", Record{}, errPublishChanged
+	}
+	// A stale client may not yet know about a conflict created by another device.
+	// Check the authoritative conflict list under the same lock as the reservation.
+	conflicts, err := s.db.query("SELECT payload FROM conflicts")
+	if err != nil {
+		return "", Record{}, err
+	}
+	for _, row := range conflicts {
+		c, err := decode[Conflict](row[0])
+		if err != nil {
+			return "", Record{}, err
+		}
+		if !c.Resolved && (c.Local.ID == r.ID || c.Server.ID == r.ID) {
+			return "", Record{}, errPublishChanged
+		}
 	}
 	_, err = s.db.query("INSERT INTO tick_publish(record_id,project_id,status) VALUES(?,?,?)", v.ID, v.Project, publishUncertain)
 	return "", r, err

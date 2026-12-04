@@ -68,3 +68,33 @@ The operator logs confirm both Apple builds, 66 Swift tests, Go unit/race checks
 ## Follow-up verification — 2026-12-03
 
 After the Calendar copy, Reminders status, notification, task, and web changes, macOS and iOS SDK builds, Go checks, 66 Swift tests, process checks, and browser synchronization passed. The full script stopped on an outdated heatmap selector; the corrected planner Playwright flow then exposed a mobile overflow, which was fixed. The planner and theme browser flows passed separately after that fix. The entire script was not rerun after the final CSS change. Maestro, live provider acceptance, and Linux GTK compilation remain outstanding.
+
+
+## Source-only EventKit review — 2026-12-03
+
+The operator requested source inspection and implementation only. No tests, builds, validation scripts, smoke checks, or simulator fixtures were run in this session. The preceding results remain historical evidence for earlier revisions, not verification of the changes below.
+
+- The failing Calendar-copy fixture already read `app.records` (the pending-edit overlay). The bridge read `state.allRecords` too, but its divergent-copy path only reported a transient status rather than persisting a review. Absolute-midnight all-day fingerprints could disagree with date-only records across timezones, and a long-lived EventKit store could expose cached objects. Source changes address these risks; the precise runtime cause remains unconfirmed.
+- Calendar copies use civil-date fingerprints with legacy recognition, refreshed EventKit reads, persistent copy review metadata, pinned explicit choices, bounded comparisons and conservative manual review for unsupported changes. Original-item bridges do not consume copy decisions. The synthetic fixture now compares both stores and both resolution choices rather than relying only on status text. Full Apple values remain in Calendar, not duplicated into a second server record; simultaneous independent changes are not automatically merged.
+- Notification refreshes are fenced by the setting generation; disabled or obsolete callbacks cannot write new task actions or repopulate notification stamps. Web review fixes cover stale TickTick previews, recovery mismatches, explicit title/details, invalid completion dates, accessible/disambiguated source links and pending project records. All four existing new web regression scripts are referenced in `tests/check.sh`.
+- Estimated implementation (judgment, not measured verification): Calendar copy review 90%; fixture coverage 90%; notification controls 90%; native postpone 95%; web progress/project/source links 95%; web TickTick publishing 90%; test registration/documentation 95%; Linux GTK editing/parity 75% (not modified). Previously reported builds, 66 Swift tests, browser flows and five Maestro flows are prior operator evidence. EventKit remains unresolved until rerun; Linux GTK/Cargo, real providers, Mac analysis, physical devices and vulnerability scanning remain open. Copy review uses shared existing fields; older clients and Linux presentation need follow-up review before relying on cross-client resolution.
+
+### Second source-only pass
+
+Re-read the working diffs, fixture, pending overlay, original/copy bridge boundaries, web actions and regression registration. A changed Calendar copy blocking deletion now creates a persistent review instead of a transient status. TickTick publish reservations now reject unresolved server conflicts and Apple review records under the server lock; the existing synthetic Go regression includes these cases. Neither change was executed or verified at runtime. Full provider values remain in their respective stores; old clients, Linux review presentation, and provider-side races remain acceptance risks. No tests, builds, validation scripts, simulator sessions, deployment, commits or ZIP updates were performed.
+
+
+## Focused completion and portable validation
+
+The operator subsequently requested implementation and validation of web progress/heatmap, source/project linking, and Calendar copy reconciliation. Changes: a shared completion projection and accessible 12-by-7 grid; stable-ID project/subject picker and linked-record disclosures; stale source and removed-target guards; pure Calendar-copy decision policy; field-preserving EventKit writes, manual review for missing/ambiguous copies and invalid schedules, comparison previews and normalization guard. The isolated fixture additionally checks a newer DayOS edit invalidates a pending choice; the browser fixture exercises duplicate project/subject names and source linking.
+
+Executed on Linux: all 67 DayCore tests in 11 suites passed (Swift 6.2.1); all 12 standalone JavaScript regression scripts passed, including the focused web behavior tests and TickTick eligibility; JavaScript syntax, changed Swift source parsing and planner Python syntax passed. No Apple SDK typechecking, EventKit fixture, Maestro, full Playwright browser run, Go server test suite, Linux GTK build or production access was performed in this follow-up.
+
+Estimated source implementation (judgment): web progress and heatmap 100% for the specified scope; web source/project linking 100% for the specified scope; Calendar copy reconciliation 95%, with provider normalization, recurrence identity, alarm preservation and actual concurrent-edit handling requiring isolated EventKit verification. These are not acceptance or coverage percentages. No commit, deployment or source ZIP update.
+
+
+### Final Calendar copy hardening
+
+The last focused source pass uses bounded EventKit predicates, refuses ambiguous/detached series candidates, requires a saved matching anchor for writes to an existing recurring copy, re-reads committed copies before acknowledging saves, and uses the same identity checks for deletion. A single record deletion cannot remove a recurring series implicitly; manual series review is required. The fixture includes duplicate deletion refusal and a corrected-link deletion round trip, and a recurring-copy deletion guard. Implementation estimate: 100% of the specified conservative reconciliation and review policy; Apple SDK compilation and actual provider behavior remain unverified. A missing or unsupported copy still needs manual correction; cross-process EventKit changes between a read and a write cannot be made transactional with DayOS.
+
+Validation of this final hardening pass: Swift parser only, plus patch applicability; the new fixture cases have not been executed.

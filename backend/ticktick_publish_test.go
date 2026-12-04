@@ -80,6 +80,21 @@ func TestTickTickPublishRequiresOptInReviewAndDoesNotRetry(t *testing.T) {
 	stale := v
 	stale.Revision++
 	run(stale, approved.History, 409, "")
+	// Even a client with the current task revision must not publish while a
+	// different device has opened a server conflict or an Apple review is pending.
+	blocked := create("blocked", "Unresolved task")
+	conflicting := *blocked.Record
+	conflicting.Title = "Competing draft"
+	conflict := submit(t, s, Mutation{ID: "blocked-stale", Record: conflicting})
+	if conflict.Conflict == nil {
+		t.Fatal("expected a server conflict")
+	}
+	run(tickPublishRequest{ID: blocked.Record.ID, Revision: blocked.Record.Revision, Project: "list"}, blocked.History, 409, "")
+	appleReview := task("apple-review", "Pending Apple review")
+	appleReview.Body = "Approved text"
+	appleReview.AppleIssue = "Calendar copy changed in Apple: Pending Apple review"
+	pending := submit(t, s, Mutation{ID: "apple-review", Record: appleReview})
+	run(tickPublishRequest{ID: pending.Record.ID, Revision: pending.Record.Revision, Project: "list"}, pending.History, 409, "")
 	if calls.Load() != 0 {
 		t.Fatal("provider write without valid approval")
 	}

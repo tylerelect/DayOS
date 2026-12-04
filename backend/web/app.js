@@ -585,31 +585,22 @@ function card(r) {
         a.append(el('p', r.body));
     if (r.kind === 'overview')
         a.append(action('View overview', () => viewOverview(r)));
-    const project = records.get(r.project)?.title;
+    const linkedProject = r.project ? visibleRecords().find(p => p.id === r.project && !p.deleted && !p.purged && ['project', 'subject'].includes(p.kind)) : null;
+    const project = r.project ? (linkedProject?.title || 'Project unavailable') : '';
     a.append(el('small', [r.due && 'Due ' + r.due, r.start && (isAllDay(r) ? 'All day · ' + dayKey(validDate(r.start)) : validDate(r.start)?.toLocaleString()), r.priority && r.priority !== 'none' && 'Priority ' + r.priority, project, r.source, r.model].filter(Boolean).join(' · ')));
     if (r.kind === 'overview') {
         const details = generationDetails(r);
         if (details)
             a.append(details);
     }
-    if (r.kind === 'project') {
-        const linked = [...records.values()].filter(item => item.project === r.id && !item.deleted && !item.purged).sort((x, y) => x.title.localeCompare(y.title) || x.id.localeCompare(y.id));
-        const details = el('details');
-        details.append(el('summary', `${linked.length} linked records`));
-        for (const item of linked) {
-            if (item.kind === 'task') details.append(action(item.title, () => taskDialog(item)));
-            else if (item.kind === 'event') details.append(action(item.title, () => eventDialog(item)));
-            else details.append(el('p', item.title));
-        }
-        a.append(details);
-    }
+    if (['project', 'subject'].includes(r.kind)) a.append(linkedRecordsDisclosure(r));
     if (r.kind === 'event')
         a.append(action('Edit', () => eventDialog(r)));
     if (r.kind === 'task') {
         a.append(action(r.done ? 'Reopen' : 'Complete', () => mutate({ ...r, done: !r.done })));
         if (!r.done)
             a.append(action('Postpone / schedule', () => taskDialog(r, true)));
-        if (!r.done && tickPublishEnabled && r.source !== 'TickTick')
+        if (tickPublishEligible(r))
             a.append(action('Copy to TickTick', () => tickPublishDialog(r)));
     }
     if (r.kind === 'source')
@@ -633,24 +624,73 @@ function card(r) {
     a.append(deleteControl(r));
     return a;
 }
+// Project and subject links always use stable IDs, including offline edits.
+function projectPickerRows(rows, selected = '') {
+    const projects = rows.filter(r => !r.deleted && !r.purged && ['project', 'subject'].includes(r.kind))
+        .sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+    const counts = new Map();
+    for (const p of projects) counts.set(p.title, (counts.get(p.title) || 0) + 1);
+    const options = [{ id: '', label: 'None' }, ...projects.map(p => ({ id: p.id,
+        label: counts.get(p.title) > 1 ? `${p.title} · ${p.source || p.kind} · ${p.id.slice(-6)}` : p.title }))];
+    // Preserve the old ID even if a project is deleted, absent or not yet synchronized.
+    if (selected && !projects.some(p => p.id === selected)) options.push({ id: selected, label: 'Existing project (unavailable)' });
+    return options;
+}
+function linkedProjectRecords(rows, id) {
+    return rows.filter(r => r.id !== id && r.project === id && !r.deleted && !r.purged && ['task', 'event', 'source'].includes(r.kind))
+        .sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+}
+function populateProjectPicker(select, selected) {
+    for (const row of projectPickerRows(visibleRecords(), selected)) {
+        const option = el('option', row.label); option.value = row.id; select.append(option);
+    }
+    select.value = selected || '';
+}
+function projectLinkError(rows, previous, selected) {
+    if (!selected || selected === previous) return '';
+    return rows.some(r => r.id === selected && !r.deleted && !r.purged && ['project', 'subject'].includes(r.kind))
+        ? '' : 'The selected project is no longer available. Choose another project.';
+}
+function linkedRecordsDisclosure(record, rows = visibleRecords()) {
+    const linked = linkedProjectRecords(rows, record.id), details = el('details');
+    details.append(el('summary', `${linked.length} linked records`));
+    for (const item of linked) {
+        const row = el('div'); row.className = 'linked-record';
+        row.append(el('small', `${item.kind}${item.source ? ' · ' + item.source : ''}`));
+        if (item.kind === 'task') row.append(action(item.title, () => taskDialog(item)));
+        else if (item.kind === 'event') row.append(action(item.title, () => eventDialog(item)));
+        else {
+            const content = el('details'); content.append(el('summary', item.title), el('p', item.body || 'No details.'));
+            row.append(content, action('Link project', () => linkSourceDialog(item)));
+        }
+        details.append(row);
+    }
+    return details;
+}
 function linkSourceDialog(record) {
     const dialog = $('task-dialog');
     dialog.replaceChildren();
     const select = el('select');
-    const none = el('option', 'None'); none.value = ''; select.append(none);
-    for (const project of [...records.values()].filter(r => !r.deleted && !r.purged && ['project', 'subject'].includes(r.kind)).sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id))) {
-        const option = el('option', project.title); option.value = project.id; select.append(option);
-    }
-    select.value = record.project || '';
-    const status = el('p');
+    select.id = 'source-project-select';
+    const label = el('label', 'Project / subject'); label.htmlFor = select.id;
+    populateProjectPicker(select, record.project);
+    const status = el('p'); status.setAttribute('role', 'status');
     const save = action('Save', async () => {
+        const rows = visibleRecords(), current = rows.find(r => r.id === record.id);
+        if (!current || current.revision !== record.revision || current.deleted || current.purged || queued(record.id) ||
+            [...conflicts.values()].some(c => !c.resolved && (c.local.id === record.id || c.server.id === record.id))) {
+            status.textContent = 'Source changed. Close and reopen to review the current version.'; return;
+        }
+        const error = projectLinkError(rows, record.project, select.value);
+        if (error) { status.textContent = error; return; }
+        if (select.value === (record.project || '')) { dialog.close(); return; }
         save.disabled = true;
         try {
             if (await mutate({ ...record, project: select.value })) dialog.close();
             else status.textContent = 'Link not saved. Check sync or recovery.';
         } finally { save.disabled = false; }
     });
-    dialog.append(el('h2', 'Link source to project'), el('p', record.title), el('label', 'Project / subject'), select, save, action('Cancel', () => dialog.close()), status);
+    dialog.append(el('h2', 'Link source to project'), el('p', record.title), label, select, save, action('Cancel', () => dialog.close()), status);
     dialog.showModal();
 }
 function deleteControl(record, close) {
@@ -761,7 +801,7 @@ function render() {
     lastRenderedCursor = cursor;
     lastRenderDay = dayKey(new Date());
     const visible = visibleRecords(), all = visible.filter(r => !r.deleted && !r.purged && profileVisible(r)), items = $('items');
-    const appleIssues = [...records.values()].filter(r => r.appleIssue);
+    const appleIssues = visible.filter(r => !r.purged && r.appleIssue);
     const conflictCount = [...conflicts.values()].filter(c => !c.resolved).length + appleIssues.length;
     const badgeCount = conflictCount + (recoveryRequired ? 1 : 0) + recovery.filter(r => !r.choice).length;
     const settingsButton = document.querySelector('#nav [data-kind=settings]');
@@ -835,13 +875,20 @@ function render() {
             items.append(el('p', 'No unresolved conflicts.'));
         for (const r of appleIssues) {
             const a = el('article');
-            a.append(el('h2', (r.deleted ? 'Deleted record: ' : '') + r.title), el('p', r.appleIssue));
-            for (const resolution of ['apple', 'dayos'])
+            const preview = el('p', r.appleIssue); preview.className = 'apple-conflict-preview';
+            a.append(el('h2', (r.deleted ? 'Deleted record: ' : '') + r.title), preview);
+            const copyIssue = r.appleIssue.startsWith('Calendar copy changed in Apple: ') || r.appleIssue.startsWith('Apple Calendar copy change cannot be represented safely: ');
+            const manualCopyReview = copyIssue && (r.deleted || r.appleIssue.startsWith('Apple Calendar copy change cannot be represented safely: '));
+            if (manualCopyReview)
+                a.append(el('p', r.deleted ? 'Restore the DayOS item before reviewing its Calendar copy.' : 'Resolve the unsupported change in Calendar, then refresh.'));
+            else if (r.appleResolution || queued(r.id))
+                a.append(el('p', 'Waiting for an authorized Apple device.'));
+            else for (const resolution of ['apple', 'dayos'])
                 a.append(action(resolution === 'apple' ? 'Keep Apple version' : 'Keep DayOS version', async () => {
                     if (busy || writing || recoveryRequired) return;
                     if (resolution === 'dayos' && r.deleted && !confirm(r.appleRecurringReminder ? 'Delete the entire Apple Reminders series?' : 'Delete this changed item from Apple?')) return;
                     const current = records.get(r.id);
-                    if (!current || current.revision !== r.revision) {
+                    if (!current || queued(r.id) || current.revision !== r.revision || current.appleObserved !== r.appleObserved || current.appleIssue !== r.appleIssue || current.appleResolution) {
                         syncStatus('Record changed. Review the current Apple issue before choosing.');
                         return;
                     }
@@ -1366,37 +1413,58 @@ function refreshPrompts() {
 
 // ── Progress, appearance and academics ──
 
+// Only real, recorded ISO timestamps contribute to the heatmap, matching DayCore.
+function completionInstant(value) {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return null;
+    const civil = new Date(value.slice(0, 10) + 'T00:00:00Z'), date = new Date(value);
+    if (!Number.isFinite(+civil) || civil.toISOString().slice(0, 10) !== value.slice(0, 10) || !Number.isFinite(+date)) return null;
+    return date;
+}
+function completionActivity(rows, reference = new Date()) {
+    const tasks = rows.filter(r => r.kind === 'task' && !r.deleted && !r.purged), done = tasks.filter(r => r.done);
+    const localDay = new Date(reference); localDay.setHours(0, 0, 0, 0);
+    const days = Array.from({ length: 84 }, (_, i) => dayKey(addDays(localDay, i - 83)));
+    const byDay = new Map(days.map(key => [key, []]));
+    let undated = 0;
+    for (const task of done) {
+        const date = completionInstant(task.completedAt);
+        if (!date) { undated++; continue; }
+        byDay.get(dayKey(date))?.push(task);
+    }
+    for (const matches of byDay.values()) matches.sort((a, b) => +completionInstant(a.completedAt) - +completionInstant(b.completedAt) || a.id.localeCompare(b.id));
+    const today = dayKey(localDay), overdue = tasks.filter(r => !r.done && r.due && r.due < today).length;
+    return { total: tasks.length, complete: done.length, overdue, undated, days, byDay };
+}
 function renderProgress(all, items) {
-    const tasks = all.filter(r => r.kind === 'task'), done = tasks.filter(r => r.done), a = el('article');
-    const today = dayKey(new Date()), overdue = tasks.filter(r => !r.done && r.due && r.due < today).length;
-    a.append(el('h2', 'Progress'), el('p', `${done.length} of ${tasks.length} tasks complete · ${tasks.length - done.length} open · ${overdue} overdue`));
-    const bar = el('progress');
-    bar.max = Math.max(1, tasks.length);
-    bar.value = done.length;
+    const activity = completionActivity(all), a = el('article');
+    a.append(el('h2', 'Progress'), el('p', `${activity.complete} of ${activity.total} tasks complete · ${activity.total - activity.complete} open · ${activity.overdue} overdue`));
+    const bar = el('progress'); bar.max = Math.max(1, activity.total); bar.value = activity.complete;
     bar.setAttribute('aria-label', 'Task completion');
     a.append(bar, el('h3', 'Completion activity · last 84 days'));
-    const counts = new Map();
-    for (const r of done) {
-        const d = validDate(r.completedAt);
-        if (d)
-            counts.set(dayKey(d), (counts.get(dayKey(d)) || 0) + 1);
-    }
-    const grid = el('div');
-    grid.className = 'heatmap';
-    for (let i = 83; i >= 0; i--) {
-        const date = dayKey(addDays(new Date(), -i)), n = counts.get(date) || 0, b = action('', () => {
+    const grid = el('div'); grid.className = 'heatmap'; grid.setAttribute('role', 'group');
+    grid.setAttribute('aria-label', 'Daily completions, oldest to newest');
+    for (const date of activity.days) {
+        const matches = activity.byDay.get(date), n = matches.length;
+        const b = action('', () => {
             const dialog = $('task-dialog');
-            dialog.replaceChildren(el('h2', 'Completed ' + date));
-            const matches = done.filter(r => r.completedAt && dayKey(validDate(r.completedAt)) === date);
-            dialog.append(...(matches.length ? matches.map(r => el('p', r.title)) : [el('p', 'No recorded completions.')]), action('Close', () => dialog.close()));
-            dialog.showModal();
+            dialog.replaceChildren(el('h2', 'Completed ' + date), el('p', `${n} recorded completion${n === 1 ? '' : 's'}`));
+            if (matches.length) {
+                const list = el('ul');
+                for (const task of matches) list.append(el('li', task.title));
+                dialog.append(list);
+            } else dialog.append(el('p', 'No recorded completions.'));
+            dialog.append(action('Close', () => dialog.close())); dialog.showModal();
         });
-        b.className = 'heat-' + Math.min(n, 4);
-        b.title = `${date}: ${n} completed`;
-        b.setAttribute('aria-label', b.title);
-        grid.append(b);
+        b.className = 'heat-' + Math.min(n, 4); b.title = `${date}: ${n} completed`;
+        b.dataset.date = date; b.setAttribute('aria-label', b.title); grid.append(b);
     }
-    a.append(grid, el('small', 'Historical completions without a recorded date are not plotted.'));
+    const legend = el('div'); legend.className = 'heatmap-legend';
+    legend.setAttribute('aria-label', 'Color scale: zero to four or more completions');
+    legend.append(el('small', 'Fewer'));
+    for (let n = 0; n <= 4; n++) { const swatch = el('span'); swatch.className = 'heat-' + n; swatch.setAttribute('aria-hidden', 'true'); legend.append(swatch); }
+    legend.append(el('small', 'More'));
+    a.append(grid, legend);
+    if (activity.undated) a.append(el('small', `${activity.undated} historical completion${activity.undated === 1 ? '' : 's'} without a valid recorded date not plotted.`));
     items.append(a);
 }
 // One palette drives the actual buttons, swatches, and live custom color preview.
@@ -1514,6 +1582,7 @@ function renderAcademics(all, items) {
         const tasks = all.filter(r => r.kind === 'task' && r.project === subject.id && !r.parent);
         section.append(el('h2', `${subject.title} · ${tasks.filter(r => r.done).length}/${tasks.length} complete`), action('Edit subject', async () => { const title = prompt('Subject name', subject.title); if (title?.trim())
             await mutate({ ...subject, title: title.trim() }); }), action('New assignment / exam', () => taskDialog({ ...newRecord('task', '', '', ''), project: subject.id })));
+        section.append(linkedRecordsDisclosure(subject));
         for (const task of tasks) {
             const a = card(task);
             a.append(action('Plan study session', () => { const now = new Date(); taskDialog({ ...newRecord('task', 'Study: ' + task.title, '', ''), project: subject.id, parent: task.id, start: now.toISOString(), end: new Date(+now + 3600000).toISOString(), estimatedMinutes: 60 }); }));
@@ -1841,13 +1910,8 @@ function taskDialog(r, postpone = false, proposedMove = false) {
     priorityLabel.append(priority);
     form.append(priorityLabel);
     const project = el('select'), pl = el('label', 'Subject / project');
-    for (const p of [{ id: '', title: 'None' }, ...[...records.values()].filter(p => !p.deleted && ['subject', 'project'].includes(p.kind))]) {
-        const duplicates = [...records.values()].filter(x=>!x.deleted && ['subject','project'].includes(x.kind) && x.title===p.title);
-        const o = el('option', duplicates.length>1 ? p.title+' · '+(p.source||p.kind)+' · '+p.id.slice(-6) : p.title);
-        o.value = p.id;
-        project.append(o);
-    }
-    project.value = r.project;
+    project.id = 'task-project-select'; pl.htmlFor = project.id;
+    populateProjectPicker(project, r.project);
     pl.append(project);
     form.append(pl);
     const local = d => d ? dayKey(d) + 'T' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') : '';
@@ -1883,6 +1947,8 @@ function taskDialog(r, postpone = false, proposedMove = false) {
     form.append(save, action('Cancel', () => dialog.close()));
     form.onsubmit = async (e) => {
         e.preventDefault();
+        const linkError = projectLinkError(visibleRecords(), r.project, project.value);
+        if (linkError) { error.textContent = linkError; return; }
         const a = validDate(start.value), b = validDate(end.value);
         if ((!!a !== !!b) || (a && b <= a)) {
             error.textContent = 'Choose a valid start and end.';
@@ -1935,51 +2001,86 @@ async function tickDialog() {
 }
 
 async function refreshTickPublishAvailability() {
+    tickPublishEnabled = false;
     if (!token) return;
+    const sessionToken = token;
     try {
         const response = await fetch('/api/ticktick/status', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000) });
         if (!response.ok) return;
         const data = await response.json();
+        if (token !== sessionToken) return;
         tickPublishEnabled = data.publishEnabled === true;
         if (kind === 'task') render();
     } catch {}
 }
 
+// Explicit publish must refer to the same acknowledged revision and workspace shown in the preview.
+function tickPublishEligible(record) {
+    const current = records.get(record.id);
+    return !!(token && history && tickPublishEnabled && !recoveryRequired && current && current.kind === 'task' && !current.deleted && !current.purged && !current.done && current.source !== 'TickTick' && !current.appleIssue && current.title.trim() && current.revision > 0 && current.revision === record.revision && current.title === record.title && current.body === record.body && !queued(record.id) && ![...conflicts.values()].some(c => !c.resolved && (c.local.id === record.id || c.server.id === record.id)));
+}
 async function tickPublishDialog(record) {
+    if (!tickPublishEligible(record)) { syncStatus('Sync the task and review any conflicts before opening a TickTick preview.'); return; }
+    const approvedHistory = history, approvedToken = token;
     const dialog = $('task-dialog');
     dialog.replaceChildren();
     const status = el('p', 'Loading eligible TickTick lists…');
-    const select = el('select');
+    status.setAttribute('role', 'status');
+    const select = el('select'); select.id = 'tick-publish-project';
+    const label = el('label', 'TickTick list'); label.htmlFor = select.id;
     select.append(el('option', 'Choose a list'));
     select.options[0].value = '';
+    select.disabled = true;
+    let sending = false, finished = false;
     const publish = action('Publish new copy', async () => {
-        if (!select.value || publish.disabled) return;
-        publish.disabled = true;
+        if (!select.value || publish.disabled || sending || finished) return;
+        if (approvedHistory !== history || approvedToken !== token || !tickPublishEligible(record)) {
+            status.textContent = 'The task or workspace changed. Close this preview and review the current version.';
+            finished = true; publish.disabled = true; select.disabled = true;
+            return;
+        }
+        if (busy || writing) { status.textContent = 'Sync is in progress. Try again shortly.'; return; }
+        sending = true;
+        publish.disabled = true; select.disabled = true;
         status.textContent = 'Publishing…';
         try {
-            const response = await fetch('/api/ticktick/publish', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'DayOS-History': history }, body: JSON.stringify({ id: record.id, revision: record.revision, project: select.value }), cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(20000) });
+            const response = await fetch('/api/ticktick/publish', { method: 'POST', headers: { Authorization: 'Bearer ' + approvedToken, 'Content-Type': 'application/json', 'DayOS-History': history }, body: JSON.stringify({ id: record.id, revision: record.revision, project: select.value }), cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(20000) });
+            if (response.status === 412) {
+                pauseForRecovery(); finished = true;
+                status.textContent = 'The workspace changed. Review Recovery before publishing.';
+                return;
+            }
             const data = await response.json().catch(() => ({}));
-            if (!response.ok) throw Error(data.error || 'TickTick publish failed (HTTP ' + response.status + ')');
+            if (!response.ok || !['published', 'denied', 'uncertain'].includes(data.status)) throw Error('TickTick publish was not confirmed');
             status.textContent = data.status === 'published' ? 'This copy was published to TickTick.' : data.status === 'uncertain' ? 'TickTick did not confirm the result. Check the destination list; DayOS will not send this copy again.' : 'TickTick denied the copy. Check token permissions and the destination list.';
-            publish.disabled = data.status !== 'denied';
+            finished = data.status !== 'denied';
         } catch (e) {
-            status.textContent = e.message;
             // Any failed request may follow a provider-side create; never retry it automatically.
+            finished = true;
             publish.disabled = true;
             status.textContent = 'TickTick did not confirm the result. Check the destination list before trying again; DayOS will not retry automatically.';
+        } finally {
+            sending = false;
+            select.disabled = finished;
+            publish.disabled = finished || !select.value;
         }
     });
-    dialog.append(el('h2', 'Copy to TickTick'), el('p', record.title), el('small', 'Your title and details are sent as a new task. Dates and other fields stay in DayOS.'), select, publish, action('Close', () => dialog.close()), status);
+    publish.disabled = true;
+    select.onchange = () => { publish.disabled = sending || finished || !select.value; };
+    dialog.append(el('h2', 'Copy to TickTick'), el('p', record.title));
+    if (record.body) { const preview = el('p', record.body); preview.className = 'publish-preview'; dialog.append(preview); }
+    dialog.append(el('small', 'Your title and details are sent as a new task. Dates and other fields stay in DayOS.'), label, select, publish, action('Close', () => dialog.close()), status);
     dialog.showModal();
     try {
-        const response = await fetch('/api/ticktick/publish/projects', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000) });
+        const response = await fetch('/api/ticktick/publish/projects', { headers: { Authorization: 'Bearer ' + approvedToken }, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000) });
         const projects = await response.json().catch(() => []);
-        if (!response.ok) throw Error('Could not load TickTick lists (HTTP ' + response.status + ')');
+        if (!response.ok || !Array.isArray(projects)) throw Error('Could not load TickTick lists (HTTP ' + response.status + ')');
         for (const project of projects) {
-            if (typeof project?.id !== 'string' || typeof project?.name !== 'string') continue;
+            if (typeof project?.id !== 'string' || !project.id || typeof project?.name !== 'string') continue;
             const option = el('option', project.name); option.value = project.id; select.append(option);
         }
-        status.textContent = projects.length ? 'Choose a destination list.' : 'No eligible TickTick lists are available.';
+        select.disabled = select.options.length <= 1;
+        status.textContent = select.disabled ? 'No eligible TickTick lists are available.' : 'Choose a destination list.';
     } catch (e) {
         status.textContent = e.message;
     }

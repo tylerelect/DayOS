@@ -35,6 +35,15 @@ public struct Record: Codable, Identifiable, Equatable, Sendable {
     public var appleDeleteSeries: Bool?
     public var appleOriginalRemoved: Bool?
 
+    /// The copy and original-item bridges share the existing review fields on the wire.
+    public var hasCalendarCopyReview: Bool {
+        appleIssue?.hasPrefix("Calendar copy changed in Apple: ") == true ||
+        appleIssue?.hasPrefix("Apple Calendar copy change cannot be represented safely: ") == true
+    }
+    public var calendarCopyNeedsManualReview: Bool {
+        hasCalendarCopyReview && (deleted || appleIssue?.hasPrefix("Apple Calendar copy change cannot be represented safely: ") == true)
+    }
+
     public var hasLinkedAppleItem: Bool { appleBaseline != nil || appleLink != nil }
     public var priorityLabel: String? {
         guard let priority, ["low", "medium", "high"].contains(priority) else { return nil }

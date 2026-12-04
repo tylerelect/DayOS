@@ -28,3 +28,35 @@ public enum AppleReconciliation: Equatable, Sendable {
             previous.appleBaseline == current && !next.done && !previous.due.isEmpty && next.due > previous.due
     }
 }
+
+/// Calendar copies use their own baseline and a choice pinned to both versions.
+/// This policy is independent of EventKit and cannot authorize an unsafe import.
+public enum AppleCopyReconciliation: Equatable, Sendable {
+    case acknowledge, importApple, writeApple, review
+
+    /// Encode the complete reviewed pair and its identity without delimiter ambiguity.
+    /// The EventKit adapter hashes this payload; a changed identity or baseline must
+    /// invalidate an old choice even if the visible title and dates are identical.
+    public static func reviewPayload(recordID: String, desired: String, observed: String,
+                                     baseline: String?, calendarID: String, itemID: String,
+                                     eventID: String, occurrence: String?, timeZone: String?) -> String {
+        [recordID, desired, observed, baseline ?? "", calendarID, itemID, eventID,
+         occurrence ?? "", timeZone ?? ""].map { "\($0.utf8.count):" + $0 }.joined()
+    }
+
+    public static func decide(
+        desired: String, observed: String, appleUnchanged: Bool,
+        dayOSUnchanged: Bool, reviewing: Bool, pinnedChoice: String?,
+        representable: Bool, safeToWrite: Bool
+    ) -> Self {
+        if desired == observed { return .acknowledge }
+        if reviewing {
+            if pinnedChoice == "apple", representable { return .importApple }
+            if pinnedChoice == "dayos", representable, safeToWrite { return .writeApple }
+            return .review
+        }
+        if appleUnchanged, safeToWrite { return .writeApple }
+        if dayOSUnchanged, representable { return .importApple }
+        return .review
+    }
+}

@@ -199,7 +199,8 @@ final class AppStore {
 
     func publishTickCopy(_ approved: Record, project: String) async throws -> TickPublishStatus {
         guard !syncing, tickPublishEnabled, state.recoveryRequired != true, let history = state.history,
-              state.records[approved.id] == approved,
+              state.records[approved.id] == approved, approved.appleIssue == nil,
+              !unresolved.contains(where: { $0.local.id == approved.id || $0.server.id == approved.id }),
               !state.pending.contains(where: { $0.record.id == approved.id }) else {
             throw AppError(message: "Sync the task, then reopen this preview to confirm the current version.")
         }
@@ -235,6 +236,8 @@ final class AppStore {
             try persistEdit(imported)
             return
         }
+        // A copy decision is not permission to overwrite the separately linked original.
+        guard !local.hasCalendarCopyReview else { return }
         let current = try digest(local)
         let canWrite = writer && (endpoint.isEmpty || connected)
         let before = local
@@ -343,7 +346,7 @@ final class AppStore {
     var reminderRecords: [Record] {
         guard state.recoveryRequired != true else { return [] }
         let ids = Set(unresolved.flatMap { [$0.local.id, $0.server.id] })
-        return records.filter { !ids.contains($0.id) }
+        return records.filter { !ids.contains($0.id) && $0.appleIssue == nil }
     }
     var unresolved: [Conflict] { state.conflicts.values.filter { !$0.resolved }.sorted { $0.id < $1.id } }
     var activeOverview: Record? {

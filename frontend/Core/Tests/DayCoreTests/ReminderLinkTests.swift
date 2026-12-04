@@ -59,3 +59,60 @@ struct ReminderLinkTests {
         #expect(ReminderLink(url: link.url) == link)
     }
 }
+
+struct CalendarCopyReconciliationTests {
+    @Test func reviewPinIncludesIdentityAndBaseline() {
+        func payload(record: String = "record", desired: String = "local", observed: String = "apple",
+                     baseline: String? = "base", calendar: String = "calendar", item: String = "item",
+                     event: String = "event", occurrence: String? = "anchor", zone: String? = "UTC") -> String {
+            AppleCopyReconciliation.reviewPayload(recordID: record, desired: desired, observed: observed,
+                baseline: baseline, calendarID: calendar, itemID: item, eventID: event,
+                occurrence: occurrence, timeZone: zone)
+        }
+        let original = payload()
+        for changed in [payload(record: "other"), payload(desired: "new local"), payload(observed: "new Apple"),
+                        payload(baseline: nil), payload(calendar: "other"), payload(item: "replacement"),
+                        payload(event: "replacement"), payload(occurrence: "next"), payload(zone: "Europe/Paris")] {
+            #expect(changed != original)
+        }
+        #expect(payload() == original)
+        #expect(payload(desired: "a|b", observed: "c") != payload(desired: "a", observed: "b|c"))
+    }
+
+    @Test func reviewSurvivesPendingOverlayEncoding() throws {
+        var record = Record(id: "copy", kind: "event", title: "Local title")
+        record.appleIssue = "Calendar copy changed in Apple: Local title"
+        record.appleObserved = "copy-review-v2-synthetic"
+        record.appleCopyBaseline = "previous"
+        record.appleResolution = "dayos"
+        var state = SyncState()
+        state.edit(record)
+        let restored = try JSONDecoder().decode(SyncState.self, from: JSONEncoder().encode(state))
+        #expect(restored.allRecords.first == record)
+        #expect(restored.allRecords.first?.hasCalendarCopyReview == true)
+        #expect(restored.allRecords.first?.appleResolution == "dayos")
+    }
+
+    @Test func baselineAndPinnedChoices() {
+        func decision(_ desired: String = "local", _ observed: String = "apple", appleUnchanged: Bool = false, dayOSUnchanged: Bool = false, reviewing: Bool = false, choice: String? = nil, representable: Bool = true, safe: Bool = true) -> AppleCopyReconciliation {
+            AppleCopyReconciliation.decide(desired: desired, observed: observed,
+                appleUnchanged: appleUnchanged, dayOSUnchanged: dayOSUnchanged,
+                reviewing: reviewing, pinnedChoice: choice, representable: representable, safeToWrite: safe)
+        }
+        #expect(decision("same", "same", reviewing: true) == .acknowledge)
+        #expect(decision(appleUnchanged: true) == .writeApple)
+        #expect(decision(dayOSUnchanged: true) == .importApple)
+        #expect(decision() == .review)
+        #expect(decision(appleUnchanged: true, reviewing: true) == .review)
+        #expect(decision(reviewing: true, choice: "apple") == .importApple)
+        #expect(decision(reviewing: true, choice: "dayos") == .writeApple)
+        #expect(decision(reviewing: true, choice: "dayos", safe: false) == .review)
+        #expect(decision(reviewing: true, choice: "dayos", representable: false) == .review)
+        #expect(decision(reviewing: true, choice: "apple", representable: false) == .review)
+        #expect(decision(dayOSUnchanged: true, representable: false) == .review)
+        #expect(decision(appleUnchanged: true, safe: false) == .review)
+        // A task's local schedule edit may be written when Apple is unchanged;
+        // Apple schedule changes must not be converted into a task deadline.
+        #expect(decision(appleUnchanged: true, representable: false) == .writeApple)
+    }
+}
