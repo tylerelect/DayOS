@@ -15,6 +15,7 @@ Use this guide from the root of the DayOS source checkout. Commands in separate 
 | Linux Rust check | Ubuntu desktop | `(cd frontend/linux && cargo check)` |
 | Linux Rust unit tests | Ubuntu desktop | `(cd frontend/linux && cargo test)` |
 | Linux release build | Ubuntu desktop | `(cd frontend/linux && cargo build --release)` |
+| Run Linux desktop | Ubuntu desktop | `(cd frontend/linux && cargo run --release)` |
 | Linux desktop installation | Ubuntu desktop | `(cd frontend/linux && ./install-user.sh)` |
 | Open Apple project | Mac | `(cd frontend && xcodegen generate && open DayOS.xcodeproj)` |
 | Update deployed server and web UI | DayOS LXC console | `/usr/local/sbin/dayos-daily-update` |
