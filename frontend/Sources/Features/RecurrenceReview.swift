@@ -163,7 +163,7 @@ struct RecurrenceReview: View {
                     Button("Ignore suggestion") { navigation.choose(.dismissed) }
                 }
                 Button("Delete activity…", role: .destructive) { confirmDelete = true }
-                .confirmationDialog("Delete recurring activity?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                .confirmationDialog("Are you sure you want to delete \(candidate.title)?", isPresented: $confirmDelete, titleVisibility: .visible) {
                     Button("Delete from DayOS and Apple apps", role: .destructive) { navigation.choose(.deleted) }
                     Button("Cancel", role: .cancel) {}
                 } message: {

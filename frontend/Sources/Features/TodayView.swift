@@ -118,6 +118,12 @@ struct TodayView: View {
                                             RecurrenceRow(candidate: candidate, decision: RecurrenceAnalysis.decision(for: candidate, records: store.records))
                                             Text(candidate.context).font(.caption).foregroundStyle(.secondary).padding(.leading, 16)
                                         }
+                                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                            Button("Ignore", systemImage: "eye.slash") {
+                                                do { try store.persistEdit(RecurrenceAnalysis.reviewRecord(for: candidate, decision: "dismissed", records: store.state.allRecords)) }
+                                                catch { store.notice = error.localizedDescription }
+                                            }.tint(.gray)
+                                        }
                                     }
                                 }
                             }

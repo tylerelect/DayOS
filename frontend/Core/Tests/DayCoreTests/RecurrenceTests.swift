@@ -111,4 +111,14 @@ struct RecurrenceTests {
         #expect(groups.count == 1 && group.candidates.map(\.id) == [first.id, second.id].sorted())
         #expect(group.occurrenceCount == 3)
     }
+    @Test func activityGroupsSortByNextOccurrenceDate() throws {
+        let base = try #require(analyze(events(["2026-12-01", "2026-12-08"], title: "Holiday")).first)
+        func candidate(_ title: String, _ date: String) -> RecurrenceAnalysis.Candidate {
+            var occurrence = base.occurrences[0]
+            occurrence = .init(id: title, title: title, date: date, time: nil, future: true, gapDays: nil, kind: "event")
+            return .init(id: "review-\(title)", title: title, variations: [title], context: "Calendar", occurrences: [occurrence], historicalDays: 1, pattern: "Annual", confidence: "Low", irregularities: [], approximateTime: nil, rule: nil, nextDate: nil)
+        }
+        let groups = RecurrenceAnalysis.activityGroups([candidate("Christmas", "2026-12-25"), candidate("April Fools", "2026-04-01"), candidate("Birthday", "2026-02-03")])
+        #expect(groups.map(\.title) == ["Birthday", "April Fools", "Christmas"])
+    }
 }

@@ -8,6 +8,7 @@ struct PlannerCalendar: View {
     @State private var date = Date()
     @AppStorage("DayOS.calendarView") private var mode = "Month"
     @State private var width: CGFloat = 320
+    @State private var deletion: Record?
     @Environment(\.dynamicTypeSize) private var dynamicType
     private let modes = ["Month", "Day", "2 days", "3 days", "Week", "List"]
     private var dayCount: Int {
@@ -73,7 +74,7 @@ struct PlannerCalendar: View {
                     }
                     daySection(date)
                 } else if mode != "List" {
-                    CalendarTimeline(dates: days, records: profileRecords, edit: edit, move: move, availableWidth: max(1, width - 32))
+                    CalendarTimeline(dates: days, records: profileRecords, edit: edit, move: move, delete: { deletion = $0 }, availableWidth: max(1, width - 32))
                     Text("Agenda & deadlines").font(.headline)
                     ForEach(days, id: \.self) { day in daySection(day) }
                 } else {
@@ -85,7 +86,18 @@ struct PlannerCalendar: View {
                     }
                 }
             }.padding()
-        }.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .fullScreenCover(item: $deletion) { record in
+            RecordDeleteConfirmation(record: record, cancel: { deletion = nil }) {
+                guard store.canEditCurrent(record) else {
+                    store.notice = "The record changed. Review it again before deleting."
+                    deletion = nil
+                    return
+                }
+                if store.edit(record.confirmedDeletion) { deletion = nil }
+            }
+        }
     }
     private func daySection(_ day: Date) -> some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -110,6 +122,10 @@ struct PlannerCalendar: View {
                     if record.kind == "event" && store.canEditCurrent(record) { Button("Move", systemImage: "arrow.right.circle") { store.postponeID = record.id }.labelStyle(.iconOnly) }
                     Button("Edit", systemImage: "pencil") { edit(record) }.labelStyle(.iconOnly)
                 }
+                .contentShape(Rectangle())
+                .simultaneousGesture(DragGesture(minimumDistance: 25).onEnded { value in
+                    if value.startLocation.x >= width - 34, trailingDeleteSwipe(value.translation) { deletion = record }
+                })
             }
             AdaptiveActions {
                 Button("Add task", systemImage: "plus") { edit(Record(kind: "task", title: "", due: PlannerDates.dayKey(day))) }.font(.caption)
@@ -119,5 +135,9 @@ struct PlannerCalendar: View {
                 }.font(.caption)
             }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(12).background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func trailingDeleteSwipe(_ translation: CGSize) -> Bool {
+        translation.width < -70 && abs(translation.width) > abs(translation.height) * 1.5
     }
 }

@@ -73,6 +73,14 @@ struct RootView: View {
             NavigationStack {
                 Form {
                     Text(notificationRecord(request)?.title ?? "Task changed").font(.headline)
+                    if let record = notificationRecord(request) {
+                        let originalTime = PlannerDates.instant(record.start) ?? PlannerDates.calendarInstant(record.due)
+                        if let originalTime {
+                            LabeledContent("Originally scheduled", value: originalTime.formatted(date: .complete, time: .shortened))
+                        } else if !record.due.isEmpty {
+                            LabeledContent("Originally due", value: PlannerDates.display(record.due))
+                        }
+                    }
                     if notificationDeleting {
                         Text(notificationRecord(request)?.appleDeletionTitle ?? "Delete task?")
                         if notificationRecord(request)?.hasLinkedAppleItem == true { Text("The linked Apple item or series will be removed only by an authorized writer.") }
@@ -126,7 +134,7 @@ struct RootView: View {
                 stack(.home) {
                     TodayView(store: store, edit: { editing = $0 }, openPlan: { openPlan($0, lane: .home) }, phoneHome: true)
                         .navigationTitle("Home")
-                        .toolbar { ToolbarItem(placement: .topBarTrailing) { createMenu }; ToolbarItem(placement: .topBarTrailing) { settingsButton } }
+                        .toolbar { ToolbarItem(placement: .topBarTrailing) { settingsButton } }
                 }
             } label: { Label("Home", image: "house") }
 

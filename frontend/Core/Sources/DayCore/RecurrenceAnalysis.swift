@@ -74,7 +74,16 @@ public enum RecurrenceAnalysis {
                 return ActivityGroup(id: key, title: ordered[0].title, candidates: ordered,
                                      occurrenceCount: Set(ordered.flatMap { $0.occurrences.map(\.id) }).count)
             }
-            .sorted { $0.id < $1.id }
+            .sorted {
+                func date(_ group: ActivityGroup) -> String? {
+                    let occurrences = group.candidates.flatMap(\.occurrences)
+                    return occurrences.filter(\.future).map(\.date).min() ?? occurrences.map(\.date).min()
+                }
+                let left = date($0)
+                let right = date($1)
+                if left != right { return (left ?? "9999-99-99") < (right ?? "9999-99-99") }
+                return $0.title.localizedStandardCompare($1.title) == .orderedAscending
+            }
     }
     public static func analyze(_ records: [Record], now: Date = Date(), timeZone: TimeZone = .current) -> [Candidate] {
         var cal = Calendar(identifier: .gregorian); cal.timeZone = timeZone

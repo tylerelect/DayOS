@@ -7,6 +7,7 @@ struct CalendarTimeline: View {
     let edit: (Record) -> Void
     /// Drag result: (saved original, moved draft). The editor compares against the original, not the moved copy.
     let move: (Record, Record) -> Void
+    let delete: (Record) -> Void
     let availableWidth: CGFloat
     private let hourHeight: CGFloat = 56
     @Environment(\.dynamicTypeSize) private var dynamicType
@@ -42,6 +43,15 @@ struct CalendarTimeline: View {
         moved.end = movedStart.addingTimeInterval(end.timeIntervalSince(start)).ISO8601Format()
         move(record, moved)
     }
+    private func handleDrag(_ record: Record, _ value: DragGesture.Value, width: CGFloat) {
+        let translation = value.translation
+        if value.startLocation.x >= width - 34, translation.width < -70,
+           abs(translation.width) > abs(translation.height) * 1.5 {
+            delete(record)
+        } else {
+            dragged(record, by: translation)
+        }
+    }
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
         ScrollView(.horizontal) {
@@ -74,7 +84,7 @@ struct CalendarTimeline: View {
                                     Text(record.title).font(compact ? .caption2 : .caption).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(4)
                                         .background(Color.secondary.opacity(0.18), in: RoundedRectangle(cornerRadius: 5))
                                 }.buttonStyle(.plain).frame(height: 27)
-                                    .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { dragged(record, by: $0.translation) })
+                                    .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { handleDrag(record, $0, width: columnWidth - 8) })
                                     .accessibilityHint(record.kind == "event" ? "Drag horizontally to move this event" : "")
                             }
                             Spacer(minLength: 0)
@@ -95,7 +105,7 @@ struct CalendarTimeline: View {
                                         .background((block.record.kind == "task" ? Color.accentColor : Color.secondary).opacity(0.23), in: RoundedRectangle(cornerRadius: 5))
                                         .clipped()
                                 }.buttonStyle(.plain)
-                                .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { dragged(block.record, by: $0.translation) })
+                                .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { handleDrag(block.record, $0, width: max(1, width - 2)) })
                                 .frame(width: max(1, width - 2), height: h)
                                 .offset(x: 2 + CGFloat(block.lane) * width, y: CGFloat(block.startMinute) / 60 * hourHeight)
                                 .accessibilityLabel(block.record.title + ", " + block.record.kind)

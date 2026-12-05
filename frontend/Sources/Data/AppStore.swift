@@ -51,6 +51,7 @@ final class AppStore {
     let calendarImport = CalendarImport()
     let appleCalendar = AppleCalendarExport()
     private let cache: LocalCache
+    @ObservationIgnored private let syncWorker = SyncWorker()
     private(set) var state: SyncState
     private var projection: WorkspaceProjection
     @ObservationIgnored private(set) var stateVersion: UInt64 = 0
@@ -679,24 +680,27 @@ final class AppStore {
                 var acknowledged: [(Mutation, SyncResult)] = []
                 var denied: [(Mutation, RecoveryItem.Rejection, String?)] = []
                 var failure: Error?
+                var pushHistory = state.history
                 while offset < frozen.count {
                     do {
                         try Task.checkCancellation()
                         let end = min(offset + 48, frozen.count)
                         let batch = Array(frozen[offset..<end])
-                        guard let history = state.history else { break }
-                        var batchHistory = history
-                        for mutation in batch {
-                            do {
-                                try Task.checkCancellation()
-                                guard state.recoveryRequired != true else { throw SyncTransportError.historyChanged }
-                                let result = try await api.send(mutation, history: batchHistory)
-                                acknowledged.append((mutation, result))
-                                if let nextHistory = result.history { batchHistory = nextHistory }
-                            } catch let error as DayOSHTTPError where error.status == 400 || error.status == 409 {
-                                denied.append((mutation, error.status == 400 ? .invalid : .duplicate, error.reason))
-                            } catch { failure = error; break }
+                        guard let history = pushHistory else { break }
+                        let sent = await syncWorker.send(batch, using: api, history: history)
+                        pushHistory = sent.history
+                        acknowledged.append(contentsOf: sent.acknowledged)
+                        denied.append(contentsOf: sent.denied.map { ($0.mutation, $0.rejection, $0.reason) })
+                        if state.recoveryRequired == true {
+                            failure = SyncTransportError.historyChanged
+                        } else if let sendFailure = sent.failure {
+                            switch sendFailure {
+                            case .historyChanged: failure = SyncTransportError.historyChanged
+                            case .cancelled: failure = CancellationError()
+                            case .request(let message): failure = AppError(message: message)
+                            }
                         }
+                        if failure == nil, offset + batch.count < frozen.count { await Task.yield() }
                         offset = end
                     } catch { failure = error }
                     if failure != nil { break }
@@ -727,7 +731,7 @@ final class AppStore {
         var more = true
         while more {
             try Task.checkCancellation()
-            let page = try await api.changes(after: state.cursor, history: state.history)
+            let page = try await syncWorker.changes(using: api, after: state.cursor, history: state.history)
             guard page.reset != true else { throw SyncTransportError.historyChanged }
             if page.cursor == state.cursor && page.changes.isEmpty && page.history == state.history && !page.more { return }
             _ = try await commitSync { $0.apply(page) }

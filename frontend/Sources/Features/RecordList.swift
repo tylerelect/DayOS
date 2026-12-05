@@ -73,18 +73,20 @@ struct RecordList: View {
                     }
                 }
                 .padding(.vertical, 5)
-                .confirmationDialog((deletion ?? r).appleDeletionTitle, isPresented: Binding(
-                    get: { deletion?.id == r.id },
-                    set: { if !$0 && deletion?.id == r.id { deletion = nil } }
-                ), titleVisibility: .visible, presenting: deletion) { selected in
-                    Button("Delete", role: .destructive) {
-                        guard store.canEditCurrent(selected) else {
-                            store.notice = "The record changed. Review it again before deleting."
-                            return
-                        }
-                        if store.edit(selected.confirmedDeletion) { deletion = nil }
-                    }.accessibilityIdentifier("confirm-delete-record-\(selected.title)")
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button("Delete", systemImage: "trash", role: .destructive) { deletion = r }
+                        .accessibilityIdentifier("swipe-delete-record-\(r.title)")
                 }
+            }
+        }
+        .fullScreenCover(item: $deletion) { selected in
+            RecordDeleteConfirmation(record: selected, cancel: { deletion = nil }) {
+                guard store.canEditCurrent(selected) else {
+                    store.notice = "The record changed. Review it again before deleting."
+                    deletion = nil
+                    return
+                }
+                if store.edit(selected.confirmedDeletion) { deletion = nil }
             }
         }
         .sheet(item: $tickCopy) { TickPublishView(store: store, record: $0) }
