@@ -1,3 +1,5 @@
+> **Isolated DayOS evaluation copy.** Any server address/repository below is a non-production placeholder. Historical deployment details do not authorize installation or updates. Follow `CLAUDE.md`.
+
 # DayOS development, testing and deployment
 
 Use this guide from the root of the DayOS source checkout. Commands in separate blocks are independent unless stated otherwise.
@@ -29,7 +31,7 @@ Do not run the server updater just to build or test a desktop client. The server
 ## 3. Build and run on Mac, iPhone and iPad
 
 ```sh
-cd /Users/tyler/dev/code_git/DayOS/frontend
+cd /path/to/DayOS/frontend
 xcodegen generate
 open DayOS.xcodeproj
 ```
@@ -41,7 +43,7 @@ Choose **DayOS-macOS → My Mac** or **DayOS-iOS → connected iPhone/iPad**, se
 The generated project defines the `DayOS-macOS` application target and scheme with a macOS 26 deployment target. On a Mac with current Xcode and XcodeGen:
 
 ```sh
-cd /Users/tyler/dev/code_git/DayOS/frontend
+cd /path/to/DayOS/frontend
 xcodegen generate
 open DayOS.xcodeproj
 ```
@@ -95,7 +97,7 @@ Launch from the Ubuntu application menu or run `~/.local/bin/dayos-linux`. After
 
 ### 4.4 Pair with the server
 
-Trust the public DayOS CA using the Linux system trust store. Open Settings → Server connection in the Linux app and enter the HTTPS server URL (`https://192.168.0.115:8000` for the existing installation) and your device token. Tokens are entered each session in this revision. Never disable TLS verification. The desktop app has a durable local edit queue; preserve its private data directory. Apple Calendar/Reminders operations still require an authorized Apple device.
+Trust the public DayOS CA using the Linux system trust store. Open Settings → Server connection in the Linux app and enter the HTTPS server URL (`https://192.0.2.10:8000` for the existing installation) and your device token. Tokens are entered each session in this revision. Never disable TLS verification. The desktop app has a durable local edit queue; preserve its private data directory. Apple Calendar/Reminders operations still require an authorized Apple device.
 
 ### 4.5 Linux-only checks
 
@@ -218,7 +220,7 @@ Read the printed log and `exit-status` file to check the result. To interrupt th
 
 ## 8. Production backend and website deployment
 
-Current installation (operator-confirmed, 2026-12-02): Debian 13 (trixie) DayOS LXC, private address `192.168.0.115`, HTTPS port `8000`, source `tylerelect/DayOS` on GitHub. Proxmox host administration is separate. Run Linux commands as root **inside the DayOS LXC**, not the Proxmox host. Never paste device tokens or private keys into chats, logs or commits.
+Current installation (operator-confirmed, 2026-12-02): Debian 13 (trixie) DayOS LXC, private address `192.0.2.10`, HTTPS port `8000`, source `example-owner/DayOS` on GitHub. Proxmox host administration is separate. Run Linux commands as root **inside the DayOS LXC**, not the Proxmox host. Never paste device tokens or private keys into chats, logs or commits.
 
 ### 8.1 Update in the Debian container console
 
@@ -256,9 +258,9 @@ Do not run during an automatic update. The next 05:00 job would replace a pinned
   flock -n 9 || { echo 'Another update is running' >&2; exit 1; }
   work=$(mktemp -d)
   trap 'rm -rf -- "$work"' EXIT
-  curl -fsSL --retry 3 --max-time 120 "https://codeload.github.com/tylerelect/DayOS/tar.gz/$commit" -o "$work/dayos.tar.gz"
+  curl -fsSL --retry 3 --max-time 120 "https://example.invalid/DayOS/tar.gz/$commit" -o "$work/dayos.tar.gz"
   tar -xzf "$work/dayos.tar.gz" --strip-components=1 -C "$work"
-  DAYOS_IP=192.168.0.115 bash "$work/deploy/install-container.sh"
+  DAYOS_IP=192.0.2.10 bash "$work/deploy/install-container.sh"
 )
 ```
 
@@ -271,7 +273,7 @@ For a fresh installation or a locally extracted source archive, follow [self-hos
 /opt/dayos-tools/go/bin/go version -m /opt/dayos/dayos-server
 systemctl is-active dayos.service
 systemctl status dayos.service --no-pager
-curl -fsS --cacert /root/dayos-pki/ca.crt https://192.168.0.115:8000/health
+curl -fsS --cacert /root/dayos-pki/ca.crt https://192.0.2.10:8000/health
 ```
 
 Expected health: `{"status":"ok"}`. The operator's December 2 update reported Go 1.27.4, passing Go tests, two clean vulnerability scans, valid TLS and healthy service. Binary metadata independently supplied by the operator showed `go1.27.4`. These are observations of that run, not proof that every future build or all dependencies are secure. The current source requires Go 1.27.4 or newer.

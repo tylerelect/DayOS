@@ -5,6 +5,8 @@ struct CalendarTimeline: View {
     let dates: [Date]
     let records: [Record]
     let edit: (Record) -> Void
+    /// Drag result: (saved original, moved draft). The editor compares against the original, not the moved copy.
+    let move: (Record, Record) -> Void
     let availableWidth: CGFloat
     private let hourHeight: CGFloat = 56
     @Environment(\.dynamicTypeSize) private var dynamicType
@@ -16,7 +18,7 @@ struct CalendarTimeline: View {
     private var compact: Bool { columnWidth < 128 || (availableWidth < 480 && dates.count > 1 && !dynamicType.isAccessibilitySize) }
     private func allDay(_ day: Date) -> [Record] { records.filter { PlannerDates.isAllDay($0) && PlannerDates.onDay($0, day: day) } }
     private var allDayHeight: CGFloat { CGFloat(max(1, dates.map { allDay($0).count }.max() ?? 1)) * 30 + 8 }
-    private func move(_ record: Record, by translation: CGSize) {
+    private func dragged(_ record: Record, by translation: CGSize) {
         guard !record.deleted, record.purged != true, !record.done, record.kind == "event" || record.kind == "task" else { return }
         let dayOffset = Int((translation.width / columnWidth).rounded())
         if PlannerDates.isAllDay(record) {
@@ -27,7 +29,7 @@ struct CalendarTimeline: View {
             var moved = record
             moved.start = PlannerDates.dayKey(movedStart)
             moved.end = PlannerDates.dayKey(movedEnd)
-            edit(moved)
+            move(record, moved)
             return
         }
         guard
@@ -38,7 +40,7 @@ struct CalendarTimeline: View {
         var moved = record
         moved.start = movedStart.ISO8601Format()
         moved.end = movedStart.addingTimeInterval(end.timeIntervalSince(start)).ISO8601Format()
-        edit(moved)
+        move(record, moved)
     }
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
@@ -72,7 +74,7 @@ struct CalendarTimeline: View {
                                     Text(record.title).font(compact ? .caption2 : .caption).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(4)
                                         .background(Color.secondary.opacity(0.18), in: RoundedRectangle(cornerRadius: 5))
                                 }.buttonStyle(.plain).frame(height: 27)
-                                    .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { move(record, by: $0.translation) })
+                                    .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { dragged(record, by: $0.translation) })
                                     .accessibilityHint(record.kind == "event" ? "Drag horizontally to move this event" : "")
                             }
                             Spacer(minLength: 0)
@@ -93,7 +95,7 @@ struct CalendarTimeline: View {
                                         .background((block.record.kind == "task" ? Color.accentColor : Color.secondary).opacity(0.23), in: RoundedRectangle(cornerRadius: 5))
                                         .clipped()
                                 }.buttonStyle(.plain)
-                                .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { move(block.record, by: $0.translation) })
+                                .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { dragged(block.record, by: $0.translation) })
                                 .frame(width: max(1, width - 2), height: h)
                                 .offset(x: 2 + CGFloat(block.lane) * width, y: CGFloat(block.startMinute) / 60 * hourHeight)
                                 .accessibilityLabel(block.record.title + ", " + block.record.kind)

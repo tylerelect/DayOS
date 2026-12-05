@@ -90,6 +90,36 @@ struct ReminderLinkTests {
         #expect(link.merge(dayOS: local, apple: local) == .merged(local))
         #expect(link.merge(dayOS: baseline, apple: .init(done: false, date: nil)) == .conflict)
     }
+    @Test func absentManagedAlarmOnScheduledCopyIsNeverInterpreted() throws {
+        let schedule: Int64 = 30_000_000
+        let versioned = ReminderLink(id: "x", baseline: ReminderProjection(done: false, date: Date(timeIntervalSince1970: Double(schedule) * 60)))
+        let legacy = try #require(ReminderLink(url: URL(string: "dayos-reminder://task?id=x&done=0&minute=\(schedule)")))
+        for link in [versioned, legacy] {
+            // No alarm while still scheduled: removal and provider behavior are indistinguishable.
+            #expect(link.snoozeFromAlarm(alarmMinute: nil, scheduleMinute: schedule) == .unsupported)
+            #expect(link.snoozeFromAlarm(alarmMinute: nil, scheduleMinute: nil) == .snooze(nil))
+            #expect(link.snoozeFromAlarm(alarmMinute: schedule, scheduleMinute: schedule) == .snooze(nil))
+        }
+        // Only a versioned link can read a divergent single alarm as a snooze.
+        #expect(versioned.snoozeFromAlarm(alarmMinute: schedule + 30, scheduleMinute: schedule) == .snooze(schedule + 30))
+        #expect(legacy.snoozeFromAlarm(alarmMinute: schedule + 30, scheduleMinute: schedule) == .unsupported)
+        // A moved schedule whose alarm still equals the acknowledged snooze keeps that snooze.
+        var snoozed = versioned.baseline; snoozed.snoozeMinute = schedule + 60
+        let pinned = ReminderLink(id: "x", baseline: snoozed)
+        #expect(pinned.snoozeFromAlarm(alarmMinute: schedule + 60, scheduleMinute: schedule + 10) == .snooze(schedule + 60))
+    }
+    @Test func completionAndSnoozeConflictsAreFieldIndependent() {
+        let baseline = ReminderProjection(record)
+        let link = ReminderLink(id: record.id, baseline: baseline)
+        var localDone = baseline; localDone.done = true
+        var appleSnooze = baseline; appleSnooze.snoozeMinute = (baseline.minute ?? 0) + 30
+        var expected = localDone; expected.snoozeMinute = appleSnooze.snoozeMinute
+        #expect(link.merge(dayOS: localDone, apple: appleSnooze) == .merged(expected))
+        var localSnooze = baseline; localSnooze.snoozeMinute = (baseline.minute ?? 0) + 15
+        #expect(link.merge(dayOS: localSnooze, apple: appleSnooze) == .conflict)
+        // Apple clearing a schedule DayOS still has is ambiguous, even with no other change.
+        #expect(link.merge(dayOS: baseline, apple: ReminderProjection(done: true, date: nil)) == .conflict)
+    }
     @Test func minutePrecisionAndNoSchedule() {
         let a = ReminderProjection(done: false, date: start.addingTimeInterval(5))
         let b = ReminderProjection(done: false, date: start.addingTimeInterval(35))

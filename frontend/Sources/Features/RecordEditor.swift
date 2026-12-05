@@ -9,16 +9,19 @@ struct RecordEditor: View {
     private let original: Record
     @State private var draft: Record
     @State private var workspaceVersion: UUID
-    init(store: AppStore, draft: Record, onSave: ((Record) -> Bool)? = nil) {
+    /// `original` is the saved base for stale checks; it differs from `draft` only for calendar drags.
+    init(store: AppStore, draft: Record, original: Record? = nil, onSave: ((Record) -> Bool)? = nil) {
         self.store = store
         self.onSave = onSave
-        self.original = draft
+        self.original = original ?? draft
         _draft = State(initialValue: draft)
         _workspaceVersion = State(initialValue: store.workspaceVersion)
     }
     @Environment(\.dismiss) private var dismiss
     @State private var pendingDeletion: Record?
     @State private var showConversion = false
+    @State private var confirmOverlap = false
+    @State private var confirmedOverlaps: [PlannerDates.OverlapDetail] = []
     @State private var hasDue = false
     @State private var date = Date()
     @State private var scheduled = false
@@ -27,6 +30,10 @@ struct RecordEditor: View {
     @State private var start = Date()
     @State private var end = Date().addingTimeInterval(3600)
     @State private var estimate = 60
+    @State private var remindOn = false
+    @State private var remindAt = Date()
+    /// Reminder time loaded at open; unchanged values are kept as saved.
+    @State private var remindInitial: Date?
     @State private var plan = ProjectPlan()
     @State private var planText = ""
     @State private var studyHistoryText = ""
@@ -39,6 +46,7 @@ struct RecordEditor: View {
     @State private var courseStatus = ""
     @State private var showCourseImport = false
     @State private var confirmCourseReplacement = false
+    @State private var pendingMerge: PendingCourseMerge?
     private func convertCourseText() {
         guard let result = ProjectPlan.sectionSummaries(courseText) else { courseStatus = "No valid section summaries, or conflicting rows. Review the recognized text."; return }
         var converted = plan; converted.items = result.items
@@ -47,8 +55,17 @@ struct RecordEditor: View {
     }
     private func mergeCourseText() {
         guard let result = ProjectPlan.sectionSummaries(courseText), let current = ProjectPlan.parse(planText), let merged = ProjectPlan.mergeCourseSections(existing: current, incoming: result.items) else { courseStatus = "Could not merge. Review the current draft and recognized text."; return }
-        var converted = plan; converted.items = merged.items; planText = converted.tsv
-        courseStatus = "Added \(merged.added), updated \(merged.updated), retained \(merged.retained), conflicting totals \(merged.conflicts), incomplete headers \(result.skipped). Exact lessons and conflicts are preserved. Review before saving."
+        pendingMerge = PendingCourseMerge(base: planText, merge: merged)
+        courseStatus = "Incomplete headers skipped: \(result.skipped). Review the merge before applying."
+    }
+    /// Applies a reviewed merge only if neither the workspace nor the draft rows changed since review.
+    private func applyPendingMerge() {
+        guard let pending = pendingMerge else { return }
+        pendingMerge = nil
+        guard store.workspaceVersion == workspaceVersion, planText == pending.base else { courseStatus = "Workspace or workload draft changed. Merge again to review."; return }
+        var converted = plan; converted.items = pending.merge.items; planText = converted.tsv
+        let m = pending.merge
+        courseStatus = "Applied: added \(m.added), updated \(m.updated), retained \(m.retained), conflicts kept unchanged \(m.conflicts). Review before saving."
     }
     private var parsedPlan: ProjectPlan? {
         guard let items = ProjectPlan.parse(planText) else { return nil }
@@ -56,7 +73,7 @@ struct RecordEditor: View {
         var result = plan; result.items = items; result.history = history; result.rowSchema = 1
         return result.valid ? result : nil
     }
-    private var overlaps: [Record] { (scheduled || draft.kind == "event") ? PlannerDates.overlaps(store.records, excluding: draft.id, start: allDay ? Calendar.current.startOfDay(for: start) : start, end: allDay ? Calendar.current.startOfDay(for: end) : end) : [] }
+    private var overlaps: [PlannerDates.OverlapDetail] { (draft.kind == "task" && scheduled || draft.kind == "event") ? PlannerDates.overlapDetails(store.records, excluding: draft.id, start: allDay ? Calendar.current.startOfDay(for: start) : start, end: allDay ? Calendar.current.startOfDay(for: end) : end) : [] }
     private var validEventRange: Bool {
         if draft.kind != "event" { return true }
         return allDay ? Calendar.current.startOfDay(for: end) > Calendar.current.startOfDay(for: start) : end > start
@@ -80,6 +97,55 @@ struct RecordEditor: View {
         let origin = p.source.isEmpty ? p.kind.capitalized : p.source
         return p.title + " · " + origin + (duplicates.filter { $0.source == p.source }.count > 1 ? " · " + String(p.id.suffix(6)) : "")
     }
+    private func save(approved: Bool = false) {
+        if onSave == nil, workspaceVersion == store.workspaceVersion {
+            let current = store.allWorkspaceRecords.first { $0.id == original.id }
+            if store.blockedRecordIDs.contains(original.id) || store.pendingPurges.contains(original.id) || current?.purged == true || (current != nil && current != original) || (original.revision > 0 && current == nil) {
+                store.notice = "Item changed or needs review. Your draft remains open."; return
+            }
+        }
+        let remindChanged = remindOn != (remindInitial != nil) || (remindOn && remindAt != remindInitial)
+        // Saved at minute precision, matching the picker and Apple alarm comparison.
+        let remindMinute = Calendar.current.dateInterval(of: .minute, for: remindAt)?.start ?? remindAt
+        if draft.kind == "task" && remindOn && remindChanged && remindMinute <= Date() { store.notice = "Choose a future reminder time."; return }
+        if validEventRange && (draft.kind == "event" || scheduled && end > start) {
+            let current = overlaps
+            // Intentional overlaps need explicit confirmation of the exact current list.
+            if approved && confirmedOverlaps != current { store.notice = "Availability changed. Review the current overlap list and save again."; return }
+            if !approved && !current.isEmpty { confirmedOverlaps = current; confirmOverlap = true; return }
+        }
+        draft.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if draft.kind == "task" || draft.kind == "project" { draft.due = hasDue ? date.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day().dateSeparator(.dash)) : "" }
+        if draft.kind == "project" {
+            if workspaceVersion == store.workspaceVersion && onSave == nil && (original.revision > 0 || store.records.contains(where: { $0.id == original.id })) && !store.records.contains(original) {
+                store.notice = "Project changed. Close and reopen the editor to review the latest plan."
+                return
+            }
+            guard let updated = parsedPlan else { return }
+            draft.projectPlan = hadPlan || updated.enabled || !updated.items.isEmpty ? updated : nil
+        }
+        if draft.kind == "task" {
+            draft.start = scheduled ? start.ISO8601Format() : ""
+            draft.end = scheduled ? end.ISO8601Format() : ""
+            draft.estimatedMinutes = estimate
+            // Only the reminder field changes; deadline and scheduled work are written above as usual.
+            if remindChanged { draft.reminderSnoozedUntil = remindOn ? remindMinute.ISO8601Format() : "" }
+        }
+        if draft.kind == "event" {
+            draft.appleFutureEvents = futureAppleEvents ? true : nil
+            draft.allDay = allDay
+            draft.start = allDay ? PlannerDates.dayKey(start) : start.ISO8601Format()
+            draft.end = allDay ? PlannerDates.dayKey(end) : end.ISO8601Format()
+            if draft.source.hasPrefix("Calendar:") { draft.calendarOverride = true }
+        }
+        if onSave?(draft) ?? store.saveDraft(draft, workspaceVersion: workspaceVersion) {
+            if onSave == nil && draft.kind == "event" {
+                Task { await store.sync(); await store.refreshSources() }
+            }
+            dismiss()
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -135,6 +201,7 @@ struct RecordEditor: View {
                         }
                     }
                     if !validEventRange { Text("End must be after start.").foregroundStyle(.red) }
+                    OverlapDetailList(details: overlaps)
                 }
                 if draft.kind == "project" {
                     Toggle("Target date", isOn: $hasDue)
@@ -196,13 +263,22 @@ struct RecordEditor: View {
                             Text("Medium").tag("medium")
                             Text("High").tag("high")
                         }
+                        Toggle("Remind me at", isOn: $remindOn).onChange(of: remindOn) { _, on in if on && remindInitial == nil && remindAt <= Date() { remindAt = Date().addingTimeInterval(3600) } }
+                        if remindOn {
+                            DatePicker("Reminder time", selection: $remindAt, displayedComponents: [.date, .hourAndMinute])
+                            if remindAt <= Date() && remindAt != remindInitial { Text("Choose a future reminder time.").foregroundStyle(.red) }
+                        }
+                        Text("DayOS asks at this time. Deadline and scheduled work stay unchanged.").font(.caption).foregroundStyle(.secondary)
                         Stepper("Estimated work: \(estimate) min", value: $estimate, in: 5...10080, step: 5)
-                        Toggle("Schedule work", isOn: $scheduled)
+                        Toggle("Schedule work", isOn: $scheduled).onChange(of: scheduled) { _, on in
+                            // New schedule starts with the 30-minute default; a saved range keeps its own length.
+                            if on && draft.start.isEmpty { end = start.addingTimeInterval(30 * 60) }
+                        }
                         if scheduled {
-                            DatePicker("Start", selection: $start)
+                            DatePicker("Start", selection: Binding(get: { start }, set: { end = PlannerDates.endAfterMovingStart(oldStart: start, oldEnd: end, newStart: $0); start = $0 }))
                             DatePicker("End", selection: $end)
                             if end <= start { Text("End must be after start.").foregroundStyle(.red) }
-                            if !overlaps.isEmpty { Text("Overlaps: " + overlaps.map(\.title).joined(separator: ", ")).foregroundStyle(.orange) }
+                            OverlapDetailList(details: overlaps)
                         }
                         }
                     }
@@ -232,44 +308,16 @@ struct RecordEditor: View {
             .navigationTitle("\(draft.kind.capitalized)")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Save") {
-                    if onSave == nil, workspaceVersion == store.workspaceVersion {
-                        let current = store.allWorkspaceRecords.first { $0.id == original.id }
-                        if store.blockedRecordIDs.contains(original.id) || store.pendingPurges.contains(original.id) || current?.purged == true || (current != nil && current != original) || (original.revision > 0 && current == nil) {
-                            store.notice = "Item changed or needs review. Your draft remains open."; return
-                        }
-                    }
-                    draft.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if draft.kind == "task" || draft.kind == "project" { draft.due = hasDue ? date.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day().dateSeparator(.dash)) : "" }
-                    if draft.kind == "project" {
-                        if workspaceVersion == store.workspaceVersion && onSave == nil && (original.revision > 0 || store.records.contains(where: { $0.id == original.id })) && !store.records.contains(original) {
-                            store.notice = "Project changed. Close and reopen the editor to review the latest plan."
-                            return
-                        }
-                        guard let updated = parsedPlan else { return }
-                        draft.projectPlan = hadPlan || updated.enabled || !updated.items.isEmpty ? updated : nil
-                    }
-                    if draft.kind == "task" {
-                        draft.start = scheduled ? start.ISO8601Format() : ""
-                        draft.end = scheduled ? end.ISO8601Format() : ""
-                        draft.estimatedMinutes = estimate
-                    }
-                    if draft.kind == "event" {
-                        draft.appleFutureEvents = futureAppleEvents ? true : nil
-                        draft.allDay = allDay
-                        draft.start = allDay ? PlannerDates.dayKey(start) : start.ISO8601Format()
-                        draft.end = allDay ? PlannerDates.dayKey(end) : end.ISO8601Format()
-                        if draft.source.hasPrefix("Calendar:") { draft.calendarOverride = true }
-                    }
-                    if onSave?(draft) ?? store.saveDraft(draft, workspaceVersion: workspaceVersion) {
-                        if onSave == nil && draft.kind == "event" {
-                            Task { await store.sync(); await store.refreshSources() }
-                        }
-                        dismiss()
-                    }
-                }.disabled(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.title.utf8.count > 1000 || draft.body.utf8.count > 200000 || (draft.kind == "task" && scheduled && end <= start) || !validEventRange || (draft.kind == "project" && parsedPlan == nil)) }
+                ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.title.utf8.count > 1000 || draft.body.utf8.count > 200000 || (draft.kind == "task" && scheduled && end <= start) || !validEventRange || (draft.kind == "project" && parsedPlan == nil)) }
             }
+            .confirmationDialog("Save overlapping work?", isPresented: $confirmOverlap, titleVisibility: .visible) {
+                Button("Save anyway") { save(approved: true) }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("Review the \(confirmedOverlaps.count) listed commitments. Availability is checked again before saving.") }
             .sheet(isPresented: $showConversion) { RecordConversionView(store: store, original: original) { dismiss() } }
+            .sheet(item: $pendingMerge) { pending in
+                CourseMergeReview(merge: pending.merge, accept: applyPendingMerge, keep: { pendingMerge = nil; courseStatus = "Kept existing workload rows. Nothing was merged." }, cancel: { pendingMerge = nil; courseStatus = "" })
+            }
             .confirmationDialog("Replace all workload rows?", isPresented: $confirmCourseReplacement, titleVisibility: .visible) {
                 Button("Replace workload draft", role: .destructive) { convertCourseText() }
                 Button("Cancel", role: .cancel) {}
@@ -299,8 +347,8 @@ struct RecordEditor: View {
                     }
                     guard let current = ProjectPlan.parse(planText), let incoming = ProjectPlan.parse(contents),
                           let merged = ProjectPlan.mergeCourseSections(existing: current, incoming: incoming) else { throw AppError(message: "Could not merge workload. Review the current draft.") }
-                    var converted = plan; converted.items = merged.items; planText = converted.tsv
-                    courseStatus = "Added \(merged.added), updated \(merged.updated), retained \(merged.retained), conflicts \(merged.conflicts). Review before saving."
+                    pendingMerge = PendingCourseMerge(base: planText, merge: merged)
+                    courseStatus = "Review the imported workload before applying."
                 } catch { courseStatus = error.localizedDescription }
             }
             .onAppear {
@@ -315,7 +363,8 @@ struct RecordEditor: View {
                 }
                 hasDue = !draft.due.isEmpty
                 estimate = max(5, min(10080, draft.estimatedMinutes ?? 60))
-                if let a = PlannerDates.calendarInstant(draft.start) { scheduled = true; start = a; end = PlannerDates.calendarInstant(draft.end) ?? a.addingTimeInterval(3600) }
+                if draft.kind == "task", let saved = draft.reminderSnoozedUntil.flatMap(PlannerDates.instant), saved > Date() { remindOn = true; remindAt = saved; remindInitial = saved }
+                if let a = PlannerDates.calendarInstant(draft.start) { scheduled = true; start = a; end = PlannerDates.calendarInstant(draft.end) ?? PlannerDates.scheduledInterval(draft)?.end ?? a.addingTimeInterval(3600) }
                 allDay = PlannerDates.isAllDay(draft)
                 if let parsed = try? Date(draft.due, strategy: Date.ISO8601FormatStyle(timeZone: .current).year().month().day().dateSeparator(.dash)) { date = parsed }
             }
@@ -326,6 +375,48 @@ struct RecordEditor: View {
     }
 }
 
+struct PendingCourseMerge: Identifiable {
+    let id = UUID()
+    /// Draft TSV the merge was computed from; applying is refused if it changed.
+    let base: String
+    let merge: ProjectCourseMerge
+}
+
+/// Side-by-side review of a workload merge. Nothing changes until Accept.
+struct CourseMergeReview: View {
+    let merge: ProjectCourseMerge
+    let accept: () -> Void, keep: () -> Void, cancel: () -> Void
+    private func summary(_ items: [ProjectWorkItem]) -> String {
+        guard !items.isEmpty else { return "None" }
+        let count = items.reduce(0) { $0 + $1.count }, done = items.reduce(0) { $0 + $1.completed }
+        let minutes = items.reduce(0) { $0 + $1.minutes }, credit = items.reduce(0) { $0 + $1.creditedMinutes }
+        return "\(items.count) rows · \(done)/\(count) items · \(minutes) min · \(Int(credit.rounded())) min credited"
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                Text("Added \(merge.added) · updated \(merge.updated) · retained \(merge.retained) · conflicts \(merge.conflicts)")
+                ForEach(Array(merge.rows.enumerated()), id: \.offset) { _, row in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(row.outcome.capitalized + " · " + (row.incoming.first.map { $0.section.isEmpty ? $0.title : $0.section } ?? row.key)).font(.headline)
+                        Text("Existing: " + summary(row.existing)).font(.caption)
+                        Text("Incoming: " + summary(row.incoming)).font(.caption)
+                        if row.outcome == "conflict" { Text("Existing values are kept. Totals or progress disagree; edit this row manually if needed.").font(.caption).foregroundStyle(.orange) }
+                    }.accessibilityElement(children: .combine)
+                }
+                Section { Button("Keep existing", action: keep) }
+            }
+            .navigationTitle("Review import")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }
+                ToolbarItem(placement: .confirmationAction) { Button("Accept reviewed incoming", action: accept) }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 380, minHeight: 420)
+        #endif
+    }
+}
 
 extension Record {
     var appleDeletionTitle: String {

@@ -113,3 +113,15 @@ Optional `projectPlan.history` contains `{date, actual, earned}` daily entries. 
 `conversionIntent` is an optional one-shot string on the submitted record, `v1:<previous-kind>:<previous-revision>`. Only ordinary synced manual/Web task ↔ event changes with unchanged identity, title, body, project, profile, source and creation time are eligible. Provider-bound, recurring, generated, completed and parent/child-linked records are excluded. No change to canonical kind may be inferred from a legacy edit. A task-to-event request explicitly sends `reminderSnoozedUntil: ""` and omits task-only metadata. The request fingerprint includes the intent; the canonical receipt record does not. A stale cross-kind edit is retained as conflict evidence, but its local version cannot be applied: keep server then reopen and explicitly convert. This is a deliberate conservative recovery policy. Missing/null/empty intent is no authorization; no database schema migration. New conversions with active queued edits are not supported in the clients. Separate unlinked copies are new records, not conversion requests.
 
 `studyTimeZone` is an optional IANA identifier on approved project study tasks. New Apple/browser bookings specify the selected local zone. Go validates the due civil day and exclusive end in that zone, checks whole elapsed minutes, and clips same-project reservations to the candidate day for capacity. Omitted/empty legacy values preserve the current stored zone; legacy bookings without a zone retain the existing due-label contract. The server rejects unknown zones and changes to a previously pinned zone. Existing study task source/project/kind cannot be replaced to bypass validation. Creation, live schedule changes, reopening/restoring and local conflict resolution revalidate the booking. Explicit capacity is enforced; automatic target-derived capacity remains client-side. Individual queued receipts are still not an atomic server-side batch.
+
+### Claude source session — 2026-12-04 (not executed)
+
+All items below are source edits only; nothing was compiled or run.
+
+Error responses carry the body `{"error": string}`. Native (`DayOSHTTPError.reason(from:)` in `APIClient`) and web (`api()` in `app.js`) read it. Native reads at most 4096 bytes and keeps the first line, cut to 300 characters. Web keeps the first 300 characters. Both treat it as untrusted text, show it to the user and keep it in Recovery (`RecoveryItem.serverReason`; the web recovery item stores the rejection reason).
+
+`reminderSnoozedUntil` is also the reminder time set when a task is created or edited ("Remind me at"). No new wire field was added. Clients send it only when the user changed it; `""` is sent only when the user clears a value that was shown; a past saved value is left untouched.
+
+`validateStudyBooking` now accepts a booking of up to 25 hours (the civil day after DST ends). Zoned bookings are still bounded by the civil day of the pinned `studyTimeZone`.
+
+A booking batch is not atomic. Each block is its own mutation with its own receipt, and clients show a per-block result.

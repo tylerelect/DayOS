@@ -587,3 +587,114 @@ func TestUnchangedMutationDoesNotAdvanceRecordRevision(t *testing.T) {
 		t.Fatalf("unchanged update churned revision: %+v", next)
 	}
 }
+
+func storedConflictResolved(t *testing.T, s *service, id string) bool {
+	t.Helper()
+	rows, err := s.db.query("SELECT payload FROM conflicts WHERE id=?", id)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("conflict row missing: %v %v", rows, err)
+	}
+	c, err := decode[Conflict](rows[0][0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.Resolved
+}
+
+// Source-only regression fixture (not executed in the handoff session).
+func TestResolveCrossKindLocalChoiceBlocked(t *testing.T) {
+	s := testService(t)
+	first := submit(t, s, Mutation{ID: "kind-create", Record: Record{ID: "kind-me", Kind: "task", Title: "Exercise", Source: "Manual", Due: "2026-12-04"}}).Record
+	event := *first
+	event.Kind = "event"
+	event.Due = ""
+	event.Start = "2026-12-04T15:00:00Z"
+	event.End = "2026-12-04T16:00:00Z"
+	event.reminderSnoozePresent = true
+	event.ConversionIntent = "v1:task:" + strconv.FormatInt(first.Revision, 10)
+	converted := submit(t, s, Mutation{ID: "kind-convert", Base: first.Revision, Record: event}).Record
+	if converted.Kind != "event" {
+		t.Fatalf("conversion not saved: %+v", converted)
+	}
+	stale := *first
+	stale.Title = "Exercise renamed"
+	conflict := submit(t, s, Mutation{ID: "kind-stale", Base: first.Revision, Record: stale}).Conflict
+	if conflict == nil {
+		t.Fatal("stale task edit was not kept for review")
+	}
+	if _, err := s.resolve(conflict.ID, "local", converted.Revision, ""); err != errKindChange {
+		t.Fatalf("stale cross-kind local choice accepted: %v", err)
+	}
+	if storedConflictResolved(t, s, conflict.ID) {
+		t.Fatal("refused local choice resolved the conflict")
+	}
+	result, err := s.resolve(conflict.ID, "server", converted.Revision, "")
+	if err != nil || result.Conflict == nil || !result.Conflict.Resolved {
+		t.Fatalf("server choice failed: %+v %v", result, err)
+	}
+	if current, err := s.record("kind-me"); err != nil || current.Kind != "event" || current.Revision != converted.Revision {
+		t.Fatalf("server choice changed the record: %+v %v", current, err)
+	}
+}
+
+// Source-only regression fixture (not executed in the handoff session).
+func TestResolveLocalChoiceRevalidatesStudyBooking(t *testing.T) {
+	s := testService(t)
+	history := []ProjectStudyEntry{{Date: "2026-12-02", Actual: 60, Earned: 45}}
+	plan := &ProjectPlan{Enabled: true, SpeedPercent: 100, StudyDays: 5, Items: []ProjectWorkItem{{Title: "Course", Count: 1, Minutes: 180}}, History: &history}
+	submit(t, s, Mutation{ID: "resolve-project", Record: Record{ID: "resolve-course", Kind: "project", Title: "Course", Due: "2026-12-07", ProjectPlan: plan}})
+	booking := func(id, start, end string) Record {
+		return Record{ID: id, Kind: "task", Title: "Study", Project: "resolve-course", Source: projectStudySource, Due: "2026-12-03", Start: start, End: end, EstimatedMinutes: 60}
+	}
+	submit(t, s, Mutation{ID: "resolve-book-a", Record: booking("study-a", "2026-12-03T14:00:00Z", "2026-12-03T15:00:00Z")})
+	b := submit(t, s, Mutation{ID: "resolve-book-b", Record: booking("study-b", "2026-12-03T15:00:00Z", "2026-12-03T16:00:00Z")}).Record
+	retitled := *b
+	retitled.Title = "Study (renamed)"
+	server := submit(t, s, Mutation{ID: "resolve-device-1", Base: b.Revision, Record: retitled}).Record
+	moved := *b
+	moved.Start = "2026-12-03T14:30:00Z"
+	moved.End = "2026-12-03T15:30:00Z"
+	conflict := submit(t, s, Mutation{ID: "resolve-device-2", Base: b.Revision, Record: moved}).Conflict
+	if conflict == nil {
+		t.Fatal("stale move was not kept for review")
+	}
+	if _, err := s.resolve(conflict.ID, "local", server.Revision, ""); err != errStudyBooking {
+		t.Fatalf("local choice skipped study booking validation: %v", err)
+	}
+	if storedConflictResolved(t, s, conflict.ID) {
+		t.Fatal("rejected local choice resolved the conflict")
+	}
+	if current, _ := s.record("study-b"); current.Start != retitled.Start || current.Revision != server.Revision {
+		t.Fatalf("rejected local choice changed the booking: %+v", current)
+	}
+	if result, err := s.resolve(conflict.ID, "server", server.Revision, ""); err != nil || result.Conflict == nil || !result.Conflict.Resolved {
+		t.Fatalf("server choice failed: %+v %v", result, err)
+	}
+}
+
+// Source-only regression fixture (not executed in the handoff session).
+func TestResolveAfterPurgeRejected(t *testing.T) {
+	s := testService(t)
+	created := submit(t, s, Mutation{ID: "purge-create", Record: task("purge-me", "A")}).Record
+	edit := *created
+	edit.Title = "B"
+	current := submit(t, s, Mutation{ID: "purge-edit", Base: created.Revision, Record: edit}).Record
+	stale := *created
+	stale.Title = "C"
+	conflict := submit(t, s, Mutation{ID: "purge-stale", Base: created.Revision, Record: stale}).Conflict
+	if conflict == nil {
+		t.Fatal("stale edit was not kept for review")
+	}
+	if _, err := s.resolve(conflict.ID, "server", current.Revision, ""); err != nil {
+		t.Fatal(err)
+	}
+	deleted := *current
+	deleted.Deleted = true
+	deleted = *submit(t, s, Mutation{ID: "purge-delete", Base: current.Revision, Record: deleted}).Record
+	if _, err := s.purge(deleted.ID, deleted.Revision, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.resolve(conflict.ID, "local", deleted.Revision, ""); err != errPurged {
+		t.Fatalf("resolution of a purged record accepted: %v", err)
+	}
+}

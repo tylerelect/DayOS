@@ -3,6 +3,8 @@ name: dayos-iphone-tabs
 description: Implement or review DayOS iPhone root navigation, the four bottom tabs, and the Academics and Projects switcher.
 ---
 
+> **Current session override:** Read root `CLAUDE.md` first. Source edits and static text review only on a non-Mac host. Do not execute any tests, compilation, parsers, builds, installers, application code, provider calls or deployment commands. Historical command examples below are owner-run reference only. Linux is frozen.
+
 # DayOS iPhone tab navigation
 
 Use four bottom tabs on iPhone in this order:

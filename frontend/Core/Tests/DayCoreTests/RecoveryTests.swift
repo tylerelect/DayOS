@@ -98,4 +98,35 @@ struct RecoveryTests {
         #expect(replacement.record == corrected)
         #expect(state.recoveryItems?[attempted.id]?.mutation == attempted)
     }
+
+    // Source-only regression fixture (not executed in the handoff session).
+    @Test func quarantineKeepsServerReasonOnHeadItemOnly() throws {
+        var state = SyncState()
+        state.history = "0:checkpoint"
+        var bad = Record(id: "one", kind: "task", title: "Rejected")
+        state.edit(bad)
+        let head = try #require(state.pending.first)
+        state.markAttempted(head.id)
+        bad.title = "Successor draft"
+        state.edit(bad)
+        let successor = try #require(state.pending.last)
+
+        #expect(state.quarantine(head, rejection: .invalid, reason: "study booking overlaps another block") == 2)
+        let archive = try JSONDecoder().decode(SyncState.self, from: JSONEncoder().encode(state))
+        #expect(archive.recoveryItems?[head.id]?.serverReason == "study booking overlaps another block")
+        #expect(archive.recoveryItems?[successor.id]?.rejection == .prerequisite)
+        #expect(archive.recoveryItems?[successor.id]?.serverReason == nil)
+    }
+
+    // Source-only regression fixture (not executed in the handoff session).
+    @Test func recoveryItemWithoutServerReasonDecodes() throws {
+        let item = RecoveryItem(id: "r1", local: Record(id: "one", kind: "task", title: "Old cache"), restored: nil,
+                                origin: .rejected, mutation: nil, attempted: false, previousConflict: nil, rejection: .invalid)
+        var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(item)) as? [String: Any])
+        object.removeValue(forKey: "serverReason")
+        let legacy = try JSONDecoder().decode(RecoveryItem.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(legacy.serverReason == nil)
+        #expect(legacy.rejection == .invalid)
+        #expect(legacy.local.title == "Old cache")
+    }
 }

@@ -1,3 +1,5 @@
+> **Isolated DayOS evaluation copy.** Any server address/repository below is a non-production placeholder. Historical deployment details do not authorize installation or updates. Follow `CLAUDE.md`.
+
 # Native frontend
 
 The SwiftUI app runs on iPhone, iPad, and Mac. Xcode runs on the Mac and installs the iOS app on a connected device. The DayOS server must be running separately; see [backend setup](../backend/README.md).
@@ -7,7 +9,7 @@ The SwiftUI app runs on iPhone, iPad, and Mac. Xcode runs on the Mac and install
 On the Mac, with current Xcode and XcodeGen installed:
 
 ```sh
-cd /Users/tyler/dev/code_git/DayOS/frontend
+cd /path/to/DayOS/frontend
 xcodegen generate
 open DayOS.xcodeproj
 ```
@@ -31,7 +33,7 @@ Open the same Xcode project, select **DayOS-macOS → My Mac**, choose your sign
 ## Shared tests
 
 ```sh
-cd /Users/tyler/dev/code_git/DayOS/frontend/Core
+cd /path/to/DayOS/frontend/Core
 swift test
 ```
 
@@ -49,4 +51,4 @@ The token is extractable from personal app builds containing this file. Remove t
 
 The file is not in Git: preserve it when updating or replacing a checkout, and restore it privately from backup if missing. A device token was shared in conversation; treat it as exposed and rotate it only with explicit authorization for the live server. Do not print it in logs or commit it.
 
-The existing server is `https://192.168.0.115:8000`. The LXC updater does not rebuild native apps. Rebuild with XcodeGen/Xcode after native changes; preserve the existing app, CA trust and pairing. See [DEV.md](../DEV.md) and [STATUS.md](../STATUS.md) for current build and device test requirements.
+The existing server is `https://192.0.2.10:8000`. The LXC updater does not rebuild native apps. Rebuild with XcodeGen/Xcode after native changes; preserve the existing app, CA trust and pairing. See [DEV.md](../DEV.md) and [STATUS.md](../STATUS.md) for current build and device test requirements.

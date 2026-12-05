@@ -143,7 +143,8 @@ func (s *service) validateStudyBooking(r Record) error {
 	}
 	a, ae := time.Parse(time.RFC3339Nano, r.Start)
 	b, be := time.Parse(time.RFC3339Nano, r.End)
-	if ae != nil || be != nil || !b.After(a) || b.Sub(a) > 24*time.Hour || b.Sub(a)%time.Minute != 0 || r.EstimatedMinutes != int(b.Sub(a)/time.Minute) || r.EstimatedMinutes < 1 {
+	// 25h: a full civil day is 25 hours when DST ends; client allocators may propose it.
+	if ae != nil || be != nil || !b.After(a) || b.Sub(a) > 25*time.Hour || b.Sub(a)%time.Minute != 0 || r.EstimatedMinutes != int(b.Sub(a)/time.Minute) || r.EstimatedMinutes < 1 {
 		return errStudyBooking
 	}
 	p, err := s.record(r.Project)

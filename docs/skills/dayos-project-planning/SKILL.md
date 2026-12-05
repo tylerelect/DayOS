@@ -3,9 +3,11 @@ name: dayos-project-planning
 description: Implement and review optional project workload plans, course imports, progress, deadline calculations, and cross-client synchronization in DayOS.
 ---
 
+> **Current session override:** Read root `CLAUDE.md` first. Source edits and static text review only on a non-Mac host. Do not execute any tests, compilation, parsers, builds, installers, application code, provider calls or deployment commands. Historical command examples below are owner-run reference only. Linux is frozen.
+
 # DayOS project planning
 
-Read `AGENTS.md`, `PROJECT_PLANNING_RELEASE.md`, `docs/API.md`, and the native navigation skills. Keep Projects the primary surface; Home can show compact active-project summaries. Respect the native theme, independent tab paths and normal pushed Apple project details; preserve the existing Linux GTK theme. Do not add a CCNA-only navigation tab.
+Read `CLAUDE.md`, `PROJECT_PLANNING_RELEASE.md`, `docs/API.md`, and the native navigation skills. Keep Projects the primary surface; Home can show compact active-project summaries. Respect the native theme, independent tab paths and normal pushed Apple project details; preserve the existing Linux GTK theme. Do not add a CCNA-only navigation tab.
 
 Workload plans are optional project record metadata, not new global tasks. Support exact rows and aggregate section rows. Use stable project IDs, preserve completed progress and avoid counting both a section aggregate and the individual lessons it represents. Do not fabricate missing lesson lengths; identify proportional partial-runtime estimates. Keep additional study time separate from listed runtime; group extras are credited only when the section completes. Never label a workload estimate as proof of exam readiness.
 

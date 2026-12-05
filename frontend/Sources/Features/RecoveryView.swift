@@ -75,6 +75,9 @@ struct RecoveryView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(item.origin.rawValue).font(.caption).foregroundStyle(.secondary)
             if let rejection = item.rejection { Text(rejection.rawValue) }
+            if let reason = item.serverReason, !reason.isEmpty {
+                Text("Server: \(reason)").font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            }
             Text(item.local.title).font(.headline)
             if item.local.deleted { Text("Deleted in this version").foregroundStyle(.secondary) }
             if let server {

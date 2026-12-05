@@ -70,6 +70,16 @@ extension ProjectPlanTests {
         let incoming = try #require(ProjectPlan.parse("04. IOS\tIOS\t2\t2\t60\n05. Transport\tTransport\t2\t1\t60\n06. New\tNew\t1\t0\t30\n07. New\tNew\t1\t0\t10"))
         let merge = try #require(ProjectPlan.mergeCourseSections(existing: p.items, incoming: incoming))
         #expect(merge.items[0...1] == p.items[0...1] && merge.items[2].completed == 1 && merge.added == 2 && merge.updated == 1)
+        // Reviewed import rows: one decision per section, conflicts keep existing values.
+        #expect(merge.rows.map(\.key) == ["section:4", "section:5", "section:6", "section:7"])
+        #expect(merge.rows.map(\.outcome) == ["conflict", "updated", "added", "added"])
+        #expect(merge.rows[0].existing == Array(p.items[0...1]) && merge.rows[0].incoming == [incoming[0]])
+        #expect(merge.rows[2].existing.isEmpty)
+        let again = try #require(ProjectPlan.mergeCourseSections(existing: merge.items, incoming: incoming))
+        #expect(again.items == merge.items && again.added == 0 && again.updated == 0)
+        #expect(again.rows.map(\.outcome) == ["conflict", "retained", "retained", "retained"])
+        let same = try #require(ProjectPlan.mergeCourseSections(existing: merge.items, incoming: merge.items))
+        #expect(same.items == merge.items && same.rows.allSatisfy { $0.outcome == "retained" })
         let wire = try JSONEncoder().encode(p)
         #expect(try JSONDecoder().decode(ProjectPlan.self, from: wire) == p)
     }

@@ -1,6 +1,8 @@
+> **Isolated DayOS evaluation copy.** Any server address/repository below is a non-production placeholder. Historical deployment details do not authorize installation or updates. Follow `CLAUDE.md`.
+
 # Deployment reference — existing DayOS installation
 
-As reported by the operator on 2026-12-02: DayOS is running in a Debian 13 LXC at `https://192.168.0.115:8000`. GitHub source is `tylerelect/DayOS`, branch `main`. The normal manual update is `/usr/local/sbin/dayos-daily-update`; the same command runs automatically at 05:00 America/Detroit. All commands here are for the LXC console, not the Proxmox host, unless expressly noted. This document records the existing operator configuration; it does not install or modify it.
+As reported by the operator on 2026-12-02: DayOS is running in a Debian 13 LXC at `https://192.0.2.10:8000`. GitHub source is `example-owner/DayOS`, branch `main`. The normal manual update is `/usr/local/sbin/dayos-daily-update`; the same command runs automatically at 05:00 America/Detroit. All commands here are for the LXC console, not the Proxmox host, unless expressly noted. This document records the existing operator configuration; it does not install or modify it.
 
 ## Existing updater (reference, not a command to reinstall)
 
@@ -18,10 +20,10 @@ apt-get -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef \
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 curl -fsSL --retry 3 --max-time 120 \
-  https://codeload.github.com/tylerelect/DayOS/tar.gz/refs/heads/main \
+  https://example.invalid/DayOS/tar.gz/refs/heads/main \
   -o "$work/dayos.tar.gz"
 tar -xzf "$work/dayos.tar.gz" --strip-components=1 -C "$work"
-DAYOS_IP=192.168.0.115 bash "$work/deploy/install-container.sh"
+DAYOS_IP=192.0.2.10 bash "$work/deploy/install-container.sh"
 ```
 
 The supplied `/etc/cron.d/dayos-daily-update`:

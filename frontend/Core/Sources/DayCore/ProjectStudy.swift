@@ -91,6 +91,13 @@ public enum ProjectStudyScheduler {
 public struct ProjectCourseMerge: Sendable {
     public let items: [ProjectWorkItem]
     public let added: Int, updated: Int, retained: Int, conflicts: Int
+    /// One reviewable decision per section group or independent row, in import order.
+    public let rows: [ProjectCourseMergeRow]
+}
+/// `outcome` is "added", "updated", "retained" or "conflict". Conflicts keep `existing` unchanged.
+public struct ProjectCourseMergeRow: Sendable, Equatable {
+    public let key: String, outcome: String
+    public let existing: [ProjectWorkItem], incoming: [ProjectWorkItem]
 }
 extension ProjectPlan {
     public static func mergeCourseSections(existing: [ProjectWorkItem], incoming: [ProjectWorkItem]) -> ProjectCourseMerge? {
@@ -107,6 +114,8 @@ extension ProjectPlan {
         let unique = Set(incoming.map { "\($0.section.utf8.count):\($0.section)\($0.title.utf8.count):\($0.title)|\($0.count)|\($0.isCourse)" })
         guard unique.count == incoming.count else { return nil }
         var output = existing, added = 0, updated = 0, retained = 0, conflicts = 0
+        var review: [ProjectCourseMergeRow] = []
+        func record(_ key: String, _ outcome: String, _ old: [ProjectWorkItem], _ new: [ProjectWorkItem]) { review.append(.init(key: key, outcome: outcome, existing: old, incoming: new)) }
         func sameIdentity(_ a: ProjectWorkItem, _ b: ProjectWorkItem) -> Bool {
             a.section == b.section && a.title == b.title && a.count == b.count && a.isCourse == b.isCourse
         }
@@ -134,11 +143,13 @@ extension ProjectPlan {
         for groupKey in incoming.map(key).filter({ incomingGroups[$0] != nil }).reduce(into: [String](), { if !$0.contains($1) { $0.append($1) } }) {
             guard let rows = incomingGroups[groupKey] else { continue }
             let indices = output.indices.filter { output[$0].isCourse && key(output[$0]) == groupKey }
-            if indices.isEmpty { output.append(contentsOf: rows); added += rows.count; continue }
+            if indices.isEmpty { output.append(contentsOf: rows); added += rows.count; record(groupKey, "added", [], rows); continue }
             let old = indices.map { output[$0] }
-            if old == rows { retained += rows.count; continue }
+            if old == rows { retained += rows.count; record(groupKey, "retained", old, rows); continue }
             let count = old.reduce(0) { $0 + $1.count }, minutes = old.reduce(0) { $0 + $1.minutes }
-            guard count == rows.reduce(0, { $0 + $1.count }), minutes == rows.reduce(0, { $0 + $1.minutes }) else { conflicts += 1; continue }
+            guard count == rows.reduce(0, { $0 + $1.count }), minutes == rows.reduce(0, { $0 + $1.minutes }) else { conflicts += 1; record(groupKey, "conflict", old, rows); continue }
+            let before = (updated, conflicts)
+            defer { record(groupKey, conflicts > before.1 ? "conflict" : updated > before.0 ? "updated" : "retained", old, rows) }
             if old.count == 1, let i = indices.first, old[0].count > 1, rows.count > 1 {
                 if (old[0].studyAllowance == nil || old[0].studyAllowance == -1),
                    old[0].completed == rows.reduce(0, { $0 + $1.completed }),
@@ -166,13 +177,14 @@ extension ProjectPlan {
         }
         for row in incoming where !row.isCourse {
             let matches = output.indices.filter { !output[$0].isCourse && output[$0].section == row.section && output[$0].title == row.title }
-            if matches.isEmpty { output.append(row); added += 1 }
+            let rowKey = "independent:" + key(row), old = matches.map { output[$0] }
+            if matches.isEmpty { output.append(row); added += 1; record(rowKey, "added", [], [row]) }
             else if matches.count == 1, let i = matches.first, let next = mergeProgress(output[i], row) {
-                if next == output[i] { retained += 1 } else { output[i] = next; updated += 1 }
-            } else { conflicts += 1 }
+                if next == output[i] { retained += 1; record(rowKey, "retained", old, [row]) } else { output[i] = next; updated += 1; record(rowKey, "updated", old, [row]) }
+            } else { conflicts += 1; record(rowKey, "conflict", old, [row]) }
         }
         var plan = ProjectPlan(); plan.items = output
         guard plan.valid else { return nil }
-        return .init(items: output, added: added, updated: updated, retained: retained, conflicts: conflicts)
+        return .init(items: output, added: added, updated: updated, retained: retained, conflicts: conflicts, rows: review)
     }
 }

@@ -1,6 +1,6 @@
 package main
 
-import ("testing"; "strconv")
+import ("testing"; "strconv"; "time")
 
 func TestProjectPlanSyncAndLegacyProtection(t *testing.T) {
 	s := testService(t)
@@ -178,4 +178,33 @@ func TestExplicitTypeConversionAndLegacyKindRejection(t *testing.T) {
     saved,e:=s.mutate(op,"");if e!=nil||saved.Record==nil||saved.Record.Kind!="event"||saved.Record.ConversionIntent!=""||saved.Record.ReminderSnoozedUntil!="" {t.Fatal("explicit conversion failed",e)}
     replay,e:=s.mutate(op,"");if e!=nil||replay.Record==nil||replay.Record.Revision!=saved.Record.Revision {t.Fatal("conversion receipt not replayable",e)}
     stale,e:=s.mutate(Mutation{ID:"convert-stale",Base:first.Revision,Record:*first},"");if e!=nil||stale.Conflict==nil {t.Fatal("stale task was not preserved for review",e)}
+}
+
+// Source-only regression fixture (not executed in the handoff session).
+func TestStudyBookingCivilDayDSTAndCapacity(t *testing.T) {
+	if _, err := time.LoadLocation("America/New_York"); err != nil { t.Skip("tzdata unavailable") }
+	s := testService(t)
+	capacity := 60
+	p := &ProjectPlan{Enabled: true, SpeedPercent: 100, StudyDays: 7, Items: []ProjectWorkItem{{Title: "Course", Count: 1, Minutes: 3000}}}
+	submit(t, s, Mutation{ID: "dst-project", Record: Record{ID: "dst-project", Kind: "project", Title: "Course", Due: "2026-11-30", ProjectPlan: p}})
+	// 2026-11-01 is 25 hours long in New York; a whole civil day must be accepted.
+	day := Record{ID: "dst-long", Kind: "task", Title: "Study", Project: "dst-project", Source: projectStudySource, StudyTimeZone: "America/New_York", Due: "2026-11-01", Start: "2026-11-01T04:00:00Z", End: "2026-11-02T05:00:00Z", EstimatedMinutes: 1500}
+	submit(t, s, Mutation{ID: "dst-long", Record: day})
+	// A block crossing local midnight leaves the pinned civil day.
+	cross := Record{ID: "dst-cross", Kind: "task", Title: "Study", Project: "dst-project", Source: projectStudySource, StudyTimeZone: "America/New_York", Due: "2026-11-02", Start: "2026-11-03T04:30:00Z", End: "2026-11-03T05:30:00Z", EstimatedMinutes: 60}
+	if _, err := s.mutate(Mutation{ID: "dst-cross", Record: cross}, ""); err != errStudyBooking { t.Fatal("cross-midnight booking accepted", err) }
+	// Daily capacity counts other same-day reservations for the project.
+	plan := *p; plan.DailyCapacity = &capacity
+	second := Record{ID: "cap-project", Kind: "project", Title: "Capped", Due: "2026-11-30", ProjectPlan: &plan}
+	submit(t, s, Mutation{ID: "cap-project", Record: second})
+	first := Record{ID: "cap-first", Kind: "task", Title: "Study", Project: "cap-project", Source: projectStudySource, StudyTimeZone: "America/New_York", Due: "2026-11-03", Start: "2026-11-03T14:00:00Z", End: "2026-11-03T15:00:00Z", EstimatedMinutes: 60}
+	booked := submit(t, s, Mutation{ID: "cap-first", Record: first}).Record
+	over := first; over.ID = "cap-over"; over.Start = "2026-11-03T16:00:00Z"; over.End = "2026-11-03T16:30:00Z"; over.EstimatedMinutes = 30
+	if _, err := s.mutate(Mutation{ID: "cap-over", Record: over}, ""); err != errStudyBooking { t.Fatal("capacity exceeded", err) }
+	// Reopening a completed booking is revalidated against current commitments.
+	done := *booked; done.Done = true
+	closed := submit(t, s, Mutation{ID: "cap-done", Record: done, Base: booked.Revision}).Record
+	submit(t, s, Mutation{ID: "cap-busy", Record: Record{ID: "cap-busy", Kind: "event", Title: "Meeting", Start: "2026-11-03T14:30:00Z", End: "2026-11-03T15:30:00Z"}})
+	reopen := *closed; reopen.Done = false
+	if _, err := s.mutate(Mutation{ID: "cap-reopen", Record: reopen, Base: closed.Revision}, ""); err != errStudyBooking { t.Fatal("reopened overlapping booking accepted", err) }
 }

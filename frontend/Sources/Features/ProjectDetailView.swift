@@ -42,6 +42,7 @@ struct ProjectDetailView: View {
     @State private var reference = Date()
     @State private var workspace: UUID?
     @State private var pendingBatch: [ProjectStudySlot] = []
+    @State private var bookedIDs: [String] = []
     @State private var showMilestoneEditor = false
     @State private var milestoneOriginal: Record?
     @State private var milestoneTitle = ""
@@ -137,6 +138,7 @@ struct ProjectDetailView: View {
                                 }
                             }
                         }
+                        if !bookedIDs.isEmpty { bookingResults }
                     }
                     let groups = plan.items.indices.reduce(into: [String]()) { names, i in
                         let name = plan.items[i].section.isEmpty ? plan.items[i].title : plan.items[i].section
@@ -224,7 +226,32 @@ struct ProjectDetailView: View {
         }
         .confirmationDialog(pendingBatch.count == 1 ? "Book this study block?" : "Book all shown study blocks?", isPresented: Binding(get: { !pendingBatch.isEmpty }, set: { if !$0 { pendingBatch = [] } }), titleVisibility: .visible) {
             Button(pendingBatch.count == 1 ? "Book study task" : "Book \(pendingBatch.count) study tasks") { bookBatch(pendingBatch) }
-        } message: { Text("Queues the reviewed blocks as DayOS tasks. Conflicting bookings will be preserved for review, not silently overwritten.") }
+        } message: { Text("Each block is checked by the server. Any rejected block moves to Recovery with its reason; the others stay booked.") }
+    }
+    /// Per-block outcome of the last booking, read from the outbox, Recovery and synced records.
+    @ViewBuilder private var bookingResults: some View {
+        DisclosureGroup("Booking results") {
+            ForEach(bookedIDs, id: \.self) { taskID in
+                let rejected = (store.state.recoveryItems ?? [:]).values.first { $0.local.id == taskID && $0.choice == nil }
+                let saved = store.records.first { $0.id == taskID } ?? rejected?.local
+                let status = store.pendingRecordIDs.contains(taskID) ? "Pending sync"
+                    : rejected != nil ? "Rejected — review in Recovery"
+                    : store.records.contains(where: { $0.id == taskID }) ? "Booked" : "Not found"
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(saved?.title ?? "Study block \(taskID.prefix(8))")
+                    if let start = saved.flatMap({ PlannerDates.instant($0.start) }) {
+                        Text(start.formatted(date: .abbreviated, time: .shortened)).font(.caption)
+                    }
+                    Text(status).font(.caption).foregroundStyle(rejected != nil ? Color.red : Color.secondary)
+                    if let rejected {
+                        if let rejection = rejected.rejection { Text(rejection.rawValue).font(.caption) }
+                        if let reason = rejected.serverReason, !reason.isEmpty { Text("Server: \(reason)").font(.caption).foregroundStyle(.secondary) }
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+            Button("Clear booking results") { bookedIDs = [] }
+        }
     }
     private func canChange(_ record: Record) -> Bool {
         guard workspace == store.workspaceVersion, store.state.recoveryRequired != true, store.records.contains(record), !record.deleted, record.purged != true, !store.blockedRecordIDs.contains(record.id), !store.pendingPurges.contains(record.id), !store.unresolved.contains(where: { $0.local.id == record.id || $0.server.id == record.id }) else {
@@ -275,9 +302,8 @@ struct ProjectDetailView: View {
     }
     private func completeMilestone(_ record: Record) {
         guard record.source == Self.milestoneSource, canChange(record) else { return }
-        var milestone = record
-        milestone.done.toggle()
-        _ = store.edit(milestone)
+        // Shared toggle clears snooze, keeps stale/pending guards and refreshes notifications.
+        _ = store.toggleReminderCompletion(record)
     }
     private func updateWorkMetadata(_ record: Record, index: Int, item: ProjectWorkItem, kind: String, allowance: Int) {
         guard canChange(record), var plan = record.projectPlan, plan.items.indices.contains(index), plan.items[index] == item else { return }
@@ -335,7 +361,8 @@ struct ProjectDetailView: View {
         guard !slots.isEmpty, let record = store.records.first(where: { $0.id == id }), canChange(record), store.unresolved.isEmpty else { return }
         let fresh = ProjectStudyScheduler.slots(project: record, records: store.records, startHour: startHour, endHour: endHour)
         guard slots.allSatisfy({ slot in fresh.contains(where: { $0.start <= slot.start && $0.end >= slot.end }) }) else { store.notice = "Availability changed. Refresh and review the schedule."; return }
-        do { try store.persistEdits(slots.map { ProjectStudyScheduler.task(project: record, slot: $0) }); store.notice = "Study tasks saved locally." }
+        let tasks = slots.map { ProjectStudyScheduler.task(project: record, slot: $0) }
+        do { try store.persistEdits(tasks); bookedIDs = tasks.map(\.id); store.notice = "Study tasks saved locally." }
         catch { store.notice = "Could not save: \(error.localizedDescription)" }
     }
     private func change(_ record: Record, index: Int, delta: Int) {

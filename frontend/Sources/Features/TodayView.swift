@@ -205,7 +205,7 @@ struct TodayView: View {
                 if tasks.isEmpty { Text("No open tasks.").foregroundStyle(.secondary) }
                 ForEach(tasks.prefix(12)) { r in
                     HStack {
-                        Button("Complete", systemImage: "circle") { var v = r; v.done = true; _ = store.edit(v) }.labelStyle(.iconOnly).buttonStyle(.plain)
+                        Button("Complete", systemImage: "circle") { _ = store.toggleReminderCompletion(r) }.labelStyle(.iconOnly).buttonStyle(.plain)
                         Button { edit(r) } label: { VStack(alignment: .leading) { Text(r.title); if let priority = r.priorityLabel { Text(priority).font(.caption).foregroundStyle(.secondary) }; if !r.due.isEmpty { Text("Due " + PlannerDates.display(r.due)).font(.caption).foregroundStyle(.secondary) } } }.buttonStyle(.plain)
                         Spacer(minLength: 0)
                         Button("Postpone") { store.reminderSnoozeID = r.id }.buttonStyle(.borderless)
@@ -220,7 +220,13 @@ struct TodayView: View {
             }
             Section("Calendar today") {
                 if events.isEmpty { Text("No calendar items today.").foregroundStyle(.secondary) }
-                ForEach(events) { r in Button { edit(r) } label: { VStack(alignment: .leading) { Text(r.title); if PlannerDates.isAllDay(r) { Text("All day").font(.caption) } else if let d = PlannerDates.instant(r.start) { Text(d.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary) } } }.buttonStyle(.plain) }
+                ForEach(events) { r in
+                    HStack {
+                        Button { edit(r) } label: { VStack(alignment: .leading) { Text(r.title); if PlannerDates.isAllDay(r) { Text("All day").font(.caption) } else if let d = PlannerDates.instant(r.start) { Text(d.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary) } } }.buttonStyle(.plain)
+                        Spacer(minLength: 0)
+                        if r.kind == "event" && store.canEditCurrent(r) { Button("Move") { store.postponeID = r.id }.buttonStyle(.borderless) }
+                    }
+                }
             }
         }
         .toolbar {

@@ -1,6 +1,6 @@
 # Current implementation status
 
-See [FINAL_AUDIT.md](FINAL_AUDIT.md) for the requirement-by-requirement source and test audit, [CURRENT_HANDOFF.md](CURRENT_HANDOFF.md) for outstanding decisions, and [MAESTRO_TESTING.md](MAESTRO_TESTING.md) for native acceptance. Historical UI and Apple-sync handoff notes have been superseded by the current source.
+See [FINAL_AUDIT.md](FINAL_AUDIT.md) for the requirement-by-requirement source and test audit, [CLAUDE.md](CLAUDE.md) for outstanding decisions, and [MAESTRO_TESTING.md](MAESTRO_TESTING.md) for native acceptance. Historical UI and Apple-sync handoff notes have been superseded by the current source.
 
 
 ## Retention and Linux editing revision

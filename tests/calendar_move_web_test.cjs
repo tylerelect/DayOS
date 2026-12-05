@@ -32,3 +32,22 @@ drop(task,{revision:2});assert.equal(proposals.length,1);assert(messages.some(m=
 queuedIDs.add(task.id);drop(task);assert.equal(proposals.length,1);queuedIDs.clear();
 records.set(task.id,{...task,deleted:true,purged:true});drop(task);assert.equal(proposals.length,1);
 console.log('PASS: scheduled task drop proposal, unchanged deadline and priority, duration, stale/queued/purged rejection');
+// Source-only regression (not executed in the handoff session): task editor "Remind me at" submit rule.
+{
+    const now = +new Date(2026,11,3,10), future = '2026-12-03T11:30', past = '2026-12-03T09:00';
+    assert.equal(context.reminderField('', '', now), undefined, 'never set and empty omits the key');
+    assert.equal(context.reminderField(future, future, now), undefined, 'unchanged saved reminder is not rewritten');
+    assert.equal(context.reminderField(future, '', now), '', 'clearing a shown reminder sends an explicit clear');
+    assert.equal(context.reminderField('', future, now), new Date(2026,11,3,11,30).toISOString());
+    assert.throws(() => context.reminderField('', past, now), /future/);
+    assert.throws(() => context.reminderField('', 'not a date', now), /future/);
+    console.log('PASS: reminder time omit, explicit clear, future-only');
+}
+// Source-only regression (not executed in the handoff session): task editor start change keeps duration, else 30 min.
+{
+    const a = new Date(2026,11,4,13), b = new Date(2026,11,4,14,30), late = new Date(2026,11,4,23);
+    assert.equal(+context.movedEnd(a, b, late), +new Date(2026,11,5,0,30), '1.5 h kept across midnight into the next date');
+    assert.equal(+context.movedEnd(null, null, late), +new Date(2026,11,4,23,30), 'unscheduled start defaults to 30 min');
+    assert.equal(+context.movedEnd(b, a, late), +new Date(2026,11,4,23,30), 'invalid range defaults to 30 min');
+    console.log('PASS: start change keeps duration or 30 min');
+}

@@ -30,3 +30,20 @@ console.log('Study history, calendar allocation, and safe course merge passed');
     assert.deepEqual(ids('14:15','14:45'),[]);
     assert.deepEqual(ids('16:15','16:20'),['fallback']);
 }
+
+// Source-only regression: reviewed merge rows and overlap review wording.
+{
+    const original=ctx.parseProjectTSV('04. IOS\tA\t1\t1\t20\n04. IOS\tB\t1\t0\t40\n05. Transport\tTransport\t2\t0\t60');
+    const incoming=ctx.parseProjectTSV('04. IOS\tIOS\t2\t2\t60\n05. Transport\tTransport\t2\t1\t60\n06. New\tNew\t1\t0\t30');
+    const m=ctx.mergeProjectCourseSections(original,incoming);
+    assert.deepEqual(Array.from(m.rows,r=>[r.key,r.outcome]),[['section:4','conflict'],['section:5','updated'],['section:6','added']]);
+    assert.deepEqual(JSON.parse(JSON.stringify(m.items.slice(0,2))),JSON.parse(JSON.stringify(original.slice(0,2))));
+    assert.equal(m.rows[0].existing.length,2);assert.equal(m.rows[0].incoming.length,1);
+    const again=ctx.mergeProjectCourseSections(m.items,m.items);
+    assert.ok(again.rows.every(r=>r.outcome==='retained'));assert.equal(ctx.projectTSV(again.items),ctx.projectTSV(m.items));
+    const b=Date.parse('2026-12-04T14:00:00Z');
+    const line=ctx.overlapLine({record:{id:'abcdefghijkl',title:'Exercise',kind:'event',source:'Manual'},start:Date.parse('2026-12-04T13:45:00Z'),end:Date.parse('2026-12-04T14:15:00Z'),intersection:Date.parse('2026-12-04T13:45:00Z')},b);
+    for(const part of ['Exercise','event','Unassigned','Manual','abcdefgh',new Date(b).toLocaleString()])assert.ok(line.includes(part),part);
+    assert.ok(!line.includes('abcdefghi'));
+}
+console.log('Reviewed merge rows and overlap review lines passed');

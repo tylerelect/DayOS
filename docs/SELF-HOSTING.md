@@ -1,3 +1,5 @@
+> **Isolated DayOS evaluation copy.** Any server address/repository below is a non-production placeholder. Historical deployment details do not authorize installation or updates. Follow `CLAUDE.md`.
+
 # DayOS — private daily planning and self-hosting
 
 A single-user, native Apple client and self-hosted Go synchronization server for your Proxmox the DayOS container. The backend stores authoritative data on SSD; the iPhone, iPad, and Mac keep durable local copies and generate AI output on-device. The same Go executable serves the optional responsive web UI.
@@ -25,7 +27,7 @@ A single-user, native Apple client and self-hosted Go synchronization server for
 
 ### Existing installation: routine update
 
-For the operator’s current DayOS LXC (`192.168.0.115`), publish reviewed source to GitHub main, then run `/usr/local/sbin/dayos-daily-update` as root in the LXC. The same job runs at 05:00 America/Detroit; no cron changes needed. This rebuilds backend and embedded web, not native apps. See [DEV.md](../DEV.md) and [DEPLOYMENT.md](../DEPLOYMENT.md). The fresh-install examples below use documentation-only addresses and are not the normal update workflow.
+For the operator’s current DayOS LXC (`192.0.2.10`), publish reviewed source to GitHub main, then run `/usr/local/sbin/dayos-daily-update` as root in the LXC. The same job runs at 05:00 America/Detroit; no cron changes needed. This rebuilds backend and embedded web, not native apps. See [DEV.md](../DEV.md) and [DEPLOYMENT.md](../DEPLOYMENT.md). The fresh-install examples below use documentation-only addresses and are not the normal update workflow.
 
 ### Install directly from the container console
 

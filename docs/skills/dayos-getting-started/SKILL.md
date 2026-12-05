@@ -1,13 +1,15 @@
 ---
 name: dayos-getting-started
-description: Onboard Codex to DayOS or implement, review, debug, test, package, or deploy its SwiftUI frontend, Go sync server, local AI, integrations, or embedded web UI. Use for changes to this repository.
+description: Onboard Claude Code to DayOS or implement, review, debug, test, package, or deploy its SwiftUI frontend, Go sync server, local AI, integrations, or embedded web UI. Use for changes to this repository.
 ---
+
+> **Current session override:** Read root `CLAUDE.md` first. Source edits and static text review only on a non-Mac host. Do not execute any tests, compilation, parsers, builds, installers, application code, provider calls or deployment commands. Historical command examples below are owner-run reference only. Linux is frozen.
 
 # DayOS getting started
 
 ## Read first
 
-From the repo root, read `AGENTS.md`, `README.md`, `docs/ARCHITECTURE.md` and the relevant source. Read `docs/API.md` for sync or record changes, `docs/INTEGRATIONS.md` for data sources or AI, `docs/SELF-HOSTING.md` and `docs/OPERATIONS.md` and `DEV.md` for deployment, `docs/SECURITY.md` for all security-sensitive work, `docs/CHECKS.md` for acceptance, and `docs/skills/SWIFT.md` before Swift changes. Treat code/tests as authoritative if docs drift; update both rather than inventing functionality. The canonical skill is `docs/skills/dayos-getting-started/SKILL.md`; `.agents/skills/dayos-getting-started/SKILL.md` is the discovery copy and must stay identical.
+From the repo root, read `CLAUDE.md`, `README.md`, `docs/ARCHITECTURE.md` and the relevant source. Read `docs/API.md` for sync or record changes, `docs/INTEGRATIONS.md` for data sources or AI, `docs/SELF-HOSTING.md` and `docs/OPERATIONS.md` and `DEV.md` for deployment, `docs/SECURITY.md` for all security-sensitive work, `docs/CHECKS.md` for acceptance, and `docs/skills/SWIFT.md` before Swift changes. Treat code/tests as authoritative if docs drift; update both rather than inventing functionality. The canonical skill is `docs/skills/dayos-getting-started/SKILL.md`; `.claude/skills/dayos-getting-started/SKILL.md` is the discovery copy and must stay identical.
 
 ## User and system constraints
 
@@ -31,7 +33,7 @@ Persist local edits and the attempted mutation ID before transmission. Never cha
 1. Inspect the relevant implementation and tests. Identify cross-layer contract changes and a regression test first. For Swift follow the upstream skill guide; don't assume Apple SDK APIs are available on Linux.
 2. Make the smallest coherent change across server, native types and web if protocol changes. Preserve wire compatibility and existing records. Keep docs current. For latency improvements capture measurements; do not sacrifice durable commits for throughput.
 3. Review in three passes: correctness and regression tests; concurrency, auth, TLS, input validation and data-loss review; process-level integration and packaging. Run `bash tests/check.sh` from the root (Go+cgo+SQLite headers, Swift, Node, Python3, OpenSSL). For focused work use `cd backend && go test ./... && go vet ./...` and `cd frontend/Core && swift test`. On Mac `cd frontend && xcodegen generate`, build both schemes in Xcode and follow `docs/CHECKS.md`. Browser smoke requires Playwright and Chromium in a development environment. Report any skipped/blocked test, never label untested Apple behavior as passed.
-4. For package/release, exclude `.build`, DerivedData, binaries, user caches, databases, certificates/private keys and real tokens. Check that `docs/skills/` and `.agents/skills/` copies match, root documentation links work, ZIP extracts correctly and deployment commands use `frontend/` rather than the obsolete `apple/` path. Run the tests against the final source layout. Do not push to production merely because a test passes.
+4. For package/release, exclude `.build`, DerivedData, binaries, user caches, databases, certificates/private keys and real tokens. Check that `docs/skills/` and `.claude/skills/` copies match, root documentation links work, ZIP extracts correctly and deployment commands use `frontend/` rather than the obsolete `apple/` path. Run the tests against the final source layout. Do not push to production merely because a test passes.
 
 ## First session prompt
 

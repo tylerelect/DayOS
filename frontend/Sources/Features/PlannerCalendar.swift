@@ -4,6 +4,7 @@ import DayCore
 struct PlannerCalendar: View {
     let store: AppStore
     let edit: (Record) -> Void
+    let move: (Record, Record) -> Void
     @State private var date = Date()
     @AppStorage("DayOS.calendarView") private var mode = "Month"
     @State private var width: CGFloat = 320
@@ -36,7 +37,7 @@ struct PlannerCalendar: View {
     private func records(_ day: Date) -> [Record] {
         profileRecords.filter { PlannerDates.onDay($0, day: day) }.sorted { ($0.start, $0.title) < ($1.start, $1.title) }
     }
-    private func move(_ direction: Int) {
+    private func step(_ direction: Int) {
         date = calendar.date(byAdding: mode == "Month" ? .month : .day, value: mode == "Month" ? direction : direction * dayCount, to: date) ?? date
     }
     var body: some View {
@@ -48,11 +49,11 @@ struct PlannerCalendar: View {
                     Picker("Calendar view", selection: $mode) { ForEach(modes, id: \.self) { Text($0) } }.pickerStyle(.segmented)
                 }
                 HStack {
-                    Button("Previous", systemImage: "chevron.left") { move(-1) }.labelStyle(.iconOnly)
+                    Button("Previous", systemImage: "chevron.left") { step(-1) }.labelStyle(.iconOnly)
                     Spacer()
                     Text(mode == "Month" ? date.formatted(.dateTime.month(.wide).year()) : date.formatted(.dateTime.month(.abbreviated).day().year())).font(.headline)
                     Spacer()
-                    Button("Next", systemImage: "chevron.right") { move(1) }.labelStyle(.iconOnly)
+                    Button("Next", systemImage: "chevron.right") { step(1) }.labelStyle(.iconOnly)
                     Button("Today") { date = Date() }
                 }
                 if mode == "Month" {
@@ -72,7 +73,7 @@ struct PlannerCalendar: View {
                     }
                     daySection(date)
                 } else if mode != "List" {
-                    CalendarTimeline(dates: days, records: profileRecords, edit: edit, availableWidth: max(1, width - 32))
+                    CalendarTimeline(dates: days, records: profileRecords, edit: edit, move: move, availableWidth: max(1, width - 32))
                     Text("Agenda & deadlines").font(.headline)
                     ForEach(days, id: \.self) { day in daySection(day) }
                 } else {
@@ -94,7 +95,7 @@ struct PlannerCalendar: View {
             ForEach(entries) { record in
                 HStack(alignment: .top) {
                     if record.kind == "task" {
-                        Button(record.done ? "Reopen" : "Complete", systemImage: record.done ? "checkmark.circle.fill" : "circle") { var r = record; r.done.toggle(); _ = store.edit(r) }.labelStyle(.iconOnly).buttonStyle(.plain)
+                        Button(record.done ? "Reopen" : "Complete", systemImage: record.done ? "checkmark.circle.fill" : "circle") { _ = store.toggleReminderCompletion(record) }.labelStyle(.iconOnly).buttonStyle(.plain)
                     } else { Image(systemName: "calendar").foregroundStyle(.secondary) }
                     VStack(alignment: .leading) {
                         Text(record.title).strikethrough(record.done)
@@ -106,6 +107,7 @@ struct PlannerCalendar: View {
                         else if let start = PlannerDates.instant(record.start) { Text(start.formatted(date: .omitted, time: .shortened) + (PlannerDates.instant(record.end).map { " – " + $0.formatted(date: .omitted, time: .shortened) } ?? "")).font(.caption).foregroundStyle(.secondary) }
                     }
                     Spacer(minLength: 0)
+                    if record.kind == "event" && store.canEditCurrent(record) { Button("Move", systemImage: "arrow.right.circle") { store.postponeID = record.id }.labelStyle(.iconOnly) }
                     Button("Edit", systemImage: "pencil") { edit(record) }.labelStyle(.iconOnly)
                 }
             }

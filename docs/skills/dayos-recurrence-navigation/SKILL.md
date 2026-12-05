@@ -3,6 +3,8 @@ name: dayos-recurrence-navigation
 description: Implement or review DayOS native navigation and save behavior for recurring activity lists, details, and occurrence review.
 ---
 
+> **Current session override:** Read root `CLAUDE.md` first. Source edits and static text review only on a non-Mac host. Do not execute any tests, compilation, parsers, builds, installers, application code, provider calls or deployment commands. Historical command examples below are owner-run reference only. Linux is frozen.
+
 # DayOS recurring activity navigation
 
 - Make every recurring activity a full-width, accessible navigation row. Show the title, pattern or evidence status, occurrence count, and a trailing disclosure chevron. The entire row opens the detail screen.

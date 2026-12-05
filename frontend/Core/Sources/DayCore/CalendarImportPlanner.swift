@@ -227,6 +227,14 @@ public enum CalendarImportPlanner {
                           missing: absent.filter { !blockedSources.contains($0.source) }, ambiguous: ambiguous.sorted())
     }
 
+    /// EventKit may report an all-day end as the next local midnight or as the last instant of the
+    /// final day. DayOS stores an exclusive civil end, so both forms map to the same day keys.
+    public static func allDayKeys(start: Date, end: Date, calendar: Calendar) -> (start: String, end: String) {
+        let first = calendar.startOfDay(for: start), last = calendar.startOfDay(for: end)
+        let exclusive = end == last && last > first ? last : (calendar.date(byAdding: .day, value: 1, to: last) ?? last)
+        return (PlannerDates.dayKey(first, calendar: calendar), PlannerDates.dayKey(exclusive, calendar: calendar))
+    }
+
     public static func baseline(_ record: Record, hash: Hash) -> String? {
         guard let data = try? JSONEncoder().encode(record.originalAppleValues) else { return nil }
         return hash("baseline", String(decoding: data, as: UTF8.self))

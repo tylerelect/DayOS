@@ -77,4 +77,17 @@ Synthetic acceptance: confirm a trash purge then tap Undo within five seconds, c
 
 `./all_test` runs portable Go, JavaScript and HTTPS tests independently of Swift installation. Only Swift-specific checks are skipped when Swift is unavailable. Install Playwright's Chromium with `python -m playwright install chromium`; no `CHROMIUM` override is needed when that browser is installed. `tests/test_browser_driver.py` covers browser discovery. `tests/purge_delay_web_test.cjs` checks the five-second purge scheduling and cancellation without a browser; `tests/planner_ui_smoke.py` additionally exercises the Undo UI against a synthetic server. See the current `DEV.md` and `FINAL_AUDIT.md` for commands and verification boundaries.
 
-Full-stack follow-up adds regression source in PlannerTests.swift, project_plan_test.go and project_plan_web_test.cjs; none was executed. Owner should first compile on the supported native/Go toolchains, then run the focused and existing full checks in a synthetic workspace. See FINAL_COMPLETION_REPORT.md for the remaining acceptance matrix.
+Full-stack follow-up adds regression source in PlannerTests.swift, project_plan_test.go and project_plan_web_test.cjs; none was executed. Owner should first compile on the supported native/Go toolchains, then run the focused and existing full checks in a synthetic workspace. See docs/IMPLEMENTATION_EVIDENCE.md for the remaining acceptance matrix.
+
+### Claude source session — 2026-12-04 (not executed)
+
+Claude ran none of these. Owner checks, in addition to the "Owner verification checklist" in `CLAUDE.md`:
+
+- Drag a timed event to a new slot and save, including with an overlap confirmation.
+- Event Move button from the calendar day list and Today rows: timed duration kept, all-day span kept, no snooze.
+- Task start change: 1.5 h duration kept, 30 minutes default, midnight rollover, DST days.
+- "Remind me at" on create and edit, including clearing a shown value and leaving a past value untouched.
+- Booking results with a forced rejection: per-block Pending, Booked, Rejected with reason.
+- Server reason visible in Recovery and after a rejected conflict resolve.
+- EventKit: alarm refresh before write, managed-copy no-alarm message, all-day events ending 23:59:59.
+- `go test ./...` in `backend` (needs tzdata), `swift test` in `frontend/Core`, and the web tests with node.

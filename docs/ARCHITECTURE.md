@@ -79,3 +79,14 @@ An optional project plan lives inside the existing record JSON and uses the dura
 ### Full-stack source follow-up
 
 The Swift `PlannerDates.scheduledInterval` and browser `scheduledRange` normalize busy time for overlap checks, timeline rendering and study planning. Date-only all-day events are local civil spans with exclusive end; timed tasks without an explicit end use a positive estimate or 60 minutes. Reversed or unparseable explicit intervals are excluded. Completed tasks are not busy; historical timeline rendering may still show them. Half-open intersections are sorted by intersection start then ID. Identity is not inferred from a title. No provider deduplication rewrite was made. Conversion uses the existing outbox and a one-shot revision pin; study timezone is optional record metadata, not a new storage engine.
+
+### Claude source session — 2026-12-04 (not executed)
+
+Source edits only; not compiled or run.
+
+- Drag-to-move: `CalendarTimeline` reports (original, moved) to `RootView` `editingBase`, which opens `RecordEditor.init(store:draft:original:onSave:)` so the stale check compares against the saved record. Overlap confirmation goes through `RecordEditor.save(approved:)`. Previously a dragged move could never save.
+- Event Move button (PlannerCalendar day list and Today calendar rows) sets `store.postponeID`. `RootView.drainNotificationRequest` then opens `PostponeView` titled "Move": timed events keep their duration, all-day events keep their civil span, and no snooze is set.
+- Task editor start change: choosing a new start keeps the current positive duration (for example 1.5 h), otherwise uses 30 minutes. Elapsed time is used, so midnight and DST carry the date. Helpers are `PlannerDates.endAfterMovingStart` (Swift) and `movedEnd` (`app.js`). Turning on Schedule work for an unscheduled task starts with a 30-minute range.
+- Per-block booking results (`bookingResults` in `ProjectDetailView`, `renderBooking` in `project-planning.js`) read the outbox, Recovery and records, and report Pending, Booked, Rejected (with reason) or Not found/not confirmed.
+- `RecoveryItem.serverReason` is optional, so old caches decode it as nil. Quarantine stores it on the rejected head item only.
+- Conflict resolve: a 400 or 409 shows the server reason, then refreshes (`AppStore.resolve`, web conflicts action). The web says when the server version moved.

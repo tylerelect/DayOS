@@ -148,3 +148,13 @@ An alarm choice is separate from original title/date/completion choices. The wri
 ### Full-stack source follow-up
 
 Type conversion never changes an Apple original or managed copy in place. A protected record can be copied as a new manual unapproved task/event; its existing external record remains intact. No automatic provider deletion, relinking or publication is performed. Event-specific alarms remain editable in Apple Calendar and are not synchronized as task snoozes. The ambiguous removal of a managed reminder alarm remains a manual review case, not an explicit no-alert setting. Temporary Apple notification Snooze is not a verified saved EventKit edit. Existing pinned original-alarm controls are retained.
+
+### Claude source session — 2026-12-04 (not executed)
+
+All items below are source edits only; no EventKit or provider call was made.
+
+- `AppleReminderBridge.reconcileOriginalAlarm` calls `item.refresh()` before the write and again before verifying. It acknowledges only the exact value Apple returns and keeps the review open if the write fails.
+- A managed copy with no alarm that DayOS still has scheduled now shows a message saying DayOS cannot tell whether the removal was intentional. Nothing is rewritten and DayOS keeps its local alert. Adding one alarm at the shown time resumes normal sync. No versioned no-alert policy exists (see the shortcut comment in `AppleReminderBridge`).
+- Calendar event alarms stay in Apple and are neither read nor written.
+- All-day events that Apple reports as ending at 23:59:59 on their last day now map to the exclusive next day through `CalendarImportPlanner.allDayKeys`, used by `CalendarImport.snapshot` and by the `AppleCalendarExport` fingerprint civil path, `importedCopy` and `previewCopy`. The legacy `civilAllDay:false` fingerprint is unchanged.
+- Alias finding: DayOS's own copies are filtered on import (the `dayos` URL scheme in `CalendarImport`, the `ReminderLink` URL in `AppleReminderBridge`). The same provider event seen in two calendars is deliberately kept separate (scope key in `CalendarImportPlanner.makeRecord`). Nothing collapses on title or time, and nothing is deleted.

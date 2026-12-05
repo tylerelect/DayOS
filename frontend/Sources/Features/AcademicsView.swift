@@ -254,7 +254,7 @@ struct PostponeView: View {
                     }
                 }
                 if let actionError { Text(actionError).foregroundStyle(.red) }
-            }.navigationTitle("Postpone").toolbar {
+            }.navigationTitle(record.kind == "event" ? "Move" : "Postpone").toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(!valid) }
             }
@@ -306,7 +306,7 @@ struct RecordConversionView: View {
     private var eligible: Bool { original.canConvertInPlace && original.revision > 0 && !store.pendingRecordIDs.contains(original.id) && !store.allWorkspaceRecords.contains { $0.parent == original.id } }
     private var a: Date { allDay && targetEvent ? Calendar.current.startOfDay(for: start) : start }
     private var b: Date { allDay && targetEvent ? Calendar.current.startOfDay(for: end) : end }
-    private var conflicts: [Record] { targetEvent || scheduled ? PlannerDates.overlaps(store.records, excluding: copy || !eligible ? "" : original.id, start: a, end: b) : [] }
+    private var conflicts: [PlannerDates.OverlapDetail] { targetEvent || scheduled ? PlannerDates.overlapDetails(store.records, excluding: copy || !eligible ? "" : original.id, start: a, end: b) : [] }
     var body: some View {
         NavigationStack {
             Form {
@@ -330,8 +330,7 @@ struct RecordConversionView: View {
                 if targetEvent || scheduled {
                     DatePicker("Start", selection: $start, displayedComponents: targetEvent && allDay ? .date : [.date, .hourAndMinute])
                     DatePicker(targetEvent && allDay ? "Exclusive end" : "End", selection: $end, displayedComponents: targetEvent && allDay ? .date : [.date, .hourAndMinute])
-                    if conflicts.isEmpty { Text("No overlaps") }
-                    else { DisclosureGroup("Overlaps · \(conflicts.count)") { ForEach(conflicts) { other in Text("\(other.title) · \(other.id.prefix(8)) · \(PlannerDates.display(other.start)) – \(PlannerDates.display(other.end))") } } }
+                    OverlapDetailList(details: conflicts)
                 }
                 Toggle("I reviewed the type, field changes and any overlaps", isOn: $acceptedLoss)
                 if let warning { Text(warning).foregroundStyle(.red) }
@@ -360,5 +359,24 @@ struct RecordConversionView: View {
         let next = original.convertedDraft(inPlace: inPlace, start: hasRange ? (targetEvent && allDay ? PlannerDates.dayKey(a) : a.ISO8601Format()) : "", end: hasRange ? (targetEvent && allDay ? PlannerDates.dayKey(b) : b.ISO8601Format()) : "", allDay: allDay, due: hasDue ? PlannerDates.dayKey(due) : "", estimate: estimate)
         do { try store.persistEdit(next); dismiss(); onSaved() }
         catch { warning = error.localizedDescription }
+    }
+}
+
+/// Individual overlap review rows shared by the editor and conversion sheet.
+struct OverlapDetailList: View {
+    let details: [PlannerDates.OverlapDetail]
+    var body: some View {
+        if details.isEmpty { Text("No overlaps") }
+        else {
+            DisclosureGroup("Overlaps · \(details.count)") {
+                ForEach(details) { detail in
+                    VStack(alignment: .leading) {
+                        Text(detail.record.title).font(.headline)
+                        Text("\(detail.record.kind) · \(detail.record.profile ?? "Unassigned") · \(detail.record.source) · \(detail.shortID)").font(.caption)
+                        Text("Intersection: \(detail.start.formatted()) – \(detail.end.formatted())" + (detail.allDay ? " · all day" : "")).font(.caption)
+                    }
+                }
+            }.foregroundStyle(.orange)
+        }
     }
 }

@@ -88,4 +88,24 @@ struct CalendarImportPlannerTests {
         let result = plan(other, records)
         #expect(result.items.isEmpty && result.missing.isEmpty && result.ambiguous.isEmpty)
     }
+    // Source-only regression fixture (not executed in the handoff session).
+    @Test func allDayKeysAcceptMidnightAndLastSecondEnds() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try #require(TimeZone(identifier: "UTC"))
+        let dec3 = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 3)))
+        let dec5 = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 5)))
+        let midnight = Planner.allDayKeys(start: dec3, end: dec5, calendar: utc)
+        #expect(midnight.start == "2026-12-03" && midnight.end == "2026-12-05")
+        let lastSecond = Planner.allDayKeys(start: dec3, end: dec5.addingTimeInterval(-1), calendar: utc)
+        #expect(lastSecond.start == "2026-12-03" && lastSecond.end == "2026-12-05")
+        let zeroLength = Planner.allDayKeys(start: dec3, end: dec3, calendar: utc)
+        #expect(zeroLength.start == "2026-12-03" && zeroLength.end == "2026-12-04")
+    }
+    // Source-only regression fixture (not executed in the handoff session).
+    @Test func sameTitleAndTimeWithDistinctExternalIDsStayDistinct() {
+        let result = plan([event(0, external: "external-a"), event(1, external: "external-b")], [])
+        #expect(result.items.count == 2)
+        #expect(Set(result.items.map(\.record.id)).count == 2)
+        #expect(result.ambiguous.isEmpty)
+    }
 }

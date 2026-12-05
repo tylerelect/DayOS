@@ -152,11 +152,9 @@ final class CalendarImport {
 
     private func snapshot(_ event: EKEvent, index: Int) -> EventSnapshot {
         let calendar = calendarFor(event)
-        let start = event.isAllDay ? PlannerDates.dayKey(event.startDate, calendar: calendar) : event.startDate.ISO8601Format()
-        var end = event.isAllDay ? PlannerDates.dayKey(event.endDate, calendar: calendar) : event.endDate.ISO8601Format()
-        if event.isAllDay, end <= start, let next = calendar.date(byAdding: .day, value: 1, to: event.startDate) {
-            end = PlannerDates.dayKey(next, calendar: calendar)
-        }
+        let civil = CalendarImportPlanner.allDayKeys(start: event.startDate, end: event.endDate, calendar: calendar)
+        let start = event.isAllDay ? civil.start : event.startDate.ISO8601Format()
+        let end = event.isAllDay ? civil.end : event.endDate.ISO8601Format()
         let source = "Calendar: \(event.calendar.source.title)/\(event.calendar.title)"
         let localOnly = event.calendar.source.sourceType == .local
         let sourceKey = CalendarIdentity.portableSource(localIdentifier: event.calendar.source.sourceIdentifier,

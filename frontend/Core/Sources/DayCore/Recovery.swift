@@ -16,6 +16,8 @@ public struct RecoveryItem: Codable, Equatable, Identifiable, Sendable {
     public let attempted: Bool
     public let previousConflict: Conflict?
     public var rejection: Rejection?
+    /// Bounded server explanation for the rejected head edit; nil for older caches.
+    public var serverReason: String? = nil
 
     public enum Rejection: String, Codable, Sendable {
         case invalid = "The server rejected the record or request. Review the fields before retrying."
@@ -73,7 +75,7 @@ extension SyncState {
 
     /// Keep the rejected payload and any dependent edits for review while unrelated writes proceed.
     @discardableResult
-    public mutating func quarantine(_ mutation: Mutation, rejection: RecoveryItem.Rejection) -> Int {
+    public mutating func quarantine(_ mutation: Mutation, rejection: RecoveryItem.Rejection, reason: String? = nil) -> Int {
         guard let index = pending.firstIndex(of: mutation) else { return 0 }
         let affected = pending[index...].filter { $0.record.id == mutation.record.id }
         let ids = Set(affected.map(\.id))
@@ -82,7 +84,8 @@ extension SyncState {
             recoveryItems?[item.id] = RecoveryItem(id: item.id, local: item.record,
                 restored: records[item.record.id], origin: .rejected, mutation: item,
                 attempted: attempted.contains(item.id), previousConflict: nil,
-                rejection: item.id == mutation.id ? rejection : .prerequisite)
+                rejection: item.id == mutation.id ? rejection : .prerequisite,
+                serverReason: item.id == mutation.id ? reason : nil)
         }
         pending.removeAll { ids.contains($0.id) }
         attempted.subtract(ids)

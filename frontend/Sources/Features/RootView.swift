@@ -10,6 +10,8 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var navigation = NativeNavigation()
     @State private var editing: Record?
+    /// Saved record a calendar drag started from; only used for the matching `editing` draft.
+    @State private var editingBase: Record?
     @State private var showSettings = false
     @State private var postponing: Record?
     @State private var reminderSnoozing: Record?
@@ -87,7 +89,7 @@ struct RootView: View {
         }
         .sheet(item: $reminderSnoozing, onDismiss: drainNotificationRequest) { ReminderSnoozeView(store: store, record: $0).modifier(ThemeTint()) }
         .sheet(item: $postponing, onDismiss: drainNotificationRequest) { PostponeView(store: store, record: $0).modifier(ThemeTint()) }
-        .sheet(item: $editing, onDismiss: drainNotificationRequest) { record in RecordEditor(store: store, draft: record).modifier(ThemeTint()) }
+        .sheet(item: $editing, onDismiss: { editingBase = nil; drainNotificationRequest() }) { record in RecordEditor(store: store, draft: record, original: editingBase.flatMap { $0.id == record.id ? $0 : nil } ?? record).modifier(ThemeTint()) }
         .sheet(isPresented: $showSettings, onDismiss: drainNotificationRequest) { SettingsView(store: store).modifier(ThemeTint()) }
         .alert("DayOS", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) { Button("OK", role: .cancel) { store.notice = nil } } message: { Text(store.notice ?? "") }
         .task(id: scenePhase) {
@@ -256,7 +258,7 @@ struct RootView: View {
         case .academics: AcademicsView(store: store, edit: { editing = $0 })
         case .trash: RecentlyDeletedView(store: store)
         case .today: TodayView(store: store, edit: { editing = $0 }, openPlan: { openPlan($0, lane: .split) })
-        case .calendar: PlannerCalendar(store: store, edit: { editing = $0 })
+        case .calendar: PlannerCalendar(store: store, edit: { editingBase = nil; editing = $0 }, move: { editingBase = $0; editing = $1 })
         case .recovery: RecoveryView(store: store)
         case .conflicts: ConflictView(store: store)
         case .tasks: RecordList(store: store, kind: "task", edit: { editing = $0 })
@@ -289,7 +291,8 @@ struct RootView: View {
         }
         if let id = store.postponeID {
             store.postponeID = nil
-            if let record = store.records.first(where: { $0.id == id }), store.canActOnReminder(record) { postponing = record; return }
+            // Event moves are guarded by kind, not the task-only reminder predicate.
+            if let record = store.records.first(where: { $0.id == id }), store.canEditCurrent(record) && (record.kind == "event" || store.canActOnReminder(record)) { postponing = record; return }
         }
         while !queuedNotificationRequests.isEmpty {
             let request = queuedNotificationRequests.removeFirst()

@@ -182,7 +182,8 @@ import DayCore
             record.reminderSnoozedUntil = OriginalReminderAlarm.date(observed)?.ISO8601Format() ?? ""
             record.appleAlarmBaseline = observed; record.appleAlarmIssue = ""; record.appleAlarmReview = ""
         case .write:
-            guard observedOriginalAlarm(item) == observed, item.calendar.allowsContentModifications else { return }
+            // Reload committed provider state so the pinned pair is revalidated immediately before writing.
+            guard item.refresh(), observedOriginalAlarm(item) == observed, item.calendar.allowsContentModifications else { return }
             let oldAlarms = item.alarms
             item.alarms = OriginalReminderAlarm.date(local).map { [EKAlarm(absoluteDate: $0)] }
             do { try eventStore.save(item, commit: true) }
@@ -192,7 +193,7 @@ import DayCore
                 return
             }
             // A provider may normalize the alarm. Never acknowledge a different saved value.
-            guard observedOriginalAlarm(item) == local else {
+            guard item.refresh(), observedOriginalAlarm(item) == local else {
                 record.appleAlarmIssue = "Apple returned a different saved alarm. Refresh and review before another write."
                 let returned = observedOriginalAlarm(item)
                 record.appleAlarmReview = returned == OriginalReminderAlarm.unsupported ? "" : OriginalReminderAlarm.Review(baseline: record.appleAlarmBaseline, local: local, observed: returned, container: containerID(item.calendar)).encoded
@@ -408,7 +409,14 @@ import DayCore
                         }
                     }
                     guard let apple = projection(item, link: link) else {
-                        issues.append("Apple alarm changed in an unsupported way: \(record.title). Keep one absolute DayOS alarm or review it manually."); continue
+                        // shortcut: no wire policy distinguishes "no alert" from a removed alarm; needs a versioned managed-alarm policy across Swift/Go/JS to automate.
+                        if (item.alarms ?? []).isEmpty, date(item) != nil {
+                            let expected = (local.snoozeMinute ?? local.minute).map { Date(timeIntervalSince1970: Double($0) * 60).formatted(date: .abbreviated, time: .shortened) } ?? "the scheduled time"
+                            issues.append("Apple reminder copy has no alarm but is still scheduled: \(record.title). DayOS cannot tell whether it was removed on purpose or by Reminders, so nothing was rewritten and DayOS keeps its own alert. Add one alarm at \(expected) in Reminders to resume syncing, or review it manually.")
+                        } else {
+                            issues.append("Apple alarm changed in an unsupported way: \(record.title). Keep one absolute DayOS alarm or review it manually.")
+                        }
+                        continue
                     }
                     // The task-only snooze field cannot encode an event's independent alarm.
                     guard record.kind == "task" || apple.snoozeMinute == nil else {

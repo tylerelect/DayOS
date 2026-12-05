@@ -15,7 +15,7 @@ Current working-tree tabs are Home, Tasks, Academics/Projects and Calendar. Scho
 
 ## Icons
 
-Existing `book-search`, `folder`, `calendar-days`, `cog`, `list-todo`, `inbox`, `layout-dashboard`, `git-merge`, `rotate-ccw` and `trash` assets are reused. New template SVGs: [house](https://lucide.dev/icons/house) and [chevron-left](https://lucide.dev/icons/chevron-left), using the repository's Lucide license and template rendering. The system owns native disclosure chevrons. `AGENTS.md` now requires project-first icon reuse and Lucide for new icons, with semantic light/dark colors.
+Existing `book-search`, `folder`, `calendar-days`, `cog`, `list-todo`, `inbox`, `layout-dashboard`, `git-merge`, `rotate-ccw` and `trash` assets are reused. New template SVGs: [house](https://lucide.dev/icons/house) and [chevron-left](https://lucide.dev/icons/chevron-left), using the repository's Lucide license and template rendering. The system owns native disclosure chevrons. `CLAUDE.md` now requires project-first icon reuse and Lucide for new icons, with semantic light/dark colors.
 
 ## Verification of this source revision
 

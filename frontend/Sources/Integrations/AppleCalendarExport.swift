@@ -325,8 +325,13 @@ final class AppleCalendarExport {
         preview.title = event.title ?? ""
         preview.body = event.notes ?? ""
         let calendar = calendarFor(event)
-        if let start = event.startDate { preview.start = event.isAllDay ? PlannerDates.dayKey(start, calendar: calendar) : start.ISO8601Format() }
-        if let end = event.endDate { preview.end = event.isAllDay ? PlannerDates.dayKey(end, calendar: calendar) : end.ISO8601Format() }
+        if event.isAllDay, let start = event.startDate, let end = event.endDate {
+            let keys = CalendarImportPlanner.allDayKeys(start: start, end: end, calendar: calendar)
+            preview.start = keys.start; preview.end = keys.end
+        } else {
+            if let start = event.startDate { preview.start = start.ISO8601Format() }
+            if let end = event.endDate { preview.end = end.ISO8601Format() }
+        }
         if record.kind == "event" { preview.allDay = event.isAllDay }
         let recurrence = Self.recurrenceValue(event.recurrenceRules)
         preview.recurrence = recurrence.supported ? recurrence.value : "Unsupported Apple recurrence"
@@ -361,8 +366,10 @@ final class AppleCalendarExport {
             // Keep hashes from prior releases stable for the recurrence fields they already covered.
             return extended.allSatisfy(\.isEmpty) ? base : base + "|" + extended.joined(separator: "|")
         }
-        let startKey = allDay && civilAllDay ? PlannerDates.dayKey(start, calendar: calendar) : start.ISO8601Format()
-        let endKey = allDay && civilAllDay ? PlannerDates.dayKey(end, calendar: calendar) : end.ISO8601Format()
+        // EventKit may report an all-day end as next midnight or 23:59:59 of the last day; both map to one exclusive key.
+        let civil = allDay && civilAllDay ? CalendarImportPlanner.allDayKeys(start: start, end: end, calendar: calendar) : nil
+        let startKey = civil?.start ?? start.ISO8601Format()
+        let endKey = civil?.end ?? end.ISO8601Format()
         let fields = [title, notes, startKey, endKey, String(allDay)] + recurrence
         let encoded = fields.map { "\($0.utf8.count):" + $0 }.joined()
         return Capture.stableID("copy", encoded)
@@ -396,9 +403,9 @@ final class AppleCalendarExport {
         let start: String
         let end: String
         if event.isAllDay {
-            let calendar = calendarFor(event)
-            start = PlannerDates.dayKey(event.startDate, calendar: calendar)
-            end = PlannerDates.dayKey(event.endDate, calendar: calendar)
+            let keys = CalendarImportPlanner.allDayKeys(start: event.startDate, end: event.endDate, calendar: calendarFor(event))
+            start = keys.start
+            end = keys.end
             guard end > start else { return nil }
         } else {
             start = event.startDate.ISO8601Format()

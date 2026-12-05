@@ -39,6 +39,11 @@ public enum PlannerDates {
         } else { followUp = instant(record.created)?.addingTimeInterval(86400) }
         return record.reminderSnoozedUntil.flatMap(instant) ?? followUp
     }
+    /// Editor rule when the user picks a new task start: keep the current positive duration
+    /// (for example 1.5 h), otherwise 30 minutes. Elapsed time, so midnight and DST carry correctly.
+    public static func endAfterMovingStart(oldStart: Date, oldEnd: Date, newStart: Date) -> Date {
+        newStart.addingTimeInterval(oldEnd > oldStart ? oldEnd.timeIntervalSince(oldStart) : 30 * 60)
+    }
     /// A real scheduled interval, including civil all-day ranges. A missing task end
     /// inherits a positive estimate (or 60 minutes); an invalid explicit end does not.
     public static func scheduledInterval(_ r: Record, calendar: Calendar = .current) -> DateInterval? {
@@ -59,6 +64,22 @@ public enum PlannerDates {
             guard r.id != id, !(r.kind == "task" && r.done), let interval = scheduledInterval(r, calendar: calendar), interval.start < end, interval.end > start else { return nil }
             return (r, max(interval.start, start))
         }.sorted { ($0.1, $0.0.id) < ($1.1, $1.0.id) }.map { $0.0 }
+    }
+    /// One overlapping record with its exact intersection, for review before save.
+    public struct OverlapDetail: Sendable, Equatable, Identifiable {
+        public let record: Record
+        public let start: Date, end: Date
+        public var id: String { record.id }
+        public var shortID: String { String(record.id.prefix(8)) }
+        public var allDay: Bool { PlannerDates.isAllDay(record) }
+    }
+    /// Same candidate and filtering as `overlaps`, plus each sorted intersection.
+    public static func overlapDetails(_ records: [Record], excluding id: String, start: Date, end: Date, calendar: Calendar = .current) -> [OverlapDetail] {
+        guard end > start else { return [] }
+        return records.compactMap { r -> OverlapDetail? in
+            guard r.id != id, !(r.kind == "task" && r.done), let interval = scheduledInterval(r, calendar: calendar), interval.start < end, interval.end > start else { return nil }
+            return OverlapDetail(record: r, start: max(interval.start, start), end: min(interval.end, end))
+        }.sorted { ($0.start, $0.record.id) < ($1.start, $1.record.id) }
     }
     /// Minutes and hours are elapsed; days use local calendar arithmetic across DST.
     public static func postponedDate(anchor: Date, amount: Int, unit: String, calendar: Calendar = .current) -> Date? {

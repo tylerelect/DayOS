@@ -14,7 +14,16 @@ enum SyncTransportError: Error { case historyChanged }
 
 struct DayOSHTTPError: LocalizedError {
     let status: Int
-    var errorDescription: String? { "Server rejected request (\(status))" }
+    var reason: String? = nil
+    var errorDescription: String? { reason ?? "Server rejected request (\(status))" }
+
+    /// Server error envelope `{"error": "..."}`; untrusted, so bounded and single-line.
+    static func reason(from body: Data) -> String? {
+        struct Envelope: Decodable { let error: String }
+        guard body.count <= 4096, let text = try? JSONDecoder().decode(Envelope.self, from: body).error else { return nil }
+        let line = text.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        return line.isEmpty ? nil : String(line.prefix(300))
+    }
 }
 
 struct TickStatus: Decodable, Sendable { var enabled: Bool; var running: Bool; var lastSuccess: String; var message: String; var publishEnabled: Bool? }
@@ -76,7 +85,16 @@ struct APIClient: Sendable {
         let (bytes, response) = try await Self.session.bytes(for: r)
         #endif
         if (response as? HTTPURLResponse)?.statusCode == 412 { throw SyncTransportError.historyChanged }
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw DayOSHTTPError(status: (response as? HTTPURLResponse)?.statusCode ?? 0) }
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            #if canImport(FoundationNetworking)
+            let head = Data(data.prefix(4096))
+            #else
+            var head = Data()
+            // A failed body read must not hide the HTTP status the outbox relies on.
+            do { for try await byte in bytes { guard head.count < 4097 else { break }; head.append(byte) } } catch {}
+            #endif
+            throw DayOSHTTPError(status: (response as? HTTPURLResponse)?.statusCode ?? 0, reason: DayOSHTTPError.reason(from: head))
+        }
         #if !canImport(FoundationNetworking)
         var data = Data()
         for try await byte in bytes {

@@ -1,3 +1,5 @@
+> **Isolated DayOS evaluation copy.** Any server address/repository below is a non-production placeholder. Historical deployment details do not authorize installation or updates. Follow `CLAUDE.md`.
+
 # DayOS
 
 **Your day, your devices, your data.** A private, single-user planning workspace for iPhone, iPad, Mac and a browser. Native clients work offline, generate summaries locally and sync to a lightweight Go/SQLite server on Proxmox.
@@ -39,7 +41,7 @@ See [UI_OCR_RELEASE.md](UI_OCR_RELEASE.md) for the adaptive native interface, re
 
 ## Existing installation: quick update
 
-On the DayOS LXC (`192.168.0.115`), after reviewed changes are on GitHub `main`:
+On the DayOS LXC (`192.0.2.10`), after reviewed changes are on GitHub `main`:
 
 ```bash
 /usr/local/sbin/dayos-daily-update

@@ -258,8 +258,17 @@ async function api(path, body, proof = history) {
     if (response.status === 412)
         throw new HistoryChanged();
     if (!response.ok) {
-        const error = Error('Request failed: ' + response.status);
+        let reason = '';
+        try {
+            const payload = await response.json();
+            if (typeof payload?.error === 'string')
+                reason = payload.error.slice(0, 300);
+        }
+        catch { }
+        const error = Error(reason ? `${reason} (${response.status})` : 'Request failed: ' + response.status);
         error.status = response.status;
+        if (reason)
+            error.reason = reason;
         throw error;
     }
     const result = await response.json();
@@ -381,7 +390,7 @@ async function sendPending() {
             syncStatus('Offline · pending edits saved locally');
         }
         else if (e.status === 400 || e.status === 409) {
-            const item = { record: operation.record, mutation: operation, origin: 'Rejected edit', rejection: e.status === 400 ? 'The server rejected the record. Review the fields before retrying.' : 'The server rejected a duplicate operation or a permanently removed record.' };
+            const item = { record: operation.record, mutation: operation, origin: 'Rejected edit', rejection: e.reason || (e.status === 400 ? 'The server rejected the record. Review the fields before retrying.' : 'The server rejected a duplicate operation or a permanently removed record.') };
             recovery.push(item);
             outbox.shift();
             if (!persistJournal()) {
@@ -1006,21 +1015,29 @@ function render() {
                     if (busy || writing || recoveryRequired)
                         return;
                     writing = true;
+                    let refresh = false;
                     try {
-                        applyResult(await api('conflicts/resolve', { id: c.id, choice, expected: c.server.revision }));
+                        const result = await api('conflicts/resolve', { id: c.id, choice, expected: c.server.revision });
+                        applyResult(result);
                         if (journalKey)
                             persistJournal();
                         render();
+                        if (result.conflict && !result.conflict.resolved)
+                            $('status').textContent = 'The server version changed. Review the updated differences.';
                     }
                     catch (e) {
                         if (e instanceof HistoryChanged)
                             pauseForRecovery();
-                        else
-                            $('status').textContent = e.message;
+                        else {
+                            refresh = e.status === 400 || e.status === 409;
+                            $('status').textContent = refresh ? 'Resolution not saved: ' + (e.reason || e.message) + '. Refreshing the current versions.' : e.message;
+                        }
                     }
                     finally {
                         writing = false;
                     }
+                    if (refresh)
+                        void sync();
                 }));
             items.append(a);
         }
@@ -1089,6 +1106,16 @@ function dayKey(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padSt
 function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
 // Date-only records are local civil dates; parsing them as UTC would shift dates west of Greenwich.
 function validDate(v) { const d = new Date(typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v + 'T00:00:00' : v || NaN); return Number.isFinite(+d) ? d : null; }
+// Task editor: a new start keeps the current positive duration (e.g. 1.5 h), else 30 min. Elapsed ms, so midnight and DST carry.
+function movedEnd(oldStart, oldEnd, newStart) { return new Date(+newStart + (oldStart && oldEnd && +oldEnd > +oldStart ? +oldEnd - +oldStart : 30 * 60000)); }
+// Task editor reminder rule: undefined keeps the saved field, '' clears a shown future reminder, otherwise a future ISO time.
+function reminderField(initial, value, now) {
+    if (value === initial) return undefined;
+    if (!value) return initial ? '' : undefined;
+    const d = validDate(value);
+    if (!d || +d <= now) throw Error('Choose a future reminder time, or clear it.');
+    return d.toISOString();
+}
 function isAllDay(r) { if (r.kind !== 'event')
     return false; if (typeof r.allDay === 'boolean')
     return r.allDay; const a = validDate(r.start), b = validDate(r.end); return !!(a && b && b > a && a.getHours() === 0 && a.getMinutes() === 0 && a.getSeconds() === 0 && b.getHours() === 0 && b.getMinutes() === 0 && b.getSeconds() === 0); }
@@ -1279,10 +1306,10 @@ function conversionDialog(r) {
     form.append(el('p',target==='event'?'Task deadline, priority, estimate and reminder alarm will not transfer.':'No deadline or alarm is inferred from the old event. A scheduled duration supplies an estimate. All-day events are unscheduled by default.'),el('p','No Apple approval, recurrence, provider identity or completion history is carried to the new type.'));
     const summary=el('div'),status=el('p'),review=field('I reviewed the type, field changes and overlaps','checkbox',false),save=el('button','Save conversion');save.type='submit';
     const values=()=>{const has=target==='event'||scheduled.checked;let av=validDate(start.value),bv=validDate(end.value);if(!has)return {start:'',end:'',a:null,b:null};if(!av||!bv||bv<=av)return null;return {start:all.checked?start.value:av.toISOString(),end:all.checked?end.value:bv.toISOString(),a:+av,b:+bv};};
-    const show=()=>{start.parentElement.hidden=end.parentElement.hidden=target==='task'&&!scheduled.checked;summary.replaceChildren();const v=values();if(!v){summary.append(el('p','Choose an end after the start.'));save.disabled=true;return;}const overlaps=v.a!==null?proposedOverlaps(visibleRecords(),separate.checked?'':r.id,v.a,v.b):[];summary.append(el('p',overlaps.length?`Overlaps · ${overlaps.length}`:'No overlaps'));for(const x of overlaps)summary.append(el('p',`${x.record.title} (${x.record.id.slice(0,8)}) ${new Date(x.start).toLocaleString()} – ${new Date(x.end).toLocaleString()}`));save.disabled=!review.checked;};
+    const show=()=>{start.parentElement.hidden=end.parentElement.hidden=target==='task'&&!scheduled.checked;summary.replaceChildren();const v=values();if(!v){summary.append(el('p','Choose an end after the start.'));save.disabled=true;return;}const overlaps=v.a!==null?proposedOverlaps(visibleRecords(),separate.checked?'':r.id,v.a,v.b):[];summary.append(el('p',overlaps.length?`Overlaps · ${overlaps.length}`:'No overlaps'));for(const x of overlaps)summary.append(el('p',overlapLine(x,v.b)));save.disabled=!review.checked;};
     all.onchange=()=>{const av=validDate(start.value),bv=validDate(end.value);start.type=end.type=all.checked?'date':'datetime-local';if(av)start.value=all.checked?dayKey(av):local(av);if(bv)end.value=all.checked?dayKey(bv):local(bv);};
     for(const node of [separate,scheduled,all,start,end,due])node.addEventListener('change',()=>{review.checked=false;show();});review.onchange=show;
-    form.append(summary,save,action('Cancel',()=>dialog.close()),status);form.onsubmit=async e=>{e.preventDefault();if(!review.checked||workspace!==history||!currentReminder(r)||(!separate.checked&&!convertibleInPlace(r))){status.textContent='Record or workspace changed. Reopen to review.';return;}const v=values();if(!v)return;const overlaps=v.a!==null?proposedOverlaps(visibleRecords(),separate.checked?'':r.id,v.a,v.b):[];if(overlaps.length&&!confirm('Current overlaps:\n'+overlaps.map(x=>`${x.record.title} (${x.record.id.slice(0,8)})`).join('\n')+'\nSave anyway?'))return;const next={...newRecord(target,r.title,r.body,target==='task'?due.value:''),project:r.project,profile:r.profile||'',start:v.start,end:v.end};if(!separate.checked)Object.assign(next,{id:r.id,revision:r.revision,created:r.created,source:r.source,model:r.model,conversionIntent:`v1:${r.kind}:${r.revision}`});if(target==='event')Object.assign(next,{allDay:all.checked,reminderSnoozedUntil:''});else if(v.a!==null)next.estimatedMinutes=Math.ceil((v.b-v.a)/60000);save.disabled=true;try{if(await mutate(next))dialog.close();else status.textContent='Conversion not saved; review sync.';}finally{save.disabled=false;}};
+    form.append(summary,save,action('Cancel',()=>dialog.close()),status);form.onsubmit=async e=>{e.preventDefault();if(!review.checked||workspace!==history||!currentReminder(r)||(!separate.checked&&!convertibleInPlace(r))){status.textContent='Record or workspace changed. Reopen to review.';return;}const v=values();if(!v)return;const overlaps=v.a!==null?proposedOverlaps(visibleRecords(),separate.checked?'':r.id,v.a,v.b):[];if(overlaps.length&&!confirm('Current overlaps:\n'+overlaps.map(x=>overlapLine(x,v.b)).join('\n')+'\nSave anyway?'))return;const next={...newRecord(target,r.title,r.body,target==='task'?due.value:''),project:r.project,profile:r.profile||'',start:v.start,end:v.end};if(!separate.checked)Object.assign(next,{id:r.id,revision:r.revision,created:r.created,source:r.source,model:r.model,conversionIntent:`v1:${r.kind}:${r.revision}`});if(target==='event')Object.assign(next,{allDay:all.checked,reminderSnoozedUntil:''});else if(v.a!==null)next.estimatedMinutes=Math.ceil((v.b-v.a)/60000);save.disabled=true;try{if(await mutate(next))dialog.close();else status.textContent='Conversion not saved; review sync.';}finally{save.disabled=false;}};
     dialog.append(form);show();if(!wasOpen)dialog.showModal();
 }
 function reminderSnoozeDialog(r, initialMode='reminder') {
@@ -1307,7 +1334,7 @@ function reminderSnoozeDialog(r, initialMode='reminder') {
         else{const input=el('input'),l=el('label',ext?'New end':'Date and time');input.type='datetime-local';input.step=1;input.value=d.absolute;l.append(input);fields.append(l);input.oninput=()=>{d.absolute=input.value;d.clear=false;show();};}
         if(mode.value==='reminder'){const c=el('input'),l=el('label','Clear snooze');c.type='checkbox';c.checked=d.clear;l.prepend(c);c.onchange=()=>{d.clear=c.checked;show();};fields.append(l);}show();};
     mode.onchange=build;const ml=el('label','Action');ml.append(mode);status.setAttribute('role','status');save.type='submit';form.append(el('h2','Postpone · '+r.title),ml,fields,summary,action('Convert to Calendar event…',()=>conversionDialog(r)),save,action('Cancel',()=>dialog.close()),status);
-    form.onsubmit=async e=>{e.preventDefault();if(workspace!==history||!currentReminder(r)){status.textContent='Task or workspace changed. Review the current record.';return;}show();if(save.disabled)return;const d=drafts[mode.value],p=proposed();let next;if(mode.value==='reminder'){next={...r,reminderSnoozedUntil:d.clear?'':new Date(selected(d)).toISOString()};}else{if(!p)return;const conflicts=proposedOverlaps(visibleRecords(),r.id,...p);if(r.source===PROJECT_STUDY_SOURCE&&(conflicts.length||mode.value==='extend'||dayKey(new Date(p[0]))!==r.due)){status.textContent='Approved study bookings must remain conflict-free and on their approved day. Regenerate the schedule.';return;}if(conflicts.length&&!confirm('Overlaps:\n'+conflicts.map(c=>`${c.record.title} (${c.record.id.slice(0,8)}) ${new Date(c.start).toLocaleString()} – ${new Date(c.end).toLocaleString()}`).join('\n')+'\nSave anyway?'))return;next={...r,start:new Date(p[0]).toISOString(),end:new Date(p[1]).toISOString()};}save.disabled=true;try{if(await mutate(next))dialog.close();else status.textContent='Edit not saved. Check sync or recovery.';}finally{save.disabled=false;}};
+    form.onsubmit=async e=>{e.preventDefault();if(workspace!==history||!currentReminder(r)){status.textContent='Task or workspace changed. Review the current record.';return;}show();if(save.disabled)return;const d=drafts[mode.value],p=proposed();let next;if(mode.value==='reminder'){next={...r,reminderSnoozedUntil:d.clear?'':new Date(selected(d)).toISOString()};}else{if(!p)return;const conflicts=proposedOverlaps(visibleRecords(),r.id,...p);if(r.source===PROJECT_STUDY_SOURCE&&(conflicts.length||mode.value==='extend'||dayKey(new Date(p[0]))!==r.due)){status.textContent='Approved study bookings must remain conflict-free and on their approved day. Regenerate the schedule.';return;}if(conflicts.length&&!confirm('Overlaps:\n'+conflicts.map(c=>overlapLine(c,p[1])).join('\n')+'\nSave anyway?'))return;next={...r,start:new Date(p[0]).toISOString(),end:new Date(p[1]).toISOString()};}save.disabled=true;try{if(await mutate(next))dialog.close();else status.textContent='Edit not saved. Check sync or recovery.';}finally{save.disabled=false;}};
     dialog.append(form);build();dialog.showModal();
 }
 function taskActions(container, r) {
@@ -2036,7 +2063,7 @@ function eventDialog(r, proposedMove = false) {
         error.textContent = 'Enter a title and an end after the start.';
         return;
     } const overlaps=proposedOverlaps(visibleRecords(),r.id,+x,+y);
-    if(overlaps.length&&!confirm('Overlapping commitments:\n'+overlaps.map(c=>`${c.record.title} (${c.record.id.slice(0,8)}) ${new Date(c.start).toLocaleString()} – ${new Date(c.end).toLocaleString()}`).join('\n')+'\nSave anyway?'))return;
+    if(overlaps.length&&!confirm('Overlapping commitments:\n'+overlaps.map(c=>overlapLine(c,+y)).join('\n')+'\nSave anyway?'))return;
     save.disabled = true; try {
         if (await mutate({ ...r, ...appleFields(), ...(appleFutureEvents ? { appleFutureEvents: appleFutureEvents() } : {}), title: title.value.trim(), body: details.value, start: startValue, end: endValue, allDay: toggle.checked, profile: category.value, ...(isImportedEvent(r) ? { calendarOverride: true } : {}) }))
             dialog.close();
@@ -2086,8 +2113,12 @@ function taskDialog(r, postpone = false, proposedMove = false) {
     form.append(pl);
     const local = d => d ? dayKey(d) + 'T' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') : '';
     const start = field('Start', 'datetime-local', local(validDate(r.start))), end = field('End', 'datetime-local', local(validDate(r.end)));
+    // A newly picked start keeps the current duration, else 30 min. Postpone mode replaces this handler below.
+    let lastStart = validDate(start.value);
+    start.onchange = () => { const a = validDate(start.value); if (a) { end.value = local(movedEnd(lastStart, validDate(end.value), a)); lastStart = a; } };
     const profile=el('select'),profileLabel=el('label','Profile');for(const v of ['','School','Work','Personal']){const o=el('option',v||'Unassigned');o.value=v;profile.append(o);}profile.value=r.profile||'';profileLabel.append(profile);form.append(profileLabel);profile.disabled=postpone||proposedMove;
-    if(!postpone&&!proposedMove){const more=el('details');more.append(el('summary','More'),body.parentElement,estimate.parentElement,priorityLabel,start.parentElement,end.parentElement);form.append(more);}
+    let remind=null,remindInitial='';
+    if(!postpone&&!proposedMove){const saved=validDate(r.reminderSnoozedUntil);remindInitial=r.kind==='task'&&saved&&+saved>Date.now()?local(saved):'';const more=el('details');more.append(el('summary','More'),body.parentElement,estimate.parentElement,priorityLabel,start.parentElement,end.parentElement);if(r.kind==='task'){remind=field('Remind me at','datetime-local',remindInitial);more.append(remind.parentElement,el('small','DayOS asks at this time. Deadline and scheduled work stay unchanged.'));}form.append(more);}
     const appleFields = (postpone || proposedMove) ? ()=>({}) : appleCopyFields(form,r);
     if (proposedMove) { title.readOnly = body.readOnly = due.readOnly = estimate.readOnly = true; priority.disabled = project.disabled = true; }
     if (postpone) {
@@ -2130,12 +2161,14 @@ function taskDialog(r, postpone = false, proposedMove = false) {
             error.textContent = 'Choose a valid start and end.';
             return;
         }
+        let reminder;
+        try { reminder = remind ? reminderField(remindInitial, remind.value, Date.now()) : undefined; } catch (problem) { error.textContent = problem.message; return; }
         const overlaps = a ? proposedOverlaps(visibleRecords(),r.id,+a,+b) : [];
-        if (overlaps.length && !confirm('Overlaps: ' + overlaps.map(x => `${x.record.title} (${x.record.id.slice(0,8)}) ${new Date(x.start).toLocaleString()} – ${new Date(x.end).toLocaleString()}`).join('\n') + '\nSave anyway?'))
+        if (overlaps.length && !confirm('Overlaps: ' + overlaps.map(x => overlapLine(x,+b)).join('\n') + '\nSave anyway?'))
             return;
         save.disabled = true;
         try {
-            if (await mutate({ ...r, ...appleFields(), ...((postpone||proposedMove) ? {} : {title: title.value.trim(), body: body.value, due: due.value, project: project.value, estimatedMinutes: Number(estimate.value), priority: priority.value, profile: profile.value}), start: a ? a.toISOString() : '', end: b ? b.toISOString() : '' }))
+            if (await mutate({ ...r, ...appleFields(), ...((postpone||proposedMove) ? {} : {title: title.value.trim(), body: body.value, due: due.value, project: project.value, estimatedMinutes: Number(estimate.value), priority: priority.value, profile: profile.value}), ...(reminder === undefined ? {} : {reminderSnoozedUntil: reminder}), start: a ? a.toISOString() : '', end: b ? b.toISOString() : '' }))
                 dialog.close();
             else
                 error.textContent = 'Edit not confirmed. Check sync or recovery.';

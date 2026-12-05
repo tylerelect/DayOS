@@ -1,4 +1,4 @@
-# Codex instructions — DayOS native UI verification with Maestro
+# Claude Code instructions — DayOS native UI verification with Maestro
 
 **Apply this workflow to every native UI change.** A successful Swift compilation is not UI verification. Build and install the changed simulator app, then run focused Maestro flows covering the affected behavior. Keep user instructions such as “do not run tests yet” authoritative: in that case, prepare/update the flows but report them as unrun. Do not claim success without an actual passing run.
 
@@ -123,7 +123,7 @@ MAESTRO_CLI_NO_ANALYTICS=1 maestro --device "$SIM_UDID" test tests/maestro/apple
 - Web: use Playwright on an isolated HTTPS Go instance, verifying default dark mode, the toggle immediately left of sync status, reload persistence, shared icons, Home count menu, settings and recurrence dialogs, and Mac request states. Update the existing `tests/planner_ui_smoke.py` and other browser smoke scripts for changed labels/selectors. Do not use Maestro in place of the browser suite.
 - Backend: `cd backend && go test ./... && go vet ./...` and `go test -race ./...` in the supported Go environment; include cancellation, duplicate claims, stale result, timeouts, and conflict/recovery checks.
 - Core: `cd frontend/Core && swift test` when the required Swift toolchain is installed.
-- `bash tests/check.sh` is the existing portable baseline; follow `docs/CHECKS.md` and `AGENTS.md`.
+- `bash tests/check.sh` is the existing portable baseline; follow `docs/CHECKS.md` and `CLAUDE.md`.
 - After authorized verification, report the exact commands, test names, results, failures, and skipped checks. Distinguish build, static analysis, simulated UI, real device/provider testing. Keep logs/screenshots local and redact private data.
 
 Official references: [iOS support](https://docs.maestro.dev/get-started/supported-platform/ios), [CLI commands](https://docs.maestro.dev/maestro-cli/maestro-cli-commands-and-options), [launchApp](https://docs.maestro.dev/reference/commands-available/launchapp).

@@ -677,7 +677,7 @@ final class AppStore {
                 var marked = state; marked.markAttempted(frozen); try commit(marked)
                 var offset = 0
                 var acknowledged: [(Mutation, SyncResult)] = []
-                var denied: [(Mutation, RecoveryItem.Rejection)] = []
+                var denied: [(Mutation, RecoveryItem.Rejection, String?)] = []
                 var failure: Error?
                 while offset < frozen.count {
                     do {
@@ -694,7 +694,7 @@ final class AppStore {
                                 acknowledged.append((mutation, result))
                                 if let nextHistory = result.history { batchHistory = nextHistory }
                             } catch let error as DayOSHTTPError where error.status == 400 || error.status == 409 {
-                                denied.append((mutation, error.status == 400 ? .invalid : .duplicate))
+                                denied.append((mutation, error.status == 400 ? .invalid : .duplicate, error.reason))
                             } catch { failure = error; break }
                         }
                         offset = end
@@ -709,7 +709,7 @@ final class AppStore {
                     let deniedBatch = denied
                     let count = try await commitSync { next in
                         next.acceptBatch(acknowledgedBatch)
-                        return deniedBatch.reduce(0) { $0 + next.quarantine($1.0, rejection: $1.1) }
+                        return deniedBatch.reduce(0) { $0 + next.quarantine($1.0, rejection: $1.1, reason: $1.2) }
                     }
                     if count > 0 { notice = "\(count) edit(s) moved to Recovery for review. Other records can still sync." }
                 }
@@ -808,6 +808,10 @@ final class AppStore {
             if result.conflict?.resolved != true { notice = "The server version changed. Review the updated differences." }
         } catch SyncTransportError.historyChanged {
             pauseAfterHistoryChange()
+        } catch let error as DayOSHTTPError where error.status == 400 || error.status == 409 {
+            notice = "Resolution not saved: \(error.localizedDescription). Refreshing the current versions."
+            // Runs after this call's defer clears `syncing`, so sync() is not refused.
+            Task { await self.sync() }
         } catch { notice = "Resolution not saved: \(error.localizedDescription)" }
     }
 
