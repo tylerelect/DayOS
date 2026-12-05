@@ -119,6 +119,18 @@ struct SettingsView: View {
                 Section {
                     Button { Task { await run { try await store.calendarImport.refresh(store); return "Apple Calendar checked." } } } label: { Label("Import Apple Calendar", image: "calendar-days") }.disabled(working)
                     Toggle("Auto-import calendar while app is active", isOn: Binding(get: { store.calendarAutoImport }, set: { store.setCalendarAuto($0) }))
+                    Button(store.calendarImport.availableCalendars.isEmpty ? "Load calendars to ignore" : "Refresh calendar list") {
+                        Task { await run { try await store.calendarImport.loadCalendars(); return "Calendar list updated." } }
+                    }.disabled(working)
+                    if !store.calendarImport.availableCalendars.isEmpty {
+                        ForEach(store.calendarImport.availableCalendars) { calendar in
+                            Toggle("\(calendar.title) · \(calendar.source)", isOn: Binding(
+                                get: { store.calendarImport.ignoredContainers.contains(calendar.id) },
+                                set: { store.calendarImport.setIgnored($0, calendar: calendar) }
+                            ))
+                        }
+                    }
+                    Text("Ignored calendars are skipped on this device. Existing DayOS records stay unchanged.").font(.caption).foregroundStyle(.secondary)
                     Toggle("Sync edits and confirmed deletions to original calendar events", isOn: Bindable(store).originalCalendarWrites)
                     Toggle("Allow approved DayOS events to sync to Apple Calendar", isOn: Binding(get: { store.calendarWritesEnabled }, set: { store.setCalendarWrites($0) }))
                     Text("Import reads the previous 21 days and next 2 years. Allow original changes on one Apple device. Approve each new copy separately.").font(.caption).foregroundStyle(.secondary)

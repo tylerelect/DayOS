@@ -56,6 +56,10 @@ public enum CalendarImportPlanner {
     public typealias Scope = (source: String, sourceTitle: String, title: String, type: String, legacyContainer: String, scopeTitle: String, localOnly: Bool)
     public typealias Hash = @Sendable (String, String) -> String
 
+    public static func containerID(source: String, title: String, type: String, hash: Hash) -> String {
+        hash("container", CalendarIdentity.container(source: source, title: title, type: type))
+    }
+
     public static func makeRecord(_ event: EventSnapshot, hash: Hash) -> Record {
         let fallback = [event.title, event.body, event.start, event.end, String(event.allDay), event.rules]
             .map { "\($0.utf8.count):\($0)" }.joined()
@@ -74,16 +78,25 @@ public enum CalendarImportPlanner {
         var record = Record(id: hash("event", key), kind: "event", title: event.title, body: event.body,
                             start: event.start, end: event.end, source: event.source)
         record.allDay = event.allDay
-        record.appleContainer = hash("container", CalendarIdentity.container(source: event.sourceKey,
-                                                                                          title: event.localOnly ? event.calendarID : event.calendar,
-                                                                                          type: event.calendarType))
+        record.appleContainer = containerID(source: event.sourceKey,
+                                            title: event.localOnly ? event.calendarID : event.calendar,
+                                            type: event.calendarType, hash: hash)
         record.appleIdentity = key
         record.appleRecurringEvent = event.recurring
         record.fitImportedTextToWireLimits()
         return record
     }
 
-    public static func match(_ snapshots: [EventSnapshot], records: [Record], calendars: [Scope], start: Date, end: Date, hash: Hash) -> ScanResult {
+    public static func match(_ snapshots: [EventSnapshot], records: [Record], calendars: [Scope], start: Date, end: Date, hash: Hash,
+                             ignoredContainers: Set<String> = []) -> ScanResult {
+        let snapshots = snapshots.filter { snapshot in
+            !ignoredContainers.contains(containerID(source: snapshot.sourceKey,
+                title: snapshot.localOnly ? snapshot.calendarID : snapshot.calendar, type: snapshot.calendarType, hash: hash))
+        }
+        let records = records.filter { !ignoredContainers.contains($0.appleContainer ?? "") }
+        let calendars = calendars.filter { scope in
+            !ignoredContainers.contains(containerID(source: scope.source, title: scope.scopeTitle, type: scope.type, hash: hash))
+        }
         let byIdentity = Dictionary(grouping: records.compactMap { record -> (String, Record)? in
             guard let identity = record.appleIdentity else { return nil }
             return (identity, record)
@@ -127,7 +140,7 @@ public enum CalendarImportPlanner {
         var scopeCounts: [String: Int] = [:]
         var sourcesByScope: [String: Set<String>] = [:]
         for (source, sourceTitle, title, type, legacyContainer, scopeTitle, localOnly) in calendars {
-            let container = hash("container", CalendarIdentity.container(source: source, title: scopeTitle, type: type))
+            let container = containerID(source: source, title: scopeTitle, type: type, hash: hash)
             available.insert(container); scopeCounts[container, default: 0] += 1
             sourcesByScope[container, default: []].insert(String("Calendar: \(sourceTitle)/\(title)".prefix(240)))
             legacyContainers.insert(legacyContainer)

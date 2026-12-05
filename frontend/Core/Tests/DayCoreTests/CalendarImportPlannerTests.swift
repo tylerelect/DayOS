@@ -56,6 +56,18 @@ struct CalendarImportPlannerTests {
         #expect(result.items.first?.record.id == old.id)
         #expect(result.missing.isEmpty && result.ambiguous.isEmpty)
     }
+    @Test func ignoredCalendarSkipsImportAndPreservesExistingDayOSRecord() {
+        let regular = event(calendar: "Personal", external: "meeting")
+        let holiday = event(calendar: "Holidays", external: "holiday")
+        let existingHoliday = acknowledge(holiday)
+        let ignored = existingHoliday.appleContainer ?? ""
+        let result = Planner.match([regular, holiday], records: [existingHoliday],
+            calendars: [scope(regular), scope(holiday)], start: .distantPast, end: .distantFuture,
+            hash: fixtureHash, ignoredContainers: [ignored])
+        #expect(result.items.map(\.record.title) == [regular.title])
+        #expect(result.missing.isEmpty)
+        #expect(result.ambiguous.isEmpty)
+    }
     @Test func ambiguousScopesAndLocalCalendarsStaySeparate() {
         let a = event()
         let old = acknowledge(a)

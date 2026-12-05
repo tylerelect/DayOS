@@ -1,0 +1,9 @@
+appId: local.dayos.ios
+---
+- launchApp
+- tapOn:
+    id: settings-button
+- assertVisible: "Settings"
+- tapOn: "Apple Calendar"
+- assertVisible: "Load calendars to ignore"
+- assertVisible: "Ignored calendars are skipped on this device. Existing DayOS records stay unchanged."

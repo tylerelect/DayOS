@@ -6,10 +6,19 @@ import DayCore
 @MainActor @Observable
 final class CalendarImport {
     private let store = EKEventStore()
+    struct CalendarOption: Identifiable, Hashable {
+        let id: String
+        let title: String
+        let source: String
+    }
+
+    private static let ignoredKey = "DayOS.ignoredCalendarContainers"
     private var busy = false
     var isBusy: Bool { busy }
     private(set) var missing: [Record] = []
     private(set) var ambiguous: [String] = []
+    private(set) var availableCalendars: [CalendarOption] = []
+    private(set) var ignoredContainers = Set(UserDefaults.standard.stringArray(forKey: ignoredKey) ?? [])
 
     private typealias EventSnapshot = CalendarImportPlanner.EventSnapshot
     private typealias ScanResult = CalendarImportPlanner.ScanResult
@@ -18,6 +27,30 @@ final class CalendarImport {
         let calendar = Calendar.current
         return (calendar.date(byAdding: .day, value: -21, to: now) ?? now,
                 calendar.date(byAdding: .year, value: 2, to: now) ?? now)
+    }
+
+    func loadCalendars() async throws {
+        guard try await store.requestFullAccessToEvents() else { throw AppError(message: "Calendar access was not granted.") }
+        availableCalendars = store.calendars(for: .event).map { calendar in
+            let localOnly = calendar.source.sourceType == .local
+            let source = CalendarIdentity.portableSource(localIdentifier: calendar.source.sourceIdentifier,
+                title: calendar.source.title, type: String(calendar.source.sourceType.rawValue), localOnly: localOnly)
+            let title = localOnly ? calendar.calendarIdentifier : calendar.title
+            let id = CalendarImportPlanner.containerID(source: source, title: title,
+                type: String(calendar.type.rawValue), hash: Capture.stableID)
+            return CalendarOption(id: id, title: calendar.title, source: calendar.source.title)
+        }.sorted {
+            let titleOrder = $0.title.localizedStandardCompare($1.title)
+            return titleOrder == .orderedSame
+                ? $0.source.localizedStandardCompare($1.source) == .orderedAscending
+                : titleOrder == .orderedAscending
+        }
+    }
+
+    func setIgnored(_ ignored: Bool, calendar: CalendarOption) {
+        if ignored { ignoredContainers.insert(calendar.id) }
+        else { ignoredContainers.remove(calendar.id) }
+        UserDefaults.standard.set(ignoredContainers.sorted(), forKey: Self.ignoredKey)
     }
 
     func refresh(_ app: AppStore) async throws {
@@ -121,7 +154,14 @@ final class CalendarImport {
     }
 
     private func scan(_ app: AppStore) async -> ([EKEvent], ScanResult) {
-        let calendars = store.calendars(for: .event)
+        let calendars = store.calendars(for: .event).filter { calendar in
+            let localOnly = calendar.source.sourceType == .local
+            let source = CalendarIdentity.portableSource(localIdentifier: calendar.source.sourceIdentifier,
+                title: calendar.source.title, type: String(calendar.source.sourceType.rawValue), localOnly: localOnly)
+            return !ignoredContainers.contains(CalendarImportPlanner.containerID(source: source,
+                title: localOnly ? calendar.calendarIdentifier : calendar.title,
+                type: String(calendar.type.rawValue), hash: Capture.stableID))
+        }
         let (start, end) = window()
         let predicate = store.predicateForEvents(withStart: start, end: end, calendars: calendars)
         let originals = store.events(matching: predicate).filter { $0.url?.scheme != "dayos" }
@@ -140,8 +180,10 @@ final class CalendarImport {
              $0.source.sourceType == .local ? $0.calendarIdentifier : $0.title, $0.source.sourceType == .local)
         }
         let immutableSnapshots = snapshots
+        let ignored = ignoredContainers
         let result = await Task.detached(priority: .utility) {
-            CalendarImportPlanner.match(immutableSnapshots, records: records, calendars: calendarKeys, start: start, end: end, hash: Capture.stableID)
+            CalendarImportPlanner.match(immutableSnapshots, records: records, calendars: calendarKeys, start: start, end: end,
+                                        hash: Capture.stableID, ignoredContainers: ignored)
         }.value
         return (originals, result)
     }

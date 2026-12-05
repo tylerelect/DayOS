@@ -36,7 +36,31 @@ xcodegen generate
 open DayOS.xcodeproj
 ```
 
-Choose **DayOS-macOS → My Mac** or **DayOS-iOS → connected iPhone/iPad**, select your existing signing team, and press Cmd+R. Enable Developer Mode when prompted. Update the existing app without deleting its workspace; preserve CA trust, device token and unsynced edits. The backend updater does not update native apps. See [native setup](frontend/README.md).
+Choose **DayOS-macOS → My Mac** or **DayOS-iOS → connected iPhone/iPad**, select your existing signing team, then choose the build configuration below. Enable Developer Mode when prompted. Update the existing app without deleting its workspace; preserve CA trust, device token and unsynced edits. The backend updater does not update native apps. See [native setup](frontend/README.md).
+
+### iOS Release and Developer (Debug) builds
+
+The shared **DayOS-iOS** scheme runs **Release** by default. Xcode builds changed source and reuses valid incremental products; it does not just relaunch an old app. Regenerate after adding or removing source files so the project includes them:
+
+```sh
+cd /path/to/DayOS/frontend
+xcodegen generate
+open DayOS.xcodeproj
+```
+
+For a **Release** build or install, select **DayOS-iOS → connected iPhone/iPad**, confirm the app target’s **Signing & Capabilities → Team** is your Apple development team, then press **Cmd+B** to build or **Cmd+R** to build and install. Release is optimized and matches the shared scheme default. Terminal build:
+
+```sh
+xcodebuild -project DayOS.xcodeproj -scheme DayOS-iOS -destination 'id=YOUR_DEVICE_UDID' -configuration Release DEVELOPMENT_TEAM=YOUR_TEAM_ID build
+```
+
+For a **Developer (Debug)** build or install, open **Product → Scheme → Edit Scheme → Run → Build Configuration**, choose **Debug**, confirm the same signing team, then press **Cmd+B** to build or **Cmd+R** to build and install. Debug enables development diagnostics and disables Release optimization. Terminal build:
+
+```sh
+xcodebuild -project DayOS.xcodeproj -scheme DayOS-iOS -destination 'id=YOUR_DEVICE_UDID' -configuration Debug DEVELOPMENT_TEAM=YOUR_TEAM_ID build
+```
+
+Terminal commands build only; use Xcode’s **Cmd+R** with the matching Run configuration to install and launch on the selected device. Keep team IDs out of shared source when they are private to one developer. Personal builds containing `Sources/LocalPairing.plist` contain its token; never distribute them. Preserve the file during project generation.
 
 ### First-time macOS Xcode build and run
 
