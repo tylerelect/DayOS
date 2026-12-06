@@ -1,13 +1,66 @@
 //! HTTPS revisioned synchronization. Tokens stay in memory.
 use crate::model::{Conflict, Record, Snapshot, Journal};
 use reqwest::{blocking::Client, header::{HeaderMap, HeaderValue, AUTHORIZATION}, redirect::Policy, Url};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io::Read, time::Duration};
 
 #[derive(Deserialize)]
 struct Change { record: Option<Record>, conflict: Option<Conflict> }
 #[derive(Deserialize)]
 struct Page { history: String, cursor: i64, changes: Vec<Change>, more: bool, #[serde(default)] reset: bool }
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct ConnectionConfig { pub endpoint: String, pub token: String }
+
+fn connection_path() -> std::path::PathBuf { gtk::glib::user_config_dir().join("dayos-linux").join("connection.json") }
+
+pub fn load_connection() -> Result<Option<ConnectionConfig>, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = connection_path();
+    let metadata = match std::fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("Could not inspect private connection settings.".into()),
+    };
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.permissions().mode() & 0o077 != 0 {
+        return Err("Connection settings must be a regular file accessible only to your user.".into());
+    }
+    if metadata.len() > 4096 { return Err("Connection settings exceed the size limit.".into()); }
+    let bytes = std::fs::read(path).map_err(|_| "Could not read private connection settings.")?;
+    let config: ConnectionConfig = serde_json::from_slice(&bytes).map_err(|_| "Private connection settings are invalid.")?;
+    origin(&config.endpoint)?;
+    if config.token.trim().is_empty() { return Err("Private connection settings have no device token.".into()); }
+    Ok(Some(config))
+}
+
+pub fn save_connection(endpoint: &str, token: &str) -> Result<(), String> {
+    use std::{io::Write, os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt}};
+    origin(endpoint)?;
+    if token.trim().is_empty() { return Err("Enter a device token.".into()); }
+    let dest = connection_path();
+    let parent = dest.parent().ok_or("No configuration directory")?;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(parent).map_err(|_| "Cannot create private configuration")?;
+    std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700)).map_err(|_| "Cannot protect private configuration")?;
+    let tmp = parent.join(format!("connection-{}.tmp", gtk::glib::uuid_string_random()));
+    let result = (|| -> Result<(), String> {
+        let mut file = std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&tmp).map_err(|_| "Cannot open private configuration")?;
+        file.write_all(&serde_json::to_vec(&ConnectionConfig { endpoint: endpoint.into(), token: token.into() }).map_err(|_| "Cannot encode private configuration")?).map_err(|_| "Cannot write private configuration")?;
+        file.sync_all().map_err(|_| "Cannot flush private configuration")?;
+        std::fs::rename(&tmp, &dest).map_err(|_| "Cannot replace private configuration")?;
+        if let Ok(dir) = std::fs::File::open(parent) { let _ = dir.sync_all(); }
+        Ok(())
+    })();
+    if result.is_err() { let _ = std::fs::remove_file(tmp); }
+    result
+}
+
+pub fn clear_connection() -> Result<(), String> {
+    match std::fs::remove_file(connection_path()) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("Could not remove saved connection settings.".into()),
+    }
+}
 
 fn origin(raw: &str) -> Result<Url, String> {
     let url = Url::parse(raw.trim()).map_err(|_| "Enter a valid HTTPS server origin.".to_string())?;

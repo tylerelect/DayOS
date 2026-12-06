@@ -17,7 +17,7 @@ fn refresh_project_milestones(ui:&Rc<Ui>,project:&Record,list:&VBox,status:&gtk:
     let items=ui.state.borrow().snapshot.records.iter().filter(|r|r.kind=="task"&&r.project==project.id&&r.source==PROJECT_MILESTONE_SOURCE&&!r.deleted&&!r.purged).cloned().collect::<Vec<_>>();
     for milestone in items{
         let row=hbox(5);let name=text(&format!("{}{}{}",if milestone.done{"✓ "}else{""},milestone.title,if milestone.due.is_empty(){String::new()}else{format!(" · {}",milestone.due)}));name.set_hexpand(true);row.append(&name);
-        let edit=gtk::Button::with_label("Edit");row.append(&edit);let ui=ui.clone();let project=project.clone();let milestone_edit=milestone.clone();let list_edit=list.clone();let status_edit=status.clone();edit.connect_clicked(move |_|edit_project_milestone(&ui,&project,Some(milestone_edit.clone()),&list_edit,&status_edit));
+        let edit=gtk::Button::with_label("Edit");row.append(&edit);let edit_ui=ui.clone();let edit_project=project.clone();let milestone_edit=milestone.clone();let list_edit=list.clone();let status_edit=status.clone();edit.connect_clicked(move |_|edit_project_milestone(&edit_ui,&edit_project,Some(milestone_edit.clone()),&list_edit,&status_edit));
         let button=gtk::Button::with_label(if milestone.done{"Reopen"}else{"Complete"});button.set_sensitive(!ui.state.borrow().loading);row.append(&button);list.append(&row);
         let ui=ui.clone();let project=project.clone();let milestone=milestone.clone();let list=list.clone();let status=status.clone();button.connect_clicked(move |_|{
             if !project_is_current(&ui,&project){status.set_text("Project changed or needs sync review. Reopen it before changing milestones.");return;}

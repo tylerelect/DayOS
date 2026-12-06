@@ -13,6 +13,7 @@ type VBox = gtk::Box;
 const PROFILES: &[&str] = &["All profiles", "School", "Work", "Personal"];
 const MODES: &[&str] = &["Light", "Dark", "System"];
 const ACCENTS: &[&str] = &["Luna blue", "Olive green", "Silver", "Desktop theme"];
+const DEFAULT_SERVER_ORIGIN: &str = "https://192.168.0.115:8000";
 
 fn vbox(spacing: i32) -> VBox { gtk::Box::new(gtk::Orientation::Vertical, spacing) }
 fn hbox(spacing: i32) -> VBox { gtk::Box::new(gtk::Orientation::Horizontal, spacing) }
@@ -52,6 +53,10 @@ fn panel(title: &str) -> (VBox, VBox) {
 }
 fn today() -> String { glib::DateTime::now_local().ok().and_then(|d| d.format("%Y-%m-%d").ok()).map(|s| s.to_string()).unwrap_or_else(|| "2026-01-01".into()) }
 fn date_label() -> String { glib::DateTime::now_local().ok().and_then(|d| d.format("%A, %B %e, %Y").ok()).map(|s| s.to_string()).unwrap_or_else(today) }
+fn parse_day(value:&str)->Option<glib::DateTime>{glib::DateTime::from_iso8601(&format!("{value}T12:00:00"),Some(&glib::TimeZone::local())).ok()}
+fn format_day(value:&glib::DateTime)->String{value.format("%Y-%m-%d").map(|v|v.to_string()).unwrap_or_else(|_|today())}
+fn calendar_shift(date:&str,view:&str,step:i32)->String{let Some(day)=parse_day(date)else{return today()};let shifted=match view{"Week"=>day.add_days(step*7),"Month"=>day.add_months(step),_=>day.add_days(step)};shifted.map(|d|format_day(&d)).unwrap_or_else(|_|date.into())}
+fn calendar_grid_start(date:&str,view:&str)->String{let Some(day)=parse_day(date)else{return today()};let anchor=if view=="Month"{day.add_days(1-day.day_of_month())}else{Ok(day.clone())};let Ok(anchor)=anchor else{return date.into()};let offset=anchor.day_of_week() as i32-1;anchor.add_days(-offset).map(|d|format_day(&d)).unwrap_or_else(|_|date.into())}
 fn choose(values: &[&str], current: &str) -> gtk::DropDown { let d = gtk::DropDown::from_strings(values); d.set_selected(values.iter().position(|v| *v == current).unwrap_or(0) as u32); d }
 fn empty(parent: &VBox, message: &str) { parent.append(&styled(message, "muted")); }
 fn record_icon(kind: &str) -> &str { match kind { "task" => "tasks", "event" => "calendar", "subject" => "academics", "project" => "projects", "overview" => "overviews", _ => "inbox" } }
@@ -59,7 +64,7 @@ fn record_icon(kind: &str) -> &str { match kind { "task" => "tasks", "event" => 
 struct State {
     snapshot: Snapshot, journal: Option<Journal>, demo: bool, loading: bool, prefs: Preferences,
     section: usize, back: Vec<usize>, forward: Vec<usize>, profile: String, query: String,
-    selected_date: String, endpoint: String, token: String, status: String, pending_purge: std::collections::BTreeMap<String,String>,
+    selected_date: String, calendar_view: String, endpoint: String, token: String, status: String, pending_purge: std::collections::BTreeMap<String,String>,
 }
 struct Ui {
     window: gtk::ApplicationWindow, root: VBox, page: VBox, status: gtk::Label, mode_status: gtk::Label,
@@ -169,14 +174,7 @@ impl Ui {
             let projects=snapshot.records.iter().filter(|r|model::matches(r,3,&profile,&query,&now)&&!r.done&&r.project_plan.as_ref().is_some_and(|p|p.enabled&&p.items.iter().any(|i|i.completed<i.count))).cloned().collect::<Vec<_>>();
             if !projects.is_empty(){let(p,b)=panel("Active projects");for project in projects{self.record_row(&b,project,demo);}self.page.append(&p);}
         }
-        if section == 4 {
-            let (p,b) = panel("Date navigator"); let cal = gtk::Calendar::new();
-            if let Ok(d) = glib::DateTime::from_iso8601(&format!("{date}T12:00:00"), Some(&glib::TimeZone::local())) { cal.select_day(&d); }
-            cal.set_halign(gtk::Align::Start); b.append(&cal); self.page.append(&p);
-            let ui = self.clone(); cal.connect_day_selected(move |c| { let chosen = c.date().format("%Y-%m-%d").map(|d| d.to_string()).unwrap_or_else(|_| today());
-                let changed = { let mut s=ui.state.borrow_mut(); if s.selected_date == chosen { false } else { s.selected_date=chosen; true } }; if changed { ui.render(); }
-            });
-        }
+        if section == 4 { self.calendar(&date, &snapshot, &profile, &query); }
         let active_date = if section == 4 { date } else { today() };
         let mut records: Vec<_> = snapshot.records.into_iter().filter(|r| model::matches(r,section,&profile,&query,&active_date)||(section==9 && self.state.borrow().pending_purge.contains_key(&r.id))).collect();
         records.sort_by(|a,b| a.done.cmp(&b.done).then_with(|| a.due.is_empty().cmp(&b.due.is_empty())).then_with(|| a.due.cmp(&b.due)).then_with(|| a.start.cmp(&b.start)).then_with(|| a.title.cmp(&b.title)));
@@ -210,6 +208,36 @@ impl Ui {
             b.connect_clicked(move |_|{if ui.state.borrow().pending_purge.contains_key(&record.id){ui.state.borrow_mut().pending_purge.remove(&record.id);ui.render();}else{ui.confirm_purge(vec![record.clone()],None,false);}});row.append(&b);
         }
         let ui=self.clone(); link.connect_clicked(move |_|ui.editor(Some(r.clone()))); parent.append(&row);
+    }
+    fn calendar(self: &Rc<Self>, date: &str, snapshot: &Snapshot, profile: &str, query: &str) {
+        let view = self.state.borrow().calendar_view.clone();
+        let (p,b) = panel(&format!("{view} · {date}"));
+        let controls=hbox(6);
+        let picker=choose(&["Agenda","Day","Week","Month"],&view);
+        let ui=self.clone(); picker.connect_selected_notify(move |w| {let names=["Agenda","Day","Week","Month"];let mut s=ui.state.borrow_mut();s.calendar_view=names.get(w.selected() as usize).unwrap_or(&"Agenda").to_string();drop(s);ui.render();});
+        controls.append(&picker);
+        for (caption,step) in [("‹",-1),("Today",0),("›",1)] {
+            let button=gtk::Button::with_label(caption);let ui=self.clone();let current=date.to_string();let mode=view.clone();
+            button.connect_clicked(move |_| {let chosen=if step==0{today()}else{calendar_shift(&current,&mode,step)};ui.state.borrow_mut().selected_date=chosen;ui.render();});controls.append(&button);
+        }
+        let actions=hbox(4);actions.set_halign(gtk::Align::End);
+        for (caption,kind,target) in [("New task","task","reminders"),("New reminder","task","reminders"),("New event","event","calendar")] {
+            let button=gtk::Button::with_label(caption);let ui=self.clone();let day=date.to_string();let kind=kind.to_string();let target=target.to_string();
+            button.connect_clicked(move |_| {let mut r=Record{kind:kind.clone(),due:day.clone(),source:"Linux".into(),..Default::default()};if kind=="event"{r.start=format!("{day}T09:00:00");r.end=format!("{day}T10:00:00");}r.extra.insert("appleTarget".into(),target.clone().into());ui.editor(Some(r));});actions.append(&button);
+        }
+        b.append(&controls);b.append(&actions);
+        if view=="Agenda" {
+            let cal=gtk::Calendar::new();if let Ok(d)=glib::DateTime::from_iso8601(&format!("{date}T12:00:00"),Some(&glib::TimeZone::local())){cal.select_day(&d);}cal.set_halign(gtk::Align::Start);b.append(&cal);
+            let ui=self.clone();cal.connect_day_selected(move|c|{let chosen=c.date().format("%Y-%m-%d").map(|d|d.to_string()).unwrap_or_else(|_|today());ui.state.borrow_mut().selected_date=chosen;ui.render();});
+        } else {
+            let base=calendar_grid_start(date,&view);let grid=gtk::Grid::new();grid.set_column_homogeneous(true);grid.set_row_homogeneous(true);grid.set_column_spacing(4);grid.set_row_spacing(4);
+            let weekdays=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+            if view!="Day" {for (col,name) in weekdays.iter().enumerate(){let l=label(name);l.add_css_class("muted");grid.attach(&l,col as i32,0,1,1);}}
+            let count=if view=="Week"{7}else if view=="Day"{1}else{42};
+            for i in 0..count {let day=calendar_shift(&base,"Day",i);let cell=gtk::Button::new();cell.set_halign(gtk::Align::Fill);cell.set_valign(gtk::Align::Fill);let items=snapshot.records.iter().filter(|r|model::matches(r,4,profile,query,&day)).collect::<Vec<_>>();let col=if view=="Day"{0}else{i%7};let row=if view=="Day"{0}else{i/7+1};let body=vbox(2);body.append(&label(&day[8..10]));for item in items.iter().take(2){body.append(&text(&item.title));}if items.len()>2{body.append(&label(&format!("+{} more",items.len()-2)));}cell.set_child(Some(&body));let selected=day==date;if selected{cell.add_css_class("suggested-action");}let ui=self.clone();let clicked_view=view.clone();cell.connect_clicked(move |_|{ui.state.borrow_mut().selected_date=day.clone();if clicked_view!="Day"{ui.state.borrow_mut().calendar_view="Day".into();}ui.render();});grid.attach(&cell,col as i32,row,1,1);}
+            b.append(&grid);
+        }
+        self.page.append(&p);
     }
     fn editor(self: &Rc<Self>, existing: Option<Record>) {
         if existing.as_ref().is_some_and(|r|r.kind=="project"&&!r.deleted) || (existing.is_none() && self.state.borrow().section==3) { self.project_editor(existing);return; }
@@ -287,11 +315,12 @@ impl Ui {
         let ui=self.clone();accent.connect_selected_notify(move|d|{ui.preference(|p|p.accent=ACCENTS[d.selected() as usize].into());ui.render();});
         let ui=self.clone();compact.connect_toggled(move|c|ui.preference(|p|p.compact=c.is_active()));
         self.page.append(&p);
-        let (p,b)=panel("Server connection"); b.append(&text("Use the existing DayOS HTTPS API. Credentials stay in memory. Your system must trust the DayOS CA. Edits are queued privately and synchronized using server revisions."));
-        let url=gtk::Entry::new();url.set_placeholder_text(Some("https://your-dayos-server:8000"));url.set_text(&endpoint);b.append(&label("Server origin"));b.append(&url);
+        let (p,b)=panel("Server connection"); b.append(&text("Use the existing DayOS HTTPS API. Credentials stay in memory unless you save them privately on this device for automatic connection at launch. Your system must trust the DayOS CA. Edits are queued privately and synchronized using server revisions."));
+        let url=gtk::Entry::new();url.set_placeholder_text(Some("https://your-dayos-server:8000"));url.set_text(if endpoint.is_empty(){DEFAULT_SERVER_ORIGIN}else{&endpoint});b.append(&label("Server origin"));b.append(&url);
         let token=gtk::PasswordEntry::new();token.set_show_peek_icon(true);token.set_placeholder_text(Some("Device token"));b.append(&label("Device token (enter for a new connection)"));b.append(&token);
+        let remember=gtk::CheckButton::with_label("Remember token privately on this device and connect automatically at launch");remember.set_active(api::load_connection().ok().flatten().is_some());b.append(&remember);
         let actions=hbox(8);let connect=button("Connect / synchronize","recovery");connect.set_sensitive(!loading);actions.append(&connect);let reset=button(if demo{"Reset sample data"}else{"Return to sample data"},"home");reset.set_sensitive(!loading);actions.append(&reset);b.append(&actions);
-        let ui=self.clone();connect.connect_clicked(move|_|{let secret=token.text().to_string();let endpoint=url.text().to_string();token.set_text("");if !secret.is_empty(){ui.load_server(endpoint,secret);}else{let s=ui.state.borrow();if s.endpoint==endpoint&&!s.token.is_empty(){let secret=s.token.clone();drop(s);ui.load_server(endpoint,secret);}else{drop(s);ui.state.borrow_mut().status="Enter a device token for this server.".into();ui.update_chrome();}}});
+        let ui=self.clone();connect.connect_clicked(move|_|{let typed=token.text().to_string();let endpoint=url.text().to_string();let should_remember=remember.is_active();token.set_text("");let secret=if !typed.is_empty(){Some(typed)}else{let s=ui.state.borrow();(s.endpoint==endpoint&&!s.token.is_empty()).then(||s.token.clone())};let Some(secret)=secret else{ui.state.borrow_mut().status="Enter a device token for this server.".into();ui.update_chrome();return;};let stored=if should_remember{api::save_connection(&endpoint,&secret)}else{api::clear_connection()};if let Err(error)=stored{ui.state.borrow_mut().status=error;ui.update_chrome();return;}ui.load_server(endpoint,secret);});
         let ui=self.clone();reset.connect_clicked(move|_|{let mut s=ui.state.borrow_mut();if s.loading{return;}s.demo=true;s.pending_purge.clear();s.token.clear();s.snapshot=model::demo(&today());s.status="Sample workspace restored".into();drop(s);ui.render();});self.page.append(&p);
         let (p,b)=panel("Storage cleanup");let cutoff=gtk::Entry::new();cutoff.set_placeholder_text(Some("YYYY-MM-DD"));cutoff.set_text(&glib::DateTime::now_local().ok().and_then(|d|d.add_years(-1).ok()).and_then(|d|d.format("%Y-%m-%d").ok()).map(|v|v.to_string()).unwrap_or_else(today));b.append(&label("Records older than"));b.append(&cutoff);
         let completed=gtk::CheckButton::with_label("Include completed task history");b.append(&completed);b.append(&text("Only already-deleted records are selected by default, using their creation date. Completed tasks use their completion date. Apple links and conflicts are protected."));
@@ -374,7 +403,7 @@ fn build(app:&gtk::Application) {
     let side_scroll=gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vscrollbar_policy(gtk::PolicyType::Automatic).child(&side).build();workspace.append(&side_scroll);
     let page=vbox(7);page.add_css_class("content");page.set_hexpand(true);let scroll=gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vscrollbar_policy(gtk::PolicyType::Automatic).hexpand(true).vexpand(true).child(&page).build();workspace.append(&scroll);
     let footer=hbox(10);footer.add_css_class("statusbar");footer.append(&icon("info",16));let status=label("");status.set_hexpand(true);status.set_ellipsize(gtk::pango::EllipsizeMode::End);footer.append(&status);let mode_status=label("");footer.append(&mode_status);root.append(&footer);
-    let loaded=api::load_journal();let journal=loaded.as_ref().ok().cloned();let cached=journal.as_ref().filter(|j|!j.snapshot.history.is_empty());let state=State{snapshot:cached.map(|j|j.visible()).unwrap_or_else(||model::demo(&today())),journal:journal.clone(),demo:cached.is_none(),loading:false,prefs,section:0,back:vec![],forward:vec![],profile:PROFILES[0].into(),query:String::new(),selected_date:today(),endpoint:cached.map(|j|j.endpoint.clone()).unwrap_or_default(),token:String::new(),status:loaded.err().unwrap_or_else(||"Ready · reconnect to synchronize".into()),pending_purge:std::collections::BTreeMap::new()};
+    let loaded=api::load_journal();let journal=loaded.as_ref().ok().cloned();let cached=journal.as_ref().filter(|j|!j.snapshot.history.is_empty());let connection_result=api::load_connection();let connection=connection_result.as_ref().ok().and_then(|c|c.clone());let initial_status=connection_result.err().or_else(||loaded.err()).unwrap_or_else(||"Ready · reconnect to synchronize".into());let endpoint=cached.map(|j|j.endpoint.clone()).or_else(||connection.as_ref().map(|c|c.endpoint.clone())).unwrap_or_else(||DEFAULT_SERVER_ORIGIN.into());let state=State{snapshot:cached.map(|j|j.visible()).unwrap_or_else(||model::demo(&today())),journal:journal.clone(),demo:cached.is_none(),loading:false,prefs,section:0,back:vec![],forward:vec![],profile:PROFILES[0].into(),query:String::new(),selected_date:today(),calendar_view:"Agenda".into(),endpoint,token:String::new(),status:initial_status,pending_purge:std::collections::BTreeMap::new()};
     let ui=Rc::new(Ui{window:window.clone(),root,page,status,mode_status,path,nav,back,forward,new,refresh,search,state:RefCell::new(state)});
     for (i,b) in ui.nav.iter().enumerate(){let u=ui.clone();b.connect_clicked(move |_|u.navigate(i));}
     let u=ui.clone();ui.back.connect_clicked(move |_|u.step(true));let u=ui.clone();ui.forward.connect_clicked(move |_|u.step(false));let u=ui.clone();ui.new.connect_clicked(move |_|u.editor(None));let u=ui.clone();ui.refresh.connect_clicked(move |_|u.refresh());let u=ui.clone();appearance.connect_clicked(move |_|u.navigate(10));
@@ -384,6 +413,6 @@ fn build(app:&gtk::Application) {
     let u=ui.clone();view_items[0].connect_clicked(move |_|u.navigate(0));let u=ui.clone();view_items[1].connect_clicked(move |_|u.navigate(10));let u=ui.clone();help_items[0].connect_clicked(move |_|u.navigate(10));let u=ui.clone();help_items[1].connect_clicked(move |_|u.navigate(8));
     // Poll only local desktop appearance; never poll the network automatically.
     let weak=Rc::downgrade(&ui);glib::timeout_add_local(Duration::from_secs(2),move||{if let Some(u)=weak.upgrade(){let s=u.state.borrow();if s.prefs.mode=="System"{theme::apply(&u.root,&s.prefs);}glib::ControlFlow::Continue}else{glib::ControlFlow::Break}});
-    ui.render();window.present();
+    ui.render();window.present();if let Some(connection)=connection{ui.load_server(connection.endpoint,connection.token);}
 }
 fn main() { let app=gtk::Application::builder().application_id("io.github.dayos.Linux").build();app.connect_activate(|app|{if let Some(w)=app.active_window(){w.present();}else{build(app);}});app.run(); }
